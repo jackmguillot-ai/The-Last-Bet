@@ -11,7 +11,7 @@
 // where each owner's hand has to be (action()) and the dealer's (dealing).
 import * as THREE from '../vendor/three/three.module.js';
 import { TABLE, SLOT_ANG, seatFrame, cardFrame } from './layout3d.js';
-import { CARD_W, CARD_H, handSlots, peekShape, flipShape, dealShape, muckShape, rollShape } from './cardMotion.js';
+import { CARD_W, CARD_H, handSlots, stackSlots, peekShape, flipShape, dealShape, muckShape, rollShape } from './cardMotion.js';
 import { cardSprite } from '../render/cardArt.js';
 import { lathe } from './geom.js';
 
@@ -308,14 +308,16 @@ export class Table3D {
     return cm;
   }
 
-  // where card i of a hand of n rests: position on the felt and its turn
-  restPose(seat, i, n) {
+  // where card i of a hand of n rests: position on the felt and its turn.
+  // Face down the hand is kept in one offset stack (every corner showing);
+  // `spread` gives its place once shown, side by side for the table to read.
+  restPose(seat, i, n, spread = false) {
     const a = this.angleOf(seat);
     if (a == null) return null;
-    const cf = cardFrame(a), sl = handSlots(n)[i];
+    const cf = cardFrame(a), sl = (spread ? handSlots(n) : stackSlots(n))[i];
     // card frame axes: right = (nz, -nx), toward the owner = (nx, nz)
     const x = cf.x + cf.nz * sl.x + cf.nx * sl.z, z = cf.z - cf.nx * sl.x + cf.nz * sl.z;
-    return { x, z, ry: cf.ry + sl.ry, y: TT + 0.0007 + i * 0.0004 };
+    return { x, z, ry: cf.ry + sl.ry, y: TT + 0.0007 + (spread ? i * 0.0004 : sl.y) };
   }
 
   _updateCards(dt, t) {
@@ -329,8 +331,16 @@ export class Table3D {
     for (const [seat, hand] of it.hands) {
       const n = hand.length;
       hand.forEach((c, i) => {
-        const rest = this.restPose(seat, i, n);
-        if (!rest || c.dealT <= 0 || c.gone) return;
+        const stacked = this.restPose(seat, i, n), spread = this.restPose(seat, i, n, true);
+        if (!stacked || c.dealT <= 0 || c.gone) return;
+        // a card being turned over slides out of the stack to its place in
+        // the spread as it goes over; a face-up card lies in the spread
+        const F = c.flipT != null ? flipShape(c.flipT) : null;
+        const sk = c.faceUp ? 1 : F ? ease(F.phi / Math.PI) : 0;
+        const rest = sk <= 0 ? stacked : sk >= 1 ? spread : {
+          x: stacked.x + (spread.x - stacked.x) * sk, z: stacked.z + (spread.z - stacked.z) * sk,
+          y: Math.max(stacked.y, spread.y), ry: stacked.ry + (spread.ry - stacked.ry) * sk,
+        };
         const id = seat + ':' + i;
         seen.add(id);
         const cm = this._mesh(id);
@@ -358,17 +368,25 @@ export class Table3D {
         }
         cm.setGlow(glowFor(c));
         if (c.peekT != null) {
-          const P = peekShape(c.peekT);
-          theta = P.theta; depth = P.depth;
-          // the hand works the right-hand card of a pair (the other's corner lifts with it)
-          this.actions.set(seat, { kind: 'peek', cm, P, w: P.reach, index: i });
+          // a stack's corners come up further, their faces turned to the
+          // owner's eyes above them, so both small indices can be read
+          const P = peekShape(c.peekT, { lift: n > 1 ? 2.1 : 1.85 });
+          // the thumb is under every corner of the stack at once; the cards
+          // above ride a touch lower on the ones beneath, so the corners
+          // fan and each index shows
+          theta = P.theta * (1 - 0.07 * i); depth = n > 1 ? 0.008 + (P.depth - 0.01) * 0.8 : P.depth;
+          // the hand works the bottom card, whose corner stands out furthest right
+          const cur = this.actions.get(seat);
+          if (!cur || cur.kind !== 'peek' || i < cur.index) this.actions.set(seat, { kind: 'peek', cm, P, w: P.reach, index: i });
         }
-        if (c.flipT != null) {
-          const F = flipShape(c.flipT);
+        if (F) {
           cm.pivot.rotation.x = -F.phi;
-          cm.pivot.position.y = F.hop;
+          cm.pivot.position.y = F.hop + i * 0.0012 * Math.sin(Math.min(1, F.phi / Math.PI) * Math.PI);
           cm.group.scale.set(1 + F.slap, 1, 1 + F.slap);
-          this.actions.set(seat, { kind: 'flip', cm, F, w: F.reach, index: i });
+          // one hand turns the whole stack: its fingers under every edge
+          const cur = this.actions.get(seat);
+          if (cur && cur.kind === 'flip') { cur.cms.push(cm); if (F.reach > cur.w) { cur.w = F.reach; cur.F = F; } }
+          else this.actions.set(seat, { kind: 'flip', cm, cms: [cm], F, w: F.reach, index: i });
         }
         if (c.muckT != null) {
           // pushed across the felt to the muck, a little skewed, face down
@@ -469,7 +487,10 @@ export class Table3D {
     }
     // flip: the fingers take the near edge and ride it over until it falls away
     const F = a.F;
-    const edge = cm.bodyWorld(CARD_W * 0.25, 0, CARD_H / 2);
+    // the middle of the near edges of all the cards it is turning
+    const edge = V();
+    for (const c of a.cms) edge.add(c.bodyWorld(a.cms.length > 1 ? 0 : CARD_W * 0.25, 0, CARD_H / 2));
+    edge.multiplyScalar(1 / a.cms.length);
     // let go: the hand stays about where it released the edge, then draws back
     if (F.holding) cm.release = null;
     else if (!cm.release) cm.release = edge.clone();

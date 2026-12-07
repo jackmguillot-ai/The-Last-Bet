@@ -82,4 +82,21 @@ export function cardFrame(angleDeg) {
   const rimX = f.x - f.nx * (0.12 + TABLE.rail), rimZ = f.z - f.nz * (0.12 + TABLE.rail);
   return { x: rimX - f.nx * 0.31, z: rimZ - f.nz * 0.31, ry: f.ry + Math.PI, nx: f.nx, nz: f.nz };
 }
+// Height of the table's surface under world point (x, z): the felt, the brass
+// bead at its edge, then the padded rail (a rounded cushion that stands about
+// 7 cm proud of the felt). Off the table: -Infinity. Matches bar.js's table.
+export function tableSurfaceY(x, z) {
+  const { rx, rz, rail, top } = TABLE;
+  const a = Math.atan2(z / rz, x / rx);
+  const ex = Math.cos(a) * rx, ez = Math.sin(a) * rz;
+  // outward normal of the ellipse at that point, and how far past the felt we are
+  let nx = Math.cos(a) / rx, nz = Math.sin(a) / rz;
+  const nl = Math.hypot(nx, nz); nx /= nl; nz /= nl;
+  const d = (x - ex) * nx + (z - ez) * nz;
+  if (d <= 0) return top;
+  if (d <= 0.004) return top + 0.008;
+  if (d > rail + 0.004) return -Infinity;
+  const c = Math.max(-1, Math.min(1, (d - 0.004 - rail / 2) / (rail / 2)));
+  return top + 0.02 + Math.sqrt(1 - c * c) * 0.05;
+}
 export { deg as toDeg };

@@ -1,0 +1,54 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#000}canvas{display:block;width:1280px;height:720px;image-rendering:pixelated}</style></head><body>
+<canvas id="screen"></canvas>
+<script type="module">
+// Dev harness for the cards on the felt: deals a hand of `n` to every seat,
+// then lets a script step frames exactly and peek / flip / muck any seat.
+//   ?n=2&cam={"pos":[..],"look":[..],"fov":50}
+//   window.frame(k)  window.items.peekAll(seat)  window.items.flipAll(seat)
+import { World3D } from '../world/world3d.js';
+import { Room3D } from '../world/room3d.js';
+import { SeatingView } from '../room/seatingView.js';
+import { DealerView } from '../room/dealerView.js';
+import { TableItemsView } from '../room/tableItems.js';
+const q = new URLSearchParams(location.search);
+const w = new World3D(document.getElementById('screen'), { limitedPalette: false, dither: false, grain: 0, flicker: 0, bloom: true });
+const seating = new SeatingView(), dealerView = new DealerView();
+const ids = 'widow,butcher,gent,drifter,debtor,saint'.split(',');
+const players = ids.map((id, i) => ({ id: 'p' + i, seat: i, characterId: id, status: 'playing', username: id, balance: 1000 }));
+seating.setTable({ seats: 6, players, meId: 'p0' });
+const items = new TableItemsView(seating);
+const room = new Room3D(w, { seating, dealerView, items });
+room.setMode('table');
+window.world = w; window.room = room; window.items = items;
+let t = 0, cam = q.get('cam') ? JSON.parse(q.get('cam')) : null;
+window.setCam = (c) => { cam = c; };
+// a close look at a seat's cards from across the felt
+window.camSeat = (seat) => {
+  const r = room.table.restPose(seat, 0, 1);
+  const k = Math.hypot(r.x, r.z + 0.3);
+  const dx = r.x / k, dz = (r.z + 0.3) / k;
+  cam = { pos: [r.x - dx * 0.32, 1.12, r.z - dz * 0.32], look: [r.x, 0.78, r.z], fov: 40 };
+};
+// the owner's own close look: from just above their chair, down at the cards
+window.camOwner = (seat) => {
+  const r = room.table.restPose(seat, 0, 1);
+  const k = Math.hypot(r.x, r.z + 0.3);
+  const dx = r.x / k, dz = (r.z + 0.3) / k;
+  cam = { pos: [r.x + dx * 0.22, 1.0, r.z + dz * 0.22], look: [r.x, 0.79, r.z], fov: 38 };
+};
+const step = (k) => {
+  for (let i = 0; i < k; i++) {
+    t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); dealerView.update(1 / 30); room.update(1 / 30, t);
+    if (cam) { w.turn.yaw = 0; w.turn.pitch = 0; w.setView(cam, true); }
+  }
+};
+while (room.building) { room.builder.pump(50); await new Promise((r) => setTimeout(r, 10)); step(1); }
+const n = +(q.get('n') || 2);
+items.onDeal([0, 1, 2, 3, 4, 5], n);
+const R = [14, 12, 10, 7, 9, 13, 5, 11], S = ['hearts', 'spades', 'clubs', 'diamonds'];
+for (const [seat, hand] of items.hands) hand.forEach((c, i) => { c.card = { rank: R[(seat * 3 + i) % 8], suit: S[(seat + i) % 4] }; });
+step(150);
+w.render();
+window.frame = (k = 1) => { step(k); w.render(); };
+window.done = true;
+</script></body></html>

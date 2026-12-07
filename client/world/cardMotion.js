@@ -5,11 +5,12 @@
 // world/hand3d.js put the player's hand where the card says it is.
 //
 // A card lies face down on the felt in front of its owner (any number of
-// them: handSlots() spreads a hand of n). Its moves:
+// them: stackSlots() piles a hand of n so every corner shows; handSlots()
+// spreads the hand out once it is turned face up). Its moves:
 //   DEAL  it leaves the dealer's hand, spins through the air and lands in its
 //         slot.
 //   PEEK  the owner's hand comes to it and the thumb lifts the near right
-//         corner off the felt, bending it up so the owner can read the index
+//         corner (of every card in the stack at once) off the felt, bending it up so the owner can read the index
 //         printed underneath; a beat; the corner falls back; the hand goes.
 //   FLIP  the hand takes the near edge, lifts it, turns the card over its far
 //         edge toward the dealer and lets go; the card falls face up onto the
@@ -42,6 +43,22 @@ export function handSlots(n) {
   for (let i = 0; i < n; i++) {
     const u = i - (n - 1) / 2;
     out.push({ x: u * gap, z: Math.abs(u) * 0.004, ry: -u * 0.06 });
+  }
+  return out;
+}
+
+// Where card i of a face-down hand of n lies while its owner keeps it: in
+// one stack, each card laid a little to the left of and nearer the owner
+// than the one under it, so the near right corner of every card stands out
+// from under the next. A peek lifts all those corners together and both
+// indices show (the corner of the top card in front, the one beneath just
+// to its right and behind). Card 0 is at the bottom.
+export const STACK_DX = 0.034, STACK_DZ = 0.016, STACK_DY = 0.0009;
+export function stackSlots(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const u = i - (n - 1) / 2;
+    out.push({ x: -u * STACK_DX, z: u * STACK_DZ, ry: u * 0.02, y: i * STACK_DY });
   }
   return out;
 }

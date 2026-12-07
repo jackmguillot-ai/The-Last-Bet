@@ -8,7 +8,7 @@ import * as THREE from '../vendor/three/three.module.js';
 import { CharacterModel } from './characterModel.js';
 import { geometryFrom, sculptMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
-import { TABLE, SLOT_ANG, DEALER_Z, seatFrame } from './layout3d.js';
+import { TABLE, SLOT_ANG, DEALER_Z, seatFrame, tableSurfaceY } from './layout3d.js';
 import { DOOR } from './bar.js';
 import { getCharacter } from '../../shared/characters.js';
 import { STATUS } from '../../shared/constants.js';
@@ -382,9 +382,11 @@ export class Cast {
     const breath = a.breath || 0;
     let lean = a.lean * 0.3 + 0.2;
     // hands: model space; side R is world -x (screen left), L is world +x
-    // resting on the rail, wide of the shoulders, elbows bent out
-    let L = V(0.27, tableY + 0.02, rimZ + 0.1), R = V(-0.27, tableY + 0.02, rimZ + 0.1);
-    let poseL = 'flat', poseR = 'flat';
+    // forearms over the padded rail, hands down on the felt just inside it,
+    // wide of the shoulders, elbows bent out (the surface pass below keeps
+    // every finger above the leather and the cloth)
+    let L = V(0.27, tableY + 0.03, rimZ + 0.2), R = V(-0.27, tableY + 0.03, rimZ + 0.2);
+    let poseL = 'rest', poseR = 'rest';
     const toM = (p) => this._toModel(m, p);
     const shoulder = (side) => m.modelPos('uarm' + side);
     switch (g) {
@@ -400,7 +402,7 @@ export class Cast {
         if (side === 'L') { L = H; poseL = 'point'; } else { R = H; poseR = 'point'; }
         break;
       }
-      case 'reach': R = V(-0.05, tableY + 0.1, rimZ + 0.55); poseR = 'open'; lean += 0.3; break;
+      case 'reach': R = V(-0.05, tableY + 0.05, rimZ + 0.55); poseR = 'flat'; lean += 0.3; break;
       case 'tap': R = V(-0.1, tableY + 0.005 + Math.abs(Math.sin(t * 9)) * 0.035, rimZ + 0.3); poseR = 'point'; break;
       case 'door': {
         const tl = toM(V(DOOR.x, 1.2, -3));
@@ -452,13 +454,66 @@ export class Cast {
       if (pose === 'point') m.fingers(side, [0, 1.5, 1.6, 1.6], 0.7, 0);
       else if (pose === 'open') { m.fingers(side, [0.05, 0.05, 0.08, 0.1], -0.1, 1); m.rot('hand' + side, 0, 0, side === 'L' ? -0.9 : 0.9); }
       else if (pose === 'hold') { m.fingers(side, [0.55, 0.6, 0.7, 0.8], 0.5, 0.2); m.rot('hand' + side, 0, 0, side === 'L' ? -0.6 : 0.6); }
+      else if (pose === 'rest') m.fingers(side, [0.35, 0.42, 0.5, 0.58], 0.2, 0.2);
       else if (pose === 'drum') m.fingers(side, [0, 1, 2, 3].map((i) => 0.1 + Math.max(0, Math.sin(t * 12 - i * 0.8)) * 0.5), 0.1, 0.25);
       else m.fingers(side, [0.12, 0.15, 0.18, 0.2], 0.05, 0.3);
     };
+    // a hand that is down on the table lies flat on it, fingers forward,
+    // rather than following the forearm's angle into the felt
+    const flat = (side, pose, T) => {
+      if (pose === 'open' && T.y > tableY + 0.15) return;
+      if (pose === 'point' && T.y > tableY + 0.2) return;
+      const E = m.modelPos('farm' + side), W = m.modelPos('hand' + side);
+      const Z = V(W.x - E.x, 0, W.z - E.z);
+      if (Z.lengthSq() < 1e-6) return;
+      Z.normalize();
+      // a little lift at the wrist, as a hand at rest has
+      const Y = V(0, 1, 0).addScaledVector(Z, pose === 'hold' ? -0.35 : pose === 'rest' ? -0.2 : -0.12).normalize();
+      Z.copy(Y.clone().cross(Z).cross(Y)).normalize();
+      const X = Y.clone().cross(Z).normalize();
+      m.orientHand(side, X, Y, Z);
+    };
+    flat('L', poseL, pL); flat('R', poseR, pR);
     handPose('L', poseL); handPose('R', poseR);
+    // nothing of his goes into the table: every knuckle, fingertip and the
+    // forearm are measured against the felt or the rail under them, and the
+    // arm is lifted until all of it is clear
+    this._dealerClear(m, 'L', pL, poseL, flat, handPose, V(0.8, -1, -0.5).normalize());
+    this._dealerClear(m, 'R', pR, poseR, flat, handPose, V(-0.8, -1, -0.5).normalize());
     // the stare: red points in his pupils
     const k = a.eyeGlow || 0;
     for (const e of D.eyes) { e.material.color.setRGB(k * 8, k * 0.4, k * 0.3); e.visible = k > 0.02; }
+  }
+
+  // How far (model units) the deepest part of one arm is inside the table.
+  _dealerDepth(m, side) {
+    const toW = (p) => ({ x: p.x * DEALER_SCALE, y: p.y * DEALER_SCALE + DEALER_LIFT, z: p.z * DEALER_SCALE + DEALER_Z });
+    let worst = 0;
+    const test = (p, margin) => {
+      const w = toW(p);
+      const sy = tableSurfaceY(w.x, w.z);
+      if (sy === -Infinity) return;
+      worst = Math.max(worst, (sy + margin - w.y) / DEALER_SCALE);
+    };
+    const E = m.modelPos('farm' + side), W = m.modelPos('hand' + side);
+    for (const t of [0.35, 0.65, 0.9]) test(E.clone().lerp(W, t), 0.035);
+    test(W, 0.024);
+    for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+      const j1 = m.modelPos(f + '1' + side), j2 = m.modelPos(f + '2' + side), j3 = m.modelPos(f + '3' + side);
+      test(j1, 0.016); test(j2, 0.012); test(j3, 0.01);
+      test(j3.clone().addScaledVector(j3.clone().sub(j2), 0.9), 0.007); // the fingertip
+    }
+    return worst;
+  }
+  _dealerClear(m, side, P, pose, flat, handPose, pole) {
+    for (let i = 0; i < 4; i++) {
+      const d = this._dealerDepth(m, side);
+      if (d <= 0.0005) return;
+      P.y += d + 0.002;
+      m.reach(side, P, pole);
+      flat(side, pose, P);
+      handPose(side, pose);
+    }
   }
 
   // world position of the dealer's dealing hand (cards fly from here)
