@@ -79,7 +79,7 @@ export function buildLightMaps() {
     stat[i * 3] = 0.1 * k; stat[i * 3 + 1] = 0.068 * k; stat[i * 3 + 2] = 0.072 * k;
   }
   radial(tmp, EXIT_SIGN.x, EXIT_SIGN.y + 14, 50, 2, 1, 1.3, 0.45); addRGB(1.0, 0.12, 0.1);
-  radial(tmp, BAR_LAMP.x, BAR_LAMP.y + 18, 70, 2, 1.4, 1, 0.75); addRGB(1.0, 0.45, 0.25);
+  radial(tmp, BAR_LAMP.x, BAR_LAMP.y + 16, 46, 2.2, 1.4, 1, 0.42); addRGB(0.9, 0.42, 0.22);   // a dying bulb
   radial(tmp, SHRINE.x, SHRINE.y - 6, 48, 1.8, 1, 1, 0.7); addRGB(1.0, 0.62, 0.28);
 
   // warm red bounce off the felt that lights everyone seated at the table

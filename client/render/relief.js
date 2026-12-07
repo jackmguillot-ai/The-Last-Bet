@@ -8,8 +8,8 @@
 // pass, so this baked shading is only the form (top-down lamp light).
 import { clamp } from './noise.js';
 
-const L = (() => { const v = [-0.28, -0.78, 0.56]; const n = Math.hypot(...v); return v.map((c) => c / n); })();
-const HV = (() => { const v = [L[0], L[1], L[2] + 1]; const n = Math.hypot(...v); return v.map((c) => c / n); })();
+const norm3 = (v) => { const n = Math.hypot(...v); return v.map((c) => c / n); };
+const LAMP = norm3([-0.28, -0.78, 0.56]);
 
 export function makeSample() {
   return { a: 0, h: 0, r: 0, g: 0, b: 0, spec: 0.04, gloss: 18, sss: 0.5, ao: 0, flat: 0 };
@@ -17,7 +17,18 @@ export function makeSample() {
 
 // box: { x0, y0, x1, y1 } in local units; ppu = pixels per unit.
 // sample(x, y, s) fills s (reset to defaults before each call).
+// opts.light: [x, y, z] light direction in sprite space (default: the lamp
+// above and a little left). Sprites drawn rotated pass the lamp rotated back
+// into their own frame (see lightFor) so the light stays world-correct.
+export function lightFor(angle, mirrorY = false) {
+  const c = Math.cos(-angle), s = Math.sin(-angle);
+  let x = LAMP[0] * c - LAMP[1] * s, y = LAMP[0] * s + LAMP[1] * c;
+  if (mirrorY) y = -y;
+  return [x, y, LAMP[2]];
+}
 export function renderRelief(box, ppu, sample, opts = {}) {
+  const L = opts.light ? norm3(opts.light) : LAMP;
+  const HV = norm3([L[0], L[1], L[2] + 1]);
   const w = Math.ceil((box.x1 - box.x0) * ppu), h = Math.ceil((box.y1 - box.y0) * ppu);
   const n = w * h;
   const A = new Float32Array(n), Hh = new Float32Array(n);

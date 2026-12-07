@@ -161,6 +161,9 @@ async function boot() {
     if (!me.peeked || hud.awaiting !== 'reveal') doPeek(); else doFlip();
   });
   window.addEventListener('pointermove', (e) => {
+    // the eye follows the pointer a little: parallax gives the room depth
+    room.eye.x = Math.max(-1, Math.min(1, (e.clientX / window.innerWidth) * 2 - 1));
+    room.eye.y = Math.max(-1, Math.min(1, (e.clientY / window.innerHeight) * 2 - 1));
     const over = onCard(e);
     if (over !== app.cardHover) { app.cardHover = over; document.body.classList.toggle('over-card', over); }
   });
@@ -442,7 +445,8 @@ async function boot() {
   for (let i = 0; i < 120; i++) { t += 1 / 30; renderer.update(1 / 30, t); room.update(1 / 30, t); }
 
   function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    // the first rAF timestamp can predate `last`: never step time backward
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     t += dt;
     renderer.tune(dt);

@@ -3,7 +3,7 @@
 // arms, neck, garment with real folds, weave, seams, lapels, buttons, and the
 // filth particular to each character. Hands: the back of a hand resting on
 // the felt, knuckles, tendons, veins, nails, and each one's own damage.
-import { renderRelief, drawRelief, gauss, segDist, hexRgb } from './relief.js';
+import { renderRelief, drawRelief, gauss, segDist, hexRgb, lightFor } from './relief.js';
 import { vnoise, fbm, hash2, clamp, lerp } from './noise.js';
 import { spots, ridges } from './faces.js';
 
@@ -63,7 +63,17 @@ function torsoSampler(look, id) {
     if (id === 'butcher') h += 2.2 * gauss(x, y, 0, sh + 32, W * 0.7, 12);
     const armD = Math.abs(ax - armX);
     const inArm = armD < armR && y > sh - 2;
-    if (inArm) h = Math.max(h, tz * 0.6 + Math.sqrt(1 - (armD / armR) ** 2) * armR * 0.9 + 1.2);
+    if (inArm) {
+      // the hanging upper arm: round, a deltoid cap at the top, bending
+      // away toward the elbow at the bottom (where the forearm comes forward)
+      const cap = 1.4 * gauss(ax, y, armX, sh + 2.5, armR * 0.9, 3.5);
+      const bend = sm((y - 1) / 6) * 2.2;
+      h = Math.max(h, tz * 0.6 + Math.sqrt(1 - (armD / armR) ** 2) * armR * 0.9 + 1.2 + cap - bend);
+    } else if (y > sh + 3) {
+      // the crease where the arm meets the body: a dark gap that sells depth
+      const gap = Math.max(0, 1 - Math.abs(armD - armR - 0.5) / 1.1) * (ax < armX ? 1 : 0.5);
+      h -= gap * 1.8 * sm((y - (sh + 3)) / 4);
+    }
     s.h = h;
     s.sss = 0.1; s.spec = 0.05; s.gloss = 12;
 
@@ -353,3 +363,162 @@ export function handSprite(id, look, side) {
 }
 
 export { drawRelief };
+
+// ---------------------------------------------------------------- forearms
+// A forearm lying forward onto the felt, built along +x from the elbow
+// (origin) to the wrist (x = FOREARM_LEN), in sleeve or bare skin with each
+// character's own damage. Baked with the lamp rotated into the arm's frame at
+// quantized angles so the light stays above whatever way the arm points.
+export const FOREARM_LEN = 16;
+function forearmSampler(look, id, side) {
+  const L = FOREARM_LEN;
+  const style = look.coat.style;
+  const bare = style === 'apron';
+  const cloth = hexRgb(bare ? look.skin : style === 'shirt' ? (look.shirt || '#c8bfae') : look.coat.color);
+  const cuffC = hexRgb(style === 'shirt' ? (look.shirt || '#c8bfae') : (look.shirt || '#c8bfae'));
+  const skin = hexRgb(look.skin);
+  const tweed = id === 'gent' || id === 'drifter';
+  const thick = id === 'butcher' ? 1.3 : look.build === 'slim' ? 0.85 : 1;
+  const c = [0, 0, 0];
+  return (x, y0, s) => {
+    const y = y0 * side;
+    const t = clamp(x / L, 0, 1);
+    let r = (3.4 - t * 0.9) * thick;
+    if (!bare) r += 0.25 * Math.exp(-(((t - 0.86) / 0.04) ** 2)) - 0.2 * sm((t - 0.9) / 0.05);
+    r += (vnoise(x * 0.5, y > 0 ? 1 : 5, 401) - 0.5) * 0.3;
+    const d = segDist(x, y, 0, 0, L, 0);
+    if (d > r) return;
+    s.a = clamp((r - d) * 3, 0, 1);
+    const cyl = Math.sqrt(Math.max(0, 1 - (d / r) ** 2));
+    s.h = cyl * r;
+    c[0] = cloth[0]; c[1] = cloth[1]; c[2] = cloth[2];
+    if (bare) {
+      // bare skin: hair, the butcher's blood dried to the elbow, veins
+      s.sss = 0.5; s.spec = 0.1; s.gloss = 22;
+      mulc(c, 0.86 + fbm(x * 0.5, y * 0.5, 403, 3) * 0.28);
+      if (hash2(Math.floor(x * 4), Math.floor(y * 9), 405) > 0.8) mixc(c, [50, 30, 20], 0.55);
+      const v = ridges(x * 0.6, y, 0.6, 407, 0.05);
+      if (v) { s.h += 0.2 * v; mixc(c, [96, 90, 110], 0.35 * v); }
+      const bl = fbm(x * 0.3, y * 0.3, 409, 3);
+      if (bl > 0.5 + t * 0.15) mixc(c, [92, 14, 12], clamp((bl - 0.5) * 3, 0, 0.85));
+      s.r = c[0]; s.g = c[1]; s.b = c[2];
+      return;
+    }
+    // cloth: drag folds toward the elbow, weave or tweed, worn shine and grime
+    s.h += (Math.sin(x * 0.8 + y * 0.6 + vnoise(x * 0.3, y * 0.3, 411) * 3) * 0.22 + Math.sin(x * 2.1 - y) * 0.1 * sm((0.4 - t) / 0.3)) * cyl;
+    const g = fbm(x * 0.35, y * 0.35, 413, 4);
+    mulc(c, 0.72 + g * 0.42);
+    if (tweed) { if (((Math.floor(x * 3) + Math.floor(y * 3)) & 1) === 0) mulc(c, 1.12); if (hash2(Math.floor(x * 6), Math.floor(y * 6), 415) > 0.8) mulc(c, 0.8); }
+    else if (((Math.floor(x * 5) + Math.floor(y * 5)) & 1) === 0) mulc(c, 1.04);
+    s.sss = 0.1; s.spec = 0.05 + (style === 'tux' ? 0.12 : 0); s.gloss = 12;
+    // elbow rubbed shiny, frayed at the cuff edge
+    if (t < 0.2) { s.spec += 0.12 * (1 - t / 0.2); mulc(c, 1.06); }
+    if (t > 0.9 && hash2(Math.floor(y * 6), 0, 417) > 0.6) { mixc(c, [cloth[0] * 0.6, cloth[1] * 0.6, cloth[2] * 0.6], 0.6); }
+    // per character: the widow's lace, the saint's wax drips, the debtor's
+    // torn sleeve, the drifter's patch, the gent's moth holes
+    if (id === 'widow' && t > 0.8) { if ((Math.floor(x * 4) + Math.floor(y * 4)) % 3 === 0) mixc(c, [70, 64, 70], 0.4); }
+    if (id === 'saint' && spots(x, y, 0.7, 419, 0.3).d < 0.25) { mixc(c, [220, 210, 180], 0.7); s.h += 0.2; s.spec = 0.4; s.gloss = 40; }
+    if (id === 'debtor' && Math.abs(x - 7 - y * 0.6) < 0.25 && Math.abs(y) < r * 0.7) { mixc(c, [skin[0] * 0.8, skin[1] * 0.6, skin[2] * 0.6], 0.8); s.h -= 0.3; }
+    if (id === 'drifter' && gauss(x, y, 6, 0.5, 2.2, 1.6) > 0.5) { mixc(c, [90, 80, 60], 0.6); if (Math.abs(gauss(x, y, 6, 0.5, 2.2, 1.6) - 0.52) < 0.03) mulc(c, 0.5); }
+    if (id === 'gent' && spots(x, y, 1.1, 421, 0.25).d < 0.12) { mulc(c, 0.3); s.h -= 0.3; }
+    // the shirt cuff peeking out at the wrist
+    if (t > 0.93) {
+      c[0] = cuffC[0]; c[1] = cuffC[1]; c[2] = cuffC[2];
+      mulc(c, 0.75 + fbm(x, y, 423, 2) * 0.3);
+      mixc(c, [120, 100, 60], 0.3);
+      s.h += 0.2; s.sss = 0.15;
+      if (id === 'masque') { c[0] = 26; c[1] = 22; c[2] = 24; s.spec = 0.4; s.gloss = 30; }
+    }
+    s.r = c[0]; s.g = c[1]; s.b = c[2];
+  };
+}
+const FORE = new Map();
+const FORE_STEPS = 48;
+export function forearmSprite(id, look, side, ang) {
+  const q = Math.round((((ang / (Math.PI * 2)) * FORE_STEPS) % FORE_STEPS + FORE_STEPS) % FORE_STEPS) % FORE_STEPS;
+  const key = id + side + ':' + q;
+  if (!FORE.has(key)) {
+    FORE.set(key, renderRelief({ x0: -4.5, y0: -5, x1: FOREARM_LEN + 2, y1: 5 }, 3, forearmSampler(look, id, side),
+      { light: lightFor((q / FORE_STEPS) * Math.PI * 2), cavity: 0.5, cavityRadius: 1, shadowLen: 1.6 }));
+  }
+  return FORE.get(key);
+}
+
+// ---------------------------------------------------------------- chair
+// The high-backed chair: oxblood leather, diamond-tufted between covered
+// buttons, cracked and rubbed through where shoulders have leaned for
+// decades, in a carved wooden frame with brass studs. Local origin at the
+// seat line, as drawChair expects.
+const CHAIR_TOP = -74;
+function chairSampler() {
+  const c = [0, 0, 0];
+  const topOut = (x) => CHAIR_TOP - 3 + (x / 25) ** 2 * 19;
+  const topIn = (x) => CHAIR_TOP + 1 + (x / 21) ** 2 * 16;
+  return (x, y, s) => {
+    if (Math.abs(x) > 25 || y > 2 || y < topOut(x)) return;
+    s.a = 1;
+    const inPanel = Math.abs(x) <= 21 && y >= topIn(x);
+    if (!inPanel) {
+      // carved frame: rounded rail, grain running along it
+      const ex = Math.min(25 - Math.abs(x), y - topOut(x));
+      const ix = Math.min(Math.abs(Math.abs(x) - 21), Math.abs(y - topIn(x)));
+      const w = Math.min(ex, ix + 0.01);
+      s.h = 1.6 + Math.sqrt(Math.max(0, 1 - ((w - 2) / 2.2) ** 2)) * 1.3;
+      const along = Math.abs(x) > 20 ? y : x;
+      const grain = fbm(along * 0.06, (Math.abs(x) > 20 ? x : y) * 0.9, 401, 3);
+      const ring = Math.sin(along * 0.5 + grain * 10) * 0.5 + 0.5;
+      c[0] = 74 + ring * 22; c[1] = 42 + ring * 12; c[2] = 24 + ring * 6;
+      mulc(c, 0.7 + fbm(x * 0.3, y * 0.3, 403, 2) * 0.45);
+      if (hash2(Math.floor(x * 3), Math.floor(y * 0.7), 405) > 0.985) mulc(c, 1.5); // scratches
+      s.spec = 0.18; s.gloss = 22; s.sss = 0.05;
+      // brass studs where the leather is tacked to the frame
+      const ty = topIn(x);
+      for (let i = 0; i < 15; i++) {
+        const t = i / 14, a = Math.PI + t * Math.PI;
+        const sx = Math.cos(a) * 21.8, sy = (t > 0.15 && t < 0.85) ? topIn(sx) - 0.8 : CHAIR_TOP + 16 + Math.sin(a) * 15;
+        const d = Math.hypot(x - sx, y - sy);
+        if (d < 0.9) { s.h = 3.6 + Math.sqrt(1 - (d / 0.9) ** 2) * 0.8; c[0] = 168; c[1] = 128; c[2] = 58; s.spec = 0.7; s.gloss = 50; }
+      }
+      for (const side of [-1, 1]) for (let yy = CHAIR_TOP + 22; yy < 0; yy += 5) {
+        const d = Math.hypot(x - side * 21.8, y - yy);
+        if (d < 0.9) { s.h = 3.6 + Math.sqrt(1 - (d / 0.9) ** 2) * 0.8; c[0] = 168; c[1] = 128; c[2] = 58; s.spec = 0.7; s.gloss = 50; }
+      }
+      void ty;
+    } else {
+      // leather: puffed cushions between buttons on a diamond lattice
+      const y0 = CHAIR_TOP + 10;
+      const p = x / 3.5 + (y - y0) / 9, q = x / 3.5 - (y - y0) / 9;
+      const cp = Math.abs(p - 2 * Math.round(p / 2)), cq = Math.abs(q - 2 * Math.round(q / 2));
+      const crease = Math.min(cp, cq);
+      // nearest button (on the lattice where p and q are both even)
+      const bp = 2 * Math.round(p / 2), bq = 2 * Math.round(q / 2);
+      const bx = (bp + bq) * 1.75, by = y0 + (bp - bq) * 4.5;
+      const db = Math.hypot(x - bx, (y - by) * 0.9);
+      const edge = Math.min(21 - Math.abs(x), y - topIn(x), 2 - y);
+      s.h = 2.6 * Math.min(1, edge / 2.5) + 0.9 * Math.min(1, crease * 2.2) - 1.7 * Math.exp(-(db * db) / 3);
+      c[0] = 92; c[1] = 26; c[2] = 18;
+      mulc(c, 0.8 + fbm(x * 0.2, y * 0.2, 407, 3) * 0.35);
+      s.spec = 0.28; s.gloss = 26; s.sss = 0.08;
+      // rubbed through to brown on the high points where backs have pressed
+      const wear = fbm(x * 0.12, y * 0.09, 409, 3) * sm((-y - 20) / 30) + (crease > 0.7 ? 0.08 : 0);
+      if (wear > 0.5) { mixc(c, [118, 74, 48], clamp((wear - 0.5) * 3, 0, 0.8)); s.spec *= 0.5; }
+      // a web of fine cracks in the dried hide
+      const cr = ridges(x, y, 0.45, 411, 0.03);
+      if (cr) { mixc(c, [40, 12, 8], cr * 0.7); s.h -= cr * 0.2; }
+      const cr2 = ridges(x, y, 1.1, 413, 0.025);
+      if (cr2 && wear > 0.35) mixc(c, [150, 100, 70], cr2 * 0.4);
+      // a split seam with stuffing showing, a dark stain
+      const split = gauss(x, y, 9, CHAIR_TOP + 38, 1.2, 3.5);
+      if (split > 0.4) { c[0] = 150; c[1] = 132; c[2] = 104; s.h += 0.6 * split; s.spec = 0.03; mulc(c, 0.75 + hash2(Math.floor(x * 4), Math.floor(y * 4), 415) * 0.4); }
+      const stain = fbm(x * 0.15 + 3, y * 0.15, 417, 3);
+      if (stain > 0.62) mixc(c, [28, 6, 4], clamp((stain - 0.62) * 4, 0, 0.7));
+      if (db < 1.1) { c[0] = 52; c[1] = 14; c[2] = 10; s.h = 1.5 + Math.sqrt(1 - (db / 1.1) ** 2) * 0.6; s.spec = 0.4; s.gloss = 35; }
+    }
+    s.r = c[0]; s.g = c[1]; s.b = c[2];
+  };
+}
+let CHAIR = null;
+export function chairSprite() {
+  if (!CHAIR) CHAIR = renderRelief({ x0: -26, y0: CHAIR_TOP - 4, x1: 26, y1: 3 }, 3, chairSampler(), { cavity: 0.6, cavityRadius: 1.2, shadowLen: 3 });
+  return CHAIR;
+}

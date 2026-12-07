@@ -122,9 +122,10 @@ export function drawBarLamp(ctx) {
 }
 export function drawBarLampEmissive(ctx, fx) {
   const { x, y } = BAR_LAMP;
-  const g = ctx.createRadialGradient(x, y + 1.5, 0.5, x, y + 1.5, 9);
-  g.addColorStop(0, 'rgba(255,200,140,0.95)');
-  g.addColorStop(1, 'rgba(255,90,40,0)');
+  const k = fx && fx.bar != null ? fx.bar : 0.8;
+  const g = ctx.createRadialGradient(x, y + 1.5, 0.5, x, y + 1.5, 7);
+  g.addColorStop(0, `rgba(255,170,100,${0.5 * k})`);
+  g.addColorStop(1, 'rgba(255,80,30,0)');
   ctx.fillStyle = g; ctx.fillRect(x - 9, y - 1, 18, 10);
 }
 

@@ -11,7 +11,7 @@
 // o = { t, breath, blink, turn (-1..1), sheet (bool), lean (0..1), tap }
 import { shade, mix, hexToRgb, rgb } from './noise.js';
 import { headArtFor, drawHead as drawFace } from './faces.js';
-import { torsoSprite, handSprite, drawRelief, TORSO_SH } from './bodies.js';
+import { torsoSprite, handSprite, chairSprite, forearmSprite, drawRelief, TORSO_SH, FOREARM_LEN } from './bodies.js';
 import { CHARACTERS } from '../../shared/characters.js';
 
 const TAU = Math.PI * 2;
@@ -39,49 +39,9 @@ export function headPos(look, o) {
 }
 
 // ---------------------------------------------------------------- chair
-export function drawChair(ctx, o = {}) {
-  const top = -74;
-  ctx.save();
-  // frame
-  ctx.beginPath();
-  ctx.moveTo(-25, 2); ctx.lineTo(-25, top + 16);
-  ctx.quadraticCurveTo(-25, top, 0, top - 3);
-  ctx.quadraticCurveTo(25, top, 25, top + 16);
-  ctx.lineTo(25, 2); ctx.closePath();
-  ctx.fillStyle = lin(ctx, -25, 0, 25, 0, [[0, '#24120a'], [0.5, '#4a2a16'], [1, '#1a0c06']]);
-  ctx.fill();
-  // tufted leather panel
-  ctx.beginPath();
-  ctx.moveTo(-21, 2); ctx.lineTo(-21, top + 17);
-  ctx.quadraticCurveTo(-21, top + 4, 0, top + 1);
-  ctx.quadraticCurveTo(21, top + 4, 21, top + 17);
-  ctx.lineTo(21, 2); ctx.closePath();
-  ctx.fillStyle = rad(ctx, -4, top + 18, 2, 40, [[0, '#6a2218'], [0.6, '#40120c'], [1, '#220806']]);
-  ctx.fill();
-  ctx.clip();
-  // diamond tufting
-  for (let row = 0; row < 7; row++) {
-    for (let col = -3; col <= 3; col++) {
-      const bx = col * 7 + (row % 2 ? 3.5 : 0);
-      const by = top + 10 + row * 9;
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ellipse(ctx, bx, by + 1, 3.4, 2.2); ctx.fill();
-      ctx.fillStyle = 'rgba(255,180,140,0.08)';
-      ellipse(ctx, bx - 1, by - 2.5, 2.6, 1.6); ctx.fill();
-      ctx.fillStyle = '#120403';
-      ctx.fillRect(bx - 0.6, by - 0.6, 1.2, 1.2);
-    }
-  }
-  // wear on the leather
-  ctx.fillStyle = 'rgba(140,90,70,0.18)';
-  ellipse(ctx, 6, top + 24, 6, 4, 0.4); ctx.fill();
-  ctx.restore();
-  // brass studs on the frame edge
-  ctx.fillStyle = '#9a7a3a';
-  for (let i = 0; i < 9; i++) {
-    const a = Math.PI + (i / 8) * Math.PI;
-    ctx.fillRect(Math.cos(a) * 23 - 0.5, top + 14 + Math.sin(a) * 15 - 0.5, 1, 1);
-  }
+export function drawChair(ctx) {
+  // relief-shaded leather and wood (bodies.js), cached once
+  drawRelief(ctx, chairSprite());
 }
 
 // ---------------------------------------------------------------- body
@@ -92,6 +52,17 @@ export function drawCharacterBody(ctx, look, o = {}) {
   const sh = -40 + hp.breath * 0.6 + (o.lean || 0) * 3 + (o.shoulderDY || 0);
   const coat = look.coat.color;
   const trim = look.coat.trim || shade(coat, 0.7);
+
+  // --- the body's own shadow thrown back onto the chair by the lamp above
+  // and in front: soft, offset down and to the right, darkest near the body
+  ctx.save();
+  const shd = ctx.createRadialGradient(hp.x * 0.5 + 2, sh + 4, 2, hp.x * 0.5 + 2, sh + 4, W + 12);
+  shd.addColorStop(0, 'rgba(0,0,0,0.55)'); shd.addColorStop(0.6, 'rgba(0,0,0,0.3)'); shd.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = shd;
+  ctx.beginPath(); ctx.ellipse(hp.x * 0.5 + 2, sh - 2, W + 10, 30, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(hp.x + 2.5, hp.y + 3, 11, 13, 0, 0, TAU); ctx.fill();
+  ctx.restore();
 
   // --- torso, arms and neck: a cached relief sprite, squashed/stretched to
   // follow breathing, leaning and shrugging (its bottom stays on the rim)
@@ -422,22 +393,19 @@ export function drawCharacterHands(ctx, look, o = {}) {
     // reachR: the right hand (screen left, as they face you) goes to the card
     const reach = side === -1 ? (o.reachR || 0) : 0;
     const hx = side * (7 + (o.handSpread || 0)) + reach * 3.5, hy = 9 + (o.handFwd || 0) - (side === 1 ? (o.knock || 0) : 0) + reach * 5;
-    // forearm
-    ctx.beginPath();
-    ctx.moveTo(sx - side * 4, sy); ctx.lineTo(sx + side * 3, sy + 1);
-    ctx.lineTo(hx + side * 2.5, hy - 1); ctx.lineTo(hx - side * 2.5, hy - 3.5);
-    ctx.closePath();
-    ctx.fillStyle = lin(ctx, 0, sy, 0, hy, [[0, shade(sleeve, 0.7)], [1, shade(sleeve, 1.15)]]);
-    ctx.fill();
-    if (!bare) {
-      // cuff
-      ctx.fillStyle = look.coat.style === 'shirt' ? shade(look.shirt, 0.8) : (look.shirt || '#c8bfae');
-      ctx.beginPath(); ctx.moveTo(hx - side * 2.6, hy - 3.6); ctx.lineTo(hx + side * 2.6, hy - 1.2); ctx.lineTo(hx + side * 2.2, hy + 0.2); ctx.lineTo(hx - side * 3, hy - 2.2); ctx.fill();
-    } else {
-      ctx.fillStyle = 'rgba(40,20,10,0.35)';
-      for (let i = 0; i < 6; i++) ctx.fillRect(sx + (hx - sx) * (i / 6) - 1, sy + (hy - sy) * (i / 6), 0.6, 0.6);
-      ctx.fillStyle = look.shirt; ctx.fillRect(sx - 3, sy - 1, 6, 2);
-    }
+    // forearm: a relief sprite lit from the lamp whatever its angle,
+    // stretched from the elbow to the wrist, with a soft contact shadow
+    const ex = sx, ey = sy, wx = hx, wy = hy - 1.6;
+    const ang = Math.atan2(wy - ey, wx - ex), len = Math.hypot(wx - ex, wy - ey);
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.translate((ex + wx) / 2 + 0.8, (ey + wy) / 2 + 2.2); ctx.rotate(ang);
+    ctx.beginPath(); ctx.ellipse(0, 0, len * 0.55, 3, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.translate(ex, ey); ctx.rotate(ang); ctx.scale(len / FOREARM_LEN, 1);
+    drawRelief(ctx, forearmSprite(look.id || guessId(look), look, side, ang));
+    ctx.restore();
     // hand: detailed relief sprite, fingers toward the felt's centre
     const hs = handSprite(look.id || guessId(look), look, side);
     ctx.save();

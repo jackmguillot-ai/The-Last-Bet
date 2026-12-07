@@ -75,6 +75,10 @@ function trait(look, over) {
 
 // ---------------------------------------------------------------- geometry
 function widthAt(T, y) {
+  const w = widthBase(T, y);
+  return T.widthMod && w > 0 ? Math.max(0.2, w + T.widthMod(y, w)) : w;
+}
+function widthBase(T, y) {
   if (y < T.crownY || y > T.chinY) return 0;
   if (y < -2) { const t = (y + 2) / (T.crownY + 2); return T.rx * Math.sqrt(Math.max(0, 1 - t * t)); }
   if (y < 3) return lerp(T.rx, T.cheekW, sm((y + 2) / 5));
@@ -891,64 +895,103 @@ export const FACE_TRAITS = {
 };
 
 // THE HOUSE. Built at player-head proportions, drawn 1.31x larger. A long
-// waxen skull stretched over the bone, sockets with nothing in them, skin
-// pulled thin and veined at the temples, the grin cut wider than any mouth
-// and sewn up toward the ears, crooked and suppurating.
+// gaunt skull with the skin shrunk onto it: temples caved in, cheekbones like
+// knuckles, cheeks sucked hollow under them, deep sockets with only a
+// pinprick of light far back in each. Thin oiled hair combed straight back
+// over a mottled scalp, an old autopsy seam up the crown, and a mouth whose
+// lips have withdrawn from the teeth so he is always grinning.
 FACE_TRAITS.dealer = {
-  skinHex: '#b8a898', rx: 7.9, cheekW: 7.0, jawW: 5.6, chinY: 11.6, crownY: -13.2, chinRound: 1.7,
-  eyeX: 3.3, eyeY: -2.65, eyeW: 1.95, eyeH: 1.05, socket: 3.4, brow: 1.4, browY: -5,
-  noseLen: 1.15, noseTip: 0.7, noseW: 0.8, bridge: 1.3, cheekbone: 1.6, hollow: 1.8, temple: 1.5, fold: 0.9, bags: 0.4,
-  lipU: 0.1, lipL: 0.1, mouthW: 3.5, mouthY: 4.9, chin: 1.2, mottle: 0.14, pores: 0.9, flush: 0, oil: 0.25, sss: 0.35,
-  hairline: -8.2, recede: 0.55, browStyle: 'heavy', eyes: { '-1': 'void', 1: 'void' }, ear: { out: 0.3, scale: 1.25 },
+  skinHex: '#9c8e76', rx: 7.25, cheekW: 6.4, jawW: 5.1, chinY: 12.2, crownY: -13.8, chinRound: 1.55,
+  eyeX: 3.05, eyeY: -2.2, eyeW: 1.7, eyeH: 0.9, socket: 3.9, brow: 1.55, browY: -4.6,
+  noseLen: 1.25, noseTip: 0.55, noseW: 0.72, bridge: 1.55, crook: 0.25,
+  cheekbone: 2.1, hollow: 2.6, temple: 2.2, fold: 1.25, bags: 0.7,
+  lipU: -0.25, lipL: 0.05, mouthW: 2.9, mouthY: 5.0, chin: 1.5, jowl: -0.3,
+  mottle: 0.2, pores: 1.1, flush: 0, oil: 0.3, sss: 0.3,
+  hairline: -8.3, recede: 0.75, browStyle: 'thin', ear: { out: 0.05, scale: 1.12 },
+  iris: '#9a9886', sclera: [178, 160, 118], bloodshot: 0.85, droop: { '-1': 0.38, 1: 0.3 },
+  lip: [92, 66, 70],
+  // the skull shows through the silhouette: caved temples, cheekbones that
+  // stick out, cheeks sucked in under them, a hard angle at the jaw
+  widthMod(y, w) {
+    return -0.55 * gauss(0, y, 0, -5.2, 1, 1.6) + 0.35 * gauss(0, y, 0, 0.2, 1, 1.2)
+      - 0.75 * gauss(0, y, 0, 4.6, 1, 1.3) + 0.35 * gauss(0, y, 0, 8.2, 1, 0.9);
+  },
   mod(x, y, s, c, o) {
     const f = o.front, ax = Math.abs(x);
-    // waxen, faintly green-grey
-    mixc(c, [150, 155, 130], 0.12);
+    // sallow, grey-green under the yellow, darker where the skin is thinnest
+    mixc(c, [128, 132, 108], 0.16);
+    mulc(c, 1 - 0.18 * gauss(ax, y, 6.2, -3.5, 1.6, 3.2) - 0.22 * gauss(ax, y, 4.5, 5.0, 1.6, 1.8) * f);
     // veins raised under the thin skin of the temples and skull
     const v = ridges(x, y, 0.8, 301, 0.05) * (gauss(ax, y, 6.4, -5, 2.4, 4) + gauss(x, y, 0, -11, 5, 2.5) * 0.7);
-    if (v > 0) { s.h += 0.12 * v; mixc(c, [90, 100, 120], clamp(v, 0, 1) * 0.55); }
-    // age spots and grave mould at the hairline
-    const sp = spots(x, y + 40, 0.7, 303, 0.4);
-    if (sp.d < 0.22 + sp.id * 0.4) mixc(c, [100, 80, 50], 0.45);
-    const mould = fbm(x * 1.2, y * 1.2, 305, 3) * sm((y + 7.5) / -2) * (1 - sm((ax - 6.5) / 1.5));
-    if (mould > 0.5) mixc(c, [90, 110, 70], clamp((mould - 0.5) * 2, 0, 0.5));
+    if (v > 0) { s.h += 0.14 * v; mixc(c, [82, 92, 112], clamp(v, 0, 1) * 0.55); }
+    // liver spots and a crust of grave mould at the hairline
+    const sp = spots(x, y + 40, 0.7, 303, 0.45);
+    if (sp.d < 0.22 + sp.id * 0.4 && y < 2.5) mixc(c, [104, 82, 52], 0.42 * sm((2.5 - y) / 2));
+    // a long-healed gash across the brow into the hairline
+    const gsh = segDist(x, y, -1.2, -6.2, 3.6, -9.4);
+    if (gsh < 0.45) { const k = 1 - gsh / 0.45; s.h -= 0.3 * k * (gsh < 0.15 ? 1 : -0.6); mixc(c, [150, 110, 100], 0.5 * k); }
     if (f <= 0) return;
-    // skin stretched tight over the cheekbones (shiny), furrowed brow
-    const tight = gauss(ax, y, 4.9, 0.6, 1.6, 1);
-    s.spec = Math.max(s.spec, 0.35 * tight); if (tight > 0.3) s.gloss = 40;
-    if (y < -5.4 && y > -9.5) { const w = Math.max(0, Math.sin(y * 3.4 + Math.cos(x * 0.5)) - 0.5); s.h -= w * 0.45; mulc(c, 1 - w * 0.25); }
-    // sockets: soot-dark all round
-    const so = gauss(ax, y, 3.3, -2.6, 2.6, 2);
-    mixc(c, [30, 18, 20], clamp(so * 1.2, 0, 0.85));
-    // the cut grin: scars from the mouth corners up toward the ears,
-    // stitched with black thread, weeping at the seams
-    for (const sd of [-1, 1]) {
-      const d = segDist(x, y, sd * 5.5, 3.0, sd * 7.4, 0.1);
-      const along = clamp(((x * sd) - 5.5) / 1.9, 0, 1);
-      if (d < 0.7) {
-        const k = 1 - d / 0.7;
-        mixc(c, [150, 70, 66], k * 0.8);
-        s.h -= (d < 0.18 ? 0.45 : -0.15) * k;
-        if (d < 0.25) { mixc(c, [70, 14, 14], 0.7); s.spec = 0.5; s.gloss = 40; }
-        // stitches across the cut
-        const ph = (along * 7) % 1;
-        if (ph < 0.18 && d < 0.6) { mixc(c, [14, 10, 10], 0.95); s.h += 0.12; }
-        // yellow crust at the seam
-        if (hash2(Math.floor(x * 6), Math.floor(y * 6), 307) > 0.8 && d < 0.4) mixc(c, [180, 160, 90], 0.6);
-      }
+    // skin stretched tight and shiny over the cheekbones and the brow
+    const tight = gauss(ax, y, 4.9, 0.8, 1.6, 0.9) + 0.6 * gauss(ax, y, 2.6, -4.8, 2, 0.8);
+    s.spec = Math.max(s.spec, 0.38 * tight); if (tight > 0.3) s.gloss = 42;
+    // cords of the jaw muscle standing out below the hollows
+    s.h += 0.45 * Math.exp(-((segDist(ax, y, 5.6, 3.2, 4.6, 9.2) / 0.5) ** 2)) * f;
+    // deep furrows in the forehead, crow's feet, creases cut down from the
+    // nose to past the mouth corners
+    if (y < -5.6 && y > -9.6) { const w = Math.max(0, Math.sin(y * 3.4 + Math.cos(x * 0.5)) - 0.6) * sm((7 - ax) / 2); s.h -= w * 0.45; mulc(c, 1 - w * 0.18); }
+    for (let i = 0; i < 3; i++) {
+      const d = segDist(ax, y, 5.0, -2.6 + i * 0.7, 6.4, -3.4 + i * 1.1);
+      if (d < 0.14) { s.h -= 0.18; mulc(c, 0.8); }
     }
-    // dried drool / blood at the chin
-    const dr = segDist(x, y, 1.8, 6.4, 2.0, 9.6);
-    if (dr < 0.2) mixc(c, [80, 30, 24], 0.6);
+    // sockets: bruised soot-dark all round, wet at the bottom
+    const so = gauss(ax, y, 3.1, -2.2, 2.4, 1.9);
+    mixc(c, [40, 22, 22], clamp(so * 1.1, 0, 0.72));
+    const wet = gauss(ax, y, 3.0, -0.9, 1.3, 0.35);
+    if (wet > 0.3) { mixc(c, [110, 40, 40], (wet - 0.3) * 0.8); s.spec = 0.6; s.gloss = 50; }
+    // receded lips: a grey-mauve rim pulled back from the teeth, cracked,
+    // with deep creases where the grin pulls the cheeks up
+    const my = this.mouthY;
+    for (const sd of [-1, 1]) {
+      const d = segDist(x, y, sd * 4.9, my + 0.2, sd * 6.0, my - 1.6);
+      if (d < 0.5) { const k = 1 - d / 0.5; s.h -= 0.55 * k; mulc(c, 1 - 0.35 * k); }
+    }
+    const lipBand = Math.abs(ax / 5.1) < 1 ? Math.exp(-(((y - (my - 1.85 + (ax / 5.1) ** 2 * -1.1)) / 0.45) ** 2)) + Math.exp(-(((y - (my + 2.6 - (ax / 5.1) ** 2 * 1.5)) / 0.5) ** 2)) : 0;
+    if (lipBand > 0.05) {
+      mixc(c, [96, 64, 66], lipBand * 0.75);
+      s.h += 0.25 * lipBand;
+      if (hash2(Math.floor(x * 3.2), 0, 309) > 0.7) { mulc(c, 0.78); s.h -= 0.1; }   // vertical cracks
+    }
+    // a weeping sore at the corner of the mouth, dried run-off to the chin
+    const sore = gauss(x, y, 4.6, my + 0.9, 0.6, 0.5);
+    if (sore > 0.2) { mixc(c, [130, 48, 40], sore * 0.8); s.spec = 0.5; s.gloss = 45; s.h += 0.15 * sore; }
+    const dr = segDist(x, y, 4.5, my + 1.4, 4.1, 10.2);
+    if (dr < 0.22) mixc(c, [80, 34, 24], 0.55);
+  },
+  modEar(ex, ey, s, c) {
+    // grey, not pink; a torn notch at the top of the rim
+    mixc(c, [150, 138, 122], 0.5);
+    if (ey < -0.6 && Math.abs(ex) > 0.55 && Math.abs(ex) < 0.95) { s.a *= 0.2; }
   },
 };
 
 FACE_TRAITS.dealer.modTop = (x, y, s, c, o) => {
-  // grey at the temples of the slicked-back hair
+  // thin hair oiled flat straight back: fine combed strands with the mottled
+  // scalp showing between them, thinnest on top, greyer at the temples
+  if (!hairCovers(o.T, o.phi, y)) return;
   const a = Math.abs(o.phi);
-  if (a > 0.6 && a < 1.5 && y < -3 && hairCovers(o.T, o.phi, y)) mixc(c, [120, 116, 110], 0.45 * sm((a - 0.6) / 0.3) * sm((-3 - y) / 2));
+  s.h -= 0.3 * sm((-y - 9) / 2);                         // plastered flat on top
+  const fine = vnoise(o.phi * 90, y * 0.3, 313);
+  const top = 1 - sm((a - 0.15) / 0.8);
+  const gap = sm((fine - (0.8 - 0.1 * top)) * 10);
+  if (gap > 0) {
+    const sk = o.T.skin;
+    mixc(c, [sk[0] * 0.55, sk[1] * 0.5, sk[2] * 0.45], gap * 0.5);
+  }
+  // the comb lines: shine along the strands
+  s.spec = 0.25 + 0.3 * vnoise(o.phi * 60, y * 0.04, 315); s.gloss = 40;
+  if (a > 0.6 && a < 1.6 && y < -1) mixc(c, [104, 100, 94], 0.45 * sm((a - 0.6) / 0.3) * sm((-1 - y) / 2));
 };
-export const DEALER_LOOK = { skin: '#b8a898', hair: { style: 'long', color: '#2a1d16', stringy: true }, face: { brows: 'heavy' } };
+export const DEALER_LOOK = { skin: '#9c8e76', hair: { style: 'slick', color: '#1a1410' }, face: { brows: 'thin' } };
 
 const ARTS = new Map();
 export function headArtFor(id, look) {

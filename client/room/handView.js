@@ -152,7 +152,9 @@ export class HandView {
     if (target.pin) {
       this.right.x = target.x; this.right.y = target.y; this.right.rot += (target.rot - this.right.rot) * Math.min(1, dt * 12);
       this.right.vx = 0; this.right.vy = 0; this.right.vrot = 0;
-    } else spring(this.right, target, Math.min(dt, 0.033));
+    } else spring(this.right, target, clamp01(dt / 0.033) * 0.033);
+    // belt and braces: a bad frame must never send the hand off forever
+    if (!Number.isFinite(this.right.x + this.right.y + this.right.rot)) this.right = { ...RIGHT_REST };
   }
 
   // ---------------------------------------------------------------- poses

@@ -4,6 +4,7 @@
 // Colors here are *albedo*: the renderer lights them every frame.
 import { W, H, RW, RH, SCALE, VP, WALL, TABLE_E, WINDOW, CLOCK, TV, SHRINE, DOOR, BAR, EXIT_SIGN, NEON } from './layout.js';
 import { fbm, vnoise, hash2, clamp, lerp, smoothstep, hexToRgb, seededRandom, rgb, shade } from './noise.js';
+import { ridges } from './faces.js';
 
 const HW = (WALL.R - WALL.L) / 2;
 const HH_T = VP.y - WALL.T;
@@ -140,6 +141,56 @@ function floor(u, w) {
   return c;
 }
 
+// ---------------------------------------------------------------- grime
+// Detail finer than a layout unit, evaluated per render pixel on top of the
+// materials: grain, black mould blooming from the corners and the ceiling
+// line, hairline cracks through the plaster, old blood that ran down the
+// wall in a few places and was never washed off.
+const MOULD = [24, 28, 16];
+const DRIPS = [
+  { x: 96, y: 70, n: 5, w: 6, len: 34 },   // beside the shrine
+  { x: 214, y: 58, n: 4, w: 5, len: 26 },  // over the window's left curtain
+  { x: 330, y: 82, n: 3, w: 4, len: 30 },  // by the bar
+];
+function grime(c, x, y, X, Y, wall, cornerK) {
+  // per-pixel grain: paper fibre, wood, plaster
+  c = mul(c, 0.93 + hash2(X, Y, 501) * 0.14);
+  // mould: clusters of fuzzy specks where it's damp
+  const damp = Math.max(smoothstep(62, 38, y), cornerK, wall ? smoothstep(WAINSCOT_TOP - 14, WAINSCOT_TOP - 2, y) * 0.5 : 0, !wall ? smoothstep(WALL.B - 14, WALL.B, y) * 0.8 : 0);
+  if (damp > 0.05) {
+    const m = fbm(x * 0.22, y * 0.22, 503, 4) * damp;
+    if (m > 0.32) {
+      const k = clamp((m - 0.32) * 3.2, 0, 0.85);
+      c = mixc(c, MOULD, k * (hash2(X, Y, 505) > 0.35 ? 1 : 0.55));
+      if (hash2(X >> 1, Y >> 1, 507) > 0.93) c = mixc(c, [70, 78, 48], k * 0.6); // greenish bloom
+    }
+  }
+  if (wall) {
+    // hairline cracks with a lit lower lip
+    const cr = ridges(x, y, 0.035, 509, 0.012);
+    if (cr) c = mixc(c, [14, 8, 6], cr * 0.8);
+    else if (ridges(x, y - 0.5, 0.035, 509, 0.012)) c = mul(c, 1.12);
+    // old blood: a smear, and runs dripping from it
+    for (const d of DRIPS) {
+      const dx = x - d.x;
+      if (Math.abs(dx) > d.w + 1 || y < d.y - 4 || y > d.y + d.len) continue;
+      const smear = Math.exp(-((dx / d.w) ** 2) - (((y - d.y) / 3) ** 2));
+      let run = 0;
+      for (let i = 0; i < d.n; i++) {
+        const rx = d.x + (i - (d.n - 1) / 2) * (d.w * 1.6 / d.n) + (hash2(i, 3, 511) - 0.5) * 2;
+        const L = d.len * (0.35 + hash2(i, 5, 513) * 0.65);
+        const t = (y - d.y) / L;
+        if (t < 0 || t > 1) continue;
+        const wdt = 0.55 * (1 - t * 0.6) + (t > 0.94 ? 0.35 : 0); // a bead at the end
+        if (Math.abs(x - rx - Math.sin(y * 0.3 + i) * 0.3) < wdt) run = Math.max(run, 1 - t * 0.35);
+      }
+      const k = Math.max(smear * 0.8, run * 0.75);
+      if (k > 0.02) c = mixc(c, [62, 6, 5], k * (0.8 + fbm(x * 0.5, y * 0.5, 515, 2) * 0.3));
+    }
+  }
+  return c;
+}
+
 // ---------------------------------------------------------------- back layer
 export function paintBackLayer(fonts) {
   const canvas = makeCanvas();
@@ -161,20 +212,24 @@ export function paintBackLayer(fonts) {
         // corner occlusion on the back wall
         const ex = Math.min(x - WALL.L, WALL.R - x), ey = Math.min(y - WALL.T, WALL.B - y);
         c = mul(c, 0.55 + 0.45 * smoothstep(0, 9, Math.min(ex, ey * 1.4)));
+        c = grime(c, x, y, X, Y, y < WAINSCOT_TOP, smoothstep(26, 0, Math.min(ex, ey * 1.2)));
       } else if (sx >= sy) {
         const along = (1 - 1 / s) * DEPTH * (dx < 0 ? 1 : -1);
         const v = VP.y + dy / s;
         c = v < WAINSCOT_TOP ? wallpaper(along + 500, v) : wainscot(along + 500, v);
         // side walls sit a little darker; the corner seam darkest
         c = mul(c, 0.7 * (0.6 + 0.4 * smoothstep(1.0, 1.25, s)));
+        c = grime(c, along + 500, v, X, Y, false, smoothstep(1.25, 1.0, s) * 0.8);
       } else if (dy < 0) {
         const u = VP.x + dx / s;
         c = ceiling(u, (1 - 1 / s) * DEPTH);
         c = mul(c, 0.5 + 0.5 * smoothstep(1.0, 1.4, s));
+        c = grime(c, u, (1 - 1 / s) * DEPTH, X, Y, false, 0.6);
       } else {
         const u = VP.x + dx / s;
         c = floor(u, (1 - 1 / s) * DEPTH);
         c = mul(c, 0.55 + 0.45 * smoothstep(1.0, 1.3, s));
+        c = mul(c, 0.92 + hash2(X, Y, 517) * 0.16);
       }
       const i = (Y * RW + X) * 4;
       d[i] = clamp(c[0], 0, 255); d[i + 1] = clamp(c[1], 0, 255); d[i + 2] = clamp(c[2], 0, 255); d[i + 3] = 255;
@@ -208,7 +263,50 @@ export function paintBackLayer(fonts) {
   paintSkull(ctx);
   paintNotices(ctx, rnd);
   paintFloorClutter(ctx);
+  // cobwebs strung across the corners, sagging, a few threads broken
+  paintCobweb(ctx, WALL.L + 0.5, WALL.T + 0.5, 1, 1, 16, 11);
+  paintCobweb(ctx, WALL.R - 0.5, WALL.T + 0.5, -1, 1, 13, 23);
+  paintCobweb(ctx, 0, 0, 1, 1, 30, 31);
+  paintCobweb(ctx, W, 0, -1, 1, 24, 37);
+  paintCobweb(ctx, DOOR.x - 4, DOOR.y - 4, 1, 1, 7, 41);
   return canvas;
+}
+
+function paintCobweb(ctx, x, y, dx, dy, size, seed) {
+  const rnd = seededRandom(seed);
+  const spokes = 6 + Math.floor(rnd() * 3);
+  const ends = [];
+  for (let i = 0; i < spokes; i++) {
+    const a = (i / (spokes - 1)) * (Math.PI / 2) * (0.92 + rnd() * 0.08);
+    const r = size * (0.7 + rnd() * 0.45);
+    ends.push({ ux: Math.cos(a) * dx, uy: Math.sin(a) * dy, r });
+  }
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(196,186,166,0.32)'; ctx.lineWidth = 0.35;
+  ctx.beginPath();
+  for (const e of ends) { ctx.moveTo(x, y); ctx.lineTo(x + e.ux * e.r, y + e.uy * e.r); }
+  ctx.stroke();
+  // the spiral: sagging threads between neighbouring spokes
+  ctx.strokeStyle = 'rgba(196,186,166,0.22)'; ctx.lineWidth = 0.3;
+  for (let ring = 0.18; ring < 1; ring += 0.11 + rnd() * 0.05) {
+    ctx.beginPath();
+    for (let i = 0; i < ends.length - 1; i++) {
+      if (rnd() < 0.12) continue; // broken
+      const a = ends[i], b = ends[i + 1];
+      const ra = Math.min(a.r, size) * ring, rb = Math.min(b.r, size) * ring;
+      const ax = x + a.ux * ra, ay = y + a.uy * ra, bx = x + b.ux * rb, by = y + b.uy * rb;
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo((ax + bx) / 2 - (dx * 0.4), (ay + by) / 2 + 0.6 + ring * 0.8, bx, by);
+    }
+    ctx.stroke();
+  }
+  // dust caught in it, and a dead fly
+  ctx.fillStyle = 'rgba(150,140,120,0.35)';
+  for (let i = 0; i < 6; i++) { const e = ends[Math.floor(rnd() * ends.length)], r = e.r * rnd(); ctx.fillRect(x + e.ux * r, y + e.uy * r, 0.5, 0.5); }
+  ctx.fillStyle = '#0c0806';
+  const e = ends[2]; ctx.beginPath(); ctx.ellipse(x + e.ux * e.r * 0.55, y + e.uy * e.r * 0.55, 0.7, 0.45, 0.6, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- props
@@ -362,14 +460,28 @@ function paintDoor(ctx, rnd) {
   g.addColorStop(0, '#5a5048'); g.addColorStop(0.5, '#3f3832'); g.addColorStop(1, '#25201c');
   rect(ctx, x, y, w, h, g);
   // rust & grime
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 900; i++) {
     const px = x + rnd() * w, py = y + rnd() * h;
     const k = fbm(px * 0.12, py * 0.08, 55);
-    if (k > 0.5) {
-      ctx.fillStyle = k > 0.62 ? 'rgba(110,45,18,0.55)' : 'rgba(30,22,18,0.5)';
-      ctx.fillRect(px, py, 1 + rnd() * 2, 1 + rnd() * 3);
+    if (k > 0.48) {
+      ctx.fillStyle = k > 0.6 ? `rgba(${100 + rnd() * 30 | 0},${36 + rnd() * 20 | 0},14,0.5)` : 'rgba(30,22,18,0.45)';
+      ctx.beginPath(); ctx.ellipse(px, py, 0.25 + rnd() * 0.8, 0.25 + rnd() * 1.2, rnd() * 3, 0, Math.PI * 2); ctx.fill();
     }
   }
+  // a bloody handprint dragged down the door, fingers spread
+  ctx.save();
+  ctx.translate(x + 32, y + 52); ctx.rotate(0.12);
+  ctx.fillStyle = 'rgba(78,8,6,0.75)';
+  ctx.beginPath(); ctx.ellipse(0, 0, 3, 3.6, 0, 0, Math.PI * 2); ctx.fill();
+  for (const [fx, fy, l, a] of [[-2.6, -2.5, 4, -0.5], [-1, -3.4, 5, -0.15], [0.8, -3.4, 5.4, 0.08], [2.4, -2.8, 4.4, 0.35], [3.2, 0.5, 3.2, 1.1]]) {
+    ctx.save(); ctx.translate(fx, fy); ctx.rotate(a);
+    ctx.beginPath(); ctx.ellipse(0, -l / 2, 0.75, l / 2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  // dragged: streaks below
+  ctx.fillStyle = 'rgba(70,8,6,0.5)';
+  for (let i = -2; i <= 2; i++) ctx.fillRect(i * 1.1 - 0.3, 2, 0.6, 9 + Math.abs(i) * -1.2 + (i === 0 ? 3 : 0));
+  ctx.restore();
   // rust streaks from hinges
   ctx.fillStyle = 'rgba(100,40,15,0.45)';
   ctx.fillRect(x + 1, y + 10, 1, 18); ctx.fillRect(x + 1, y + 60, 1, 14);
@@ -387,14 +499,28 @@ function paintDoor(ctx, rnd) {
   rect(ctx, x + w - 9, y + 46, 3, 10, '#8a7a66'); rect(ctx, x + w - 9, y + 46, 1, 10, '#b8a890');
   // chains crossing the door
   ctx.lineWidth = 1.2;
+  // chains: oval links, alternately face-on and edge-on, sagging between
+  // their anchors, rust bleeding from each one
   const chain = (x0, y0, x1, y1) => {
-    const n = Math.hypot(x1 - x0, y1 - y0) / 2.2;
+    const n = Math.hypot(x1 - x0, y1 - y0) / 1.9;
+    const ang = Math.atan2(y1 - y0, x1 - x0);
     for (let i = 0; i < n; i++) {
       const t = i / n;
       const sag = Math.sin(t * Math.PI) * 4;
       const px = lerp(x0, x1, t), py = lerp(y0, y1, t) + sag;
-      ctx.fillStyle = i % 2 ? '#7a7066' : '#3a342e';
-      ctx.fillRect(px - 0.8, py - 0.8, i % 2 ? 1.6 : 2, i % 2 ? 2 : 1.4);
+      const a = ang + Math.cos(t * Math.PI) * 0.35 * Math.sign(y1 - y0 || 1);
+      ctx.save(); ctx.translate(px, py); ctx.rotate(a);
+      if (i % 2) { // face-on: an open ring
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 0.7;
+        ctx.beginPath(); ctx.ellipse(0.25, 0.35, 1.25, 0.75, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#7e746a'; ctx.lineWidth = 0.55;
+        ctx.beginPath(); ctx.ellipse(0, 0, 1.25, 0.75, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#b8ac98'; ctx.fillRect(-0.6, -0.8, 0.8, 0.3);
+      } else { // edge-on: a bar
+        ctx.fillStyle = '#2e2924'; ctx.fillRect(-1.2, -0.35, 2.4, 0.7);
+        ctx.fillStyle = '#6a6056'; ctx.fillRect(-1.1, -0.35, 2.2, 0.25);
+      }
+      ctx.restore();
     }
   };
   chain(x - 3, y + 26, x + w + 3, y + 54);
@@ -458,18 +584,82 @@ function paintWindow(ctx) {
   }
 }
 
+// One bottle: rounded shoulders, a neck, a glass body with the liquid
+// line, a stained label, a cork or a foil, and the lamp's sheen down one side.
+function bottle(ctx, bx, sy, bw, bh, col, rnd) {
+  const nw = Math.max(1, bw * 0.38), cx = bx + bw / 2;
+  const shoulder = sy - bh + Math.min(3, bh * 0.28);
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.moveTo(bx, sy); ctx.lineTo(bx, shoulder);
+  ctx.quadraticCurveTo(bx, sy - bh, cx - nw / 2, sy - bh - 0.4);
+  ctx.lineTo(cx - nw / 2, sy - bh - 3); ctx.lineTo(cx + nw / 2, sy - bh - 3);
+  ctx.lineTo(cx + nw / 2, sy - bh - 0.4);
+  ctx.quadraticCurveTo(bx + bw, sy - bh, bx + bw, shoulder);
+  ctx.lineTo(bx + bw, sy); ctx.closePath(); ctx.fill();
+  // liquid line: emptier above it
+  const level = sy - bh * (0.15 + rnd() * 0.7);
+  ctx.save(); ctx.clip();
+  ctx.fillStyle = 'rgba(0,0,0,0.38)'; ctx.fillRect(bx, sy - bh - 3, bw, level - (sy - bh - 3));
+  ctx.fillStyle = 'rgba(255,220,180,0.18)'; ctx.fillRect(bx, level, bw, 0.3);
+  ctx.restore();
+  // cork / foil
+  ctx.fillStyle = rnd() < 0.5 ? '#8a6a44' : '#6a1414'; ctx.fillRect(cx - nw / 2, sy - bh - 3.6, nw, 0.9);
+  // label: torn, stained, a line of print
+  if (rnd() < 0.75) {
+    const ly = sy - bh * 0.55, lh = Math.min(3.2, bh * 0.32);
+    ctx.fillStyle = rnd() < 0.5 ? '#bfae8a' : '#8a7a5a'; ctx.fillRect(bx + 0.2, ly, bw - 0.4, lh);
+    ctx.fillStyle = 'rgba(40,20,10,0.6)'; ctx.fillRect(bx + 0.6, ly + lh * 0.4, bw - 1.2, 0.35);
+    ctx.fillStyle = 'rgba(80,40,10,0.35)'; ctx.fillRect(bx + bw * rnd() * 0.5, ly + lh * 0.6, bw * 0.4, lh * 0.4);
+  }
+  // sheen and edge
+  ctx.fillStyle = 'rgba(255,230,200,0.38)'; ctx.fillRect(bx + 0.4, shoulder + 0.3, 0.4, sy - shoulder - 1);
+  ctx.fillStyle = 'rgba(255,230,200,0.25)'; ctx.fillRect(cx - nw / 2 + 0.1, sy - bh - 2.8, 0.3, 2.2);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(bx + bw - 0.5, shoulder, 0.5, sy - shoulder);
+}
+
 function paintBar(ctx, rnd) {
   const { x, w, counterY } = BAR;
   const top = BAR.y;
-  // mirror back panel
-  rect(ctx, x, top - 2, w, counterY - top + 2, grad(ctx, 0, top, 0, counterY, [[0, '#1a1414'], [1, '#2a1c18']]));
-  ctx.fillStyle = 'rgba(160,140,130,0.06)';
+  // mirror back panel: tarnished black, silvering eaten away in blooms,
+  // and smashed where something (someone) was thrown into it
+  rect(ctx, x, top - 2, w, counterY - top + 2, grad(ctx, 0, top, 0, counterY, [[0, '#0c0909'], [1, '#160f0d']]));
+  ctx.fillStyle = 'rgba(160,140,130,0.035)';
   for (let i = 0; i < 6; i++) ctx.fillRect(x + 10 + i * 24, top, 8, counterY - top);
+  for (let i = 0; i < 14; i++) {
+    ctx.fillStyle = `rgba(${40 + rnd() * 30},${30 + rnd() * 20},20,${0.25 + rnd() * 0.25})`;
+    ctx.beginPath(); ctx.ellipse(x + rnd() * w, top + rnd() * (counterY - top), 2 + rnd() * 6, 1 + rnd() * 3, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  {
+    const ix = x + 104, iy = top + 20;
+    ctx.save(); ctx.lineCap = 'round';
+    for (let i = 0; i < 11; i++) {
+      const a = (i / 11) * Math.PI * 2 + rnd() * 0.4, len = 8 + rnd() * 16;
+      ctx.strokeStyle = `rgba(200,190,180,${0.32 + rnd() * 0.2})`; ctx.lineWidth = 0.35;
+      ctx.beginPath(); ctx.moveTo(ix, iy);
+      let px = ix, py = iy;
+      for (let k = 1; k <= 3; k++) { px = ix + Math.cos(a + (rnd() - 0.5) * 0.3) * len * k / 3; py = iy + Math.sin(a + (rnd() - 0.5) * 0.3) * len * k / 3 * 0.8; ctx.lineTo(px, py); }
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(190,180,170,0.14)';
+    for (const r of [3, 6.5]) { ctx.beginPath(); ctx.ellipse(ix, iy, r, r * 0.8, 0, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.beginPath(); ctx.ellipse(ix, iy, 2, 1.6, 0, 0, Math.PI * 2); ctx.fill();
+    // a smear of old blood down from the impact
+    ctx.fillStyle = 'rgba(60,8,6,0.55)';
+    ctx.beginPath(); ctx.moveTo(ix - 1.5, iy); ctx.lineTo(ix + 1.5, iy); ctx.lineTo(ix + 0.6, iy + 9); ctx.lineTo(ix - 0.4, iy + 12); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
   // shelves
   const shelfY = [top + 13, top + 28];
   for (const sy of shelfY) {
-    rect(ctx, x - 2, sy, w + 4, 2, '#5a3820');
-    rect(ctx, x - 2, sy + 2, w + 4, 1, '#120a06');
+    // warped planks, sagging between the brackets, a dust line on top
+    for (let px = x - 2; px < x + w + 2; px += 1) {
+      const sag = Math.sin(((px - x) / w) * Math.PI * 2) ** 2 * 0.9;
+      rect(ctx, px, sy + sag, 1, 2, px % 7 < 1 ? '#2a1a0e' : '#3a2414');
+      rect(ctx, px, sy + 2 + sag, 1, 1.2, '#070403');
+      rect(ctx, px, sy - 0.3 + sag, 1, 0.4, 'rgba(120,110,96,0.35)');
+    }
+    for (const bx of [x + 4, x + w / 2, x + w - 6]) rect(ctx, bx, sy + 2, 1.5, 3, '#1a100a');
   }
   // bottles
   const bottleCols = ['#2b3a1f', '#4a2a10', '#5a1a14', '#2a2a30', '#6a5020', '#1d2a28', '#3d1010', '#5c4632', '#22301e'];
@@ -480,22 +670,37 @@ function paintBar(ctx, rnd) {
       const bh = 7 + Math.floor(rnd() * 5);
       if (rnd() < 0.12) { bx += bw + 2; continue; }
       const col = bottleCols[Math.floor(rnd() * bottleCols.length)];
-      ctx.fillStyle = col;
-      ctx.fillRect(bx, sy - bh, bw, bh);
-      ctx.fillRect(bx + Math.floor(bw / 2) - 0.5, sy - bh - 3, 1.5, 3);
-      // label
-      if (rnd() < 0.7) { ctx.fillStyle = rnd() < 0.5 ? '#bfae8a' : '#8a7a5a'; ctx.fillRect(bx, sy - bh / 2 - 1, bw, 2.5); }
-      // highlight
-      ctx.fillStyle = 'rgba(255,230,200,0.35)'; ctx.fillRect(bx, sy - bh + 1, 1, bh - 2);
-      // liquid level
-      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(bx, sy - bh, bw, Math.floor(rnd() * bh * 0.6));
+      bottle(ctx, bx, sy, bw, bh, col, rnd);
+      if (rnd() < 0.18) {
+        // broken off: a jagged mouth, the top half gone
+        const cut = sy - bh * (0.35 + rnd() * 0.25);
+        ctx.fillStyle = '#0c0909';
+        ctx.beginPath(); ctx.moveTo(bx - 0.5, sy - bh - 4);
+        for (let k = 0; k <= 4; k++) ctx.lineTo(bx + (bw * k) / 4, cut + (k % 2 ? 1.4 : -0.4));
+        ctx.lineTo(bx + bw + 0.5, sy - bh - 4); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(220,220,200,0.35)'; ctx.fillRect(bx, cut - 0.2, 0.4, 1.2);
+      }
       bx += bw + 1 + Math.floor(rnd() * 2);
     }
   }
-  // bottles on the top (above top shelf) less dense
+  // a specimen jar on the top shelf: cloudy liquid, something pale floating
+  {
+    const jx = x + 70, jy = shelfY[0];
+    ctx.fillStyle = 'rgba(120,130,90,0.55)'; ctx.fillRect(jx, jy - 9, 7, 9);
+    ctx.fillStyle = 'rgba(200,190,160,0.75)'; ctx.beginPath(); ctx.ellipse(jx + 3.5, jy - 4.5, 1.8, 1.6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1a2a1a'; ctx.beginPath(); ctx.arc(jx + 4, jy - 4.3, 0.7, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(160,30,24,0.6)'; ctx.fillRect(jx + 1.5, jy - 3, 1.2, 0.3); ctx.fillRect(jx + 4.6, jy - 5.6, 1.4, 0.3);
+    ctx.fillStyle = '#3a3a34'; ctx.fillRect(jx - 0.5, jy - 10.2, 8, 1.4);
+    ctx.fillStyle = 'rgba(255,255,230,0.25)'; ctx.fillRect(jx + 0.5, jy - 8.5, 0.5, 7.5);
+  }
+  // cobwebs strung between the bottles and in the shelf corners
+  paintCobweb(ctx, x + 1, top + 0.5, 1, 1, 11, 71);
+  paintCobweb(ctx, x + w - 1, top + 0.5, -1, 1, 13, 72);
+  paintCobweb(ctx, x + w - 1, shelfY[0] + 3, -1, 1, 8, 73);
+  paintCobweb(ctx, x + 1, shelfY[1] + 3, 1, 1, 7, 74);
   // counter
-  rect(ctx, x - 6, counterY, w + 12, 4, grad(ctx, 0, counterY, 0, counterY + 4, [[0, '#7a4e2c'], [0.4, '#4e2e18'], [1, '#1e1009']]));
-  rect(ctx, x - 6, counterY + 4, w + 12, WALL.B - counterY - 4, grad(ctx, 0, counterY + 4, 0, WALL.B, [[0, '#3a2214'], [1, '#1e110a']]));
+  rect(ctx, x - 6, counterY, w + 12, 4, grad(ctx, 0, counterY, 0, counterY + 4, [[0, '#4a2e1a'], [0.4, '#2e1a0e'], [1, '#120a05']]));
+  rect(ctx, x - 6, counterY + 4, w + 12, WALL.B - counterY - 4, grad(ctx, 0, counterY + 4, 0, WALL.B, [[0, '#24150c'], [1, '#100905']]));
   // counter front panels
   for (let px = x; px < x + w; px += 22) {
     ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1;
@@ -511,6 +716,16 @@ function paintBar(ctx, rnd) {
   rect(ctx, x + w - 22, counterY - 9, 14, 9, '#4a3a26');
   rect(ctx, x + w - 21, counterY - 12, 10, 3, '#2a2016');
   rect(ctx, x + w - 20, counterY - 7, 9, 2, '#8a7a50');
+  // gouges in the counter top, a dried bloody handprint dragged over the edge
+  ctx.strokeStyle = 'rgba(10,5,3,0.7)'; ctx.lineWidth = 0.4;
+  for (let i = 0; i < 5; i++) { const gx = x + 30 + i * 21 + rnd() * 6; ctx.beginPath(); ctx.moveTo(gx, counterY + 0.8); ctx.lineTo(gx + 4 + rnd() * 5, counterY + 1.6 + rnd()); ctx.stroke(); }
+  {
+    const hx = x + 84, hy = counterY + 1;
+    ctx.fillStyle = 'rgba(58,6,6,0.75)';
+    ctx.beginPath(); ctx.ellipse(hx, hy + 1.2, 2.6, 1.6, 0, 0, Math.PI * 2); ctx.fill();
+    for (let f = 0; f < 4; f++) ctx.fillRect(hx - 2.4 + f * 1.4, hy - 1.4, 0.8, 2);
+    for (let f = 0; f < 4; f++) { ctx.fillRect(hx - 2 + f * 1.3, hy + 2, 0.7, 4 + f * 2.2); }
+  }
   // bar stools
   for (const sx of [x + 18, x + 58, x + 98, x + 134]) {
     ctx.fillStyle = '#140b07';
@@ -519,7 +734,16 @@ function paintBar(ctx, rnd) {
     ctx.fillRect(sx - 1, counterY + 24, 8, 1);
     ctx.fillStyle = grad(ctx, 0, counterY + 10, 0, counterY + 15, [[0, '#6a1a14'], [1, '#2a0806']]);
     ctx.beginPath(); ctx.ellipse(sx + 3, counterY + 12, 6, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+    // split seats spilling yellow stuffing
+    if (sx % 3 !== 1) { ctx.fillStyle = 'rgba(150,120,60,0.8)'; ctx.fillRect(sx + 1 + (sx % 4), counterY + 11, 2.5, 0.9); ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(sx + 1 + (sx % 4), counterY + 11.9, 2.5, 0.3); }
   }
+  // the whole bar sinks into the dark: heavier at the far end and floor
+  const dk = ctx.createLinearGradient(x, 0, x + w, 0);
+  dk.addColorStop(0, 'rgba(0,0,0,0.25)'); dk.addColorStop(0.5, 'rgba(0,0,0,0.38)'); dk.addColorStop(1, 'rgba(0,0,0,0.62)');
+  ctx.fillStyle = dk; ctx.fillRect(x - 6, top - 4, w + 12, WALL.B - top + 4);
+  const fl = ctx.createLinearGradient(0, counterY, 0, WALL.B);
+  fl.addColorStop(0, 'rgba(0,0,0,0)'); fl.addColorStop(1, 'rgba(0,0,0,0.45)');
+  ctx.fillStyle = fl; ctx.fillRect(x - 6, counterY, w + 12, WALL.B - counterY);
 }
 
 function paintNeonHousing(ctx, fonts) {
@@ -609,9 +833,21 @@ function paintNotices(ctx, rnd) {
   const notes = [[110, 92, 8, 10, -0.08], [116, 104, 7, 9, 0.1], [180 + 26, 128, 6, 8, 0.05]];
   for (const [x, y, w, h, a] of notes) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(a);
-    ctx.fillStyle = '#8a8070'; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#5a5246'; for (let i = 2; i < h - 1; i += 2) ctx.fillRect(1, i, w - 2 - (i % 3), 0.6);
-    ctx.fillStyle = '#7a1010'; ctx.fillRect(w / 2 - 0.5, 0, 1, 1);
+    // yellowed paper, curled and torn at one corner
+    ctx.fillStyle = '#8a8070';
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.lineTo(w, h - 1.6); ctx.lineTo(w - 1.8, h); ctx.lineTo(0, h); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#5e564a'; ctx.beginPath(); ctx.moveTo(w, h - 1.6); ctx.lineTo(w - 1.8, h); ctx.lineTo(w - 1.6, h - 1.4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(90,60,30,0.35)'; ctx.fillRect(0, h - 2.5, w, 2.5); // water-stained foot
+    // scrawled lines of a debt, crossed out
+    ctx.strokeStyle = 'rgba(40,30,24,0.8)'; ctx.lineWidth = 0.3;
+    for (let i = 1.6; i < h - 1.5; i += 1.4) {
+      ctx.beginPath(); ctx.moveTo(0.8, i);
+      for (let k = 0.8; k < w - 1 - ((i * 7) % 3); k += 0.7) ctx.lineTo(k, i + Math.sin(k * 3.1 + i * 5) * 0.25);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(120,14,12,0.85)'; ctx.lineWidth = 0.4;
+    ctx.beginPath(); ctx.moveTo(0.6, h * 0.35); ctx.lineTo(w - 0.8, h * 0.75); ctx.stroke();
+    ctx.fillStyle = '#9a8a70'; ctx.beginPath(); ctx.arc(w / 2, 0.6, 0.55, 0, Math.PI * 2); ctx.fill(); // pin
     ctx.restore();
   }
 }
@@ -629,6 +865,78 @@ function paintFloorClutter(ctx) {
 // ---------------------------------------------------------------- table layer
 const LEATHER = C('#3a1b12');
 const FELT = C('#5c1019');
+// Rips in the felt: jagged slits that gape open in the middle, showing the
+// thickness of the cloth, matted horsehair padding and, at the deepest, the
+// bare board. Points in layout units; w = how far the lips have pulled apart.
+const BURNS = [[142, 214, 1.4], [286, 236, 1.1], [352, 222, 1.6], [214, 233, 0.9], [176, 262, 1.2], [323, 268, 1.0]];
+const gauss2 = (x, y, cx, cy, sx, sy) => Math.exp(-(((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2));
+const TEARS = [
+  { pts: [[96, 220], [116, 229], [138, 226]], w: 7, seed: 1 },
+  { pts: [[200, 254], [226, 263], [252, 258]], w: 9, seed: 2, stitched: true },
+  { pts: [[298, 201], [318, 207], [338, 203]], w: 6, seed: 3 },
+  { pts: [[368, 243], [388, 235]], w: 4.5, seed: 4 },
+  { pts: [[178, 202], [196, 208]], w: 3.5, seed: 5 },
+];
+for (const t of TEARS) {
+  let L = 0; t.seg = [];
+  for (let i = 0; i < t.pts.length - 1; i++) { const [ax, ay] = t.pts[i], [bx, by] = t.pts[i + 1]; const l = Math.hypot(bx - ax, by - ay); t.seg.push({ ax, ay, bx, by, l, s0: L }); L += l; }
+  t.len = L;
+  t.box = [Math.min(...t.pts.map((p) => p[0])) - 6, Math.min(...t.pts.map((p) => p[1])) - 6, Math.max(...t.pts.map((p) => p[0])) + 6, Math.max(...t.pts.map((p) => p[1])) + 6];
+}
+// returns null, or { v: -1 far lip .. 1 near lip, u: 0..1 along, inside, edge }
+function tearAt(x, y) {
+  for (const t of TEARS) {
+    if (x < t.box[0] || x > t.box[2] || y < t.box[1] || y > t.box[3]) continue;
+    let best = 1e9, bu = 0, bs = 0;
+    for (const g of t.seg) {
+      const vx = g.bx - g.ax, vy = g.by - g.ay;
+      const k = clamp(((x - g.ax) * vx + (y - g.ay) * vy) / (g.l * g.l), 0, 1);
+      const px = g.ax + vx * k, py = g.ay + vy * k;
+      const d = Math.hypot(x - px, y - py);
+      if (d < best) { best = d; bu = (g.s0 + k * g.l) / t.len; bs = (y - py) >= 0 ? 1 : -1; }
+    }
+    // gape: lens-shaped, jagged; seen in perspective so squashed vertically
+    const jag = 0.65 + 0.7 * vnoise(bu * 40, t.seed * 7, 501) + 0.25 * hash2(Math.floor(bu * 90), t.seed, 503);
+    const hw = t.w * 0.5 * Math.pow(Math.sin(Math.PI * clamp(bu, 0, 1)), 0.75) * jag;
+    const sd = best * bs;                                // signed distance from the rip's line
+    const fray = 0.9 + 0.4 * t.w * 0.25;
+    if (Math.abs(sd) < hw + fray) return { v: sd / Math.max(0.05, hw), u: bu, inside: Math.abs(sd) < hw, edge: Math.abs(sd) - hw, hw, t, x, y };
+  }
+  return null;
+}
+function shadeTear(c, tr, x, y) {
+  if (!tr.inside) {
+    // the lips: curled up and thinned, catching light on the near edge,
+    // frayed threads straying over the gap, darker felt just round it
+    const k = 1 - tr.edge / 1.4;
+    if (tr.v > 0) c = mixc(c, mixc(mul(c, 1.7), C('#d08070'), 0.2), clamp(k, 0, 1) * 0.75);
+    else c = mul(c, 1 - clamp(k, 0, 1) * 0.35);
+    if (hash2(Math.floor(x * 5), Math.floor(y * 3), 505) > 0.75 && tr.edge < 0.5) c = mixc(c, C('#c09080'), 0.35);
+    return c;
+  }
+  const v = tr.v;                                         // -1 far .. 1 near
+  const depth = 1 - Math.abs(v);
+  // far inner wall: the cut thickness of the felt (lit), then padding
+  let col;
+  if (v < -0.55) col = mixc(mul(FELT, 1.3), C('#d0a0a0'), 0.15);
+  else if (depth > 0.55 && tr.hw > 1.1) {
+    // the bare board at the bottom: grain and a dark old stain
+    col = mul(C('#4a2e1a'), 0.6 + 0.4 * fbm(x * 0.9, y * 4, 507, 2));
+  } else {
+    // matted padding: horsehair and yellowed cotton, filthy
+    const fib = vnoise(x * 3 + y * 1.5, y * 6, 509);
+    col = mixc(C('#b8a070'), C('#5a4228'), fib * 0.75);
+    if (hash2(Math.floor(x * 6), Math.floor(y * 6), 511) > 0.86) col = mul(col, 1.35);
+  }
+  // the near lip overhangs: the bottom of the hole is in its shadow
+  col = mul(col, 0.45 + 0.55 * clamp((0.9 - v) / 1.2, 0, 1) * (v < 0.3 ? 1 : 0.6));
+  // stray threads across the gap
+  if (Math.abs(vnoise(x * 2, y * 0.6, 513) - 0.5) < 0.03) col = mixc(col, mul(FELT, 1.2), 0.8);
+  // a crude repair: black thread stitched across the rip
+  if (tr.t.stitched && ((tr.u * 14) % 1) < 0.14 && Math.abs(v) < 1.15) col = C('#0c0606');
+  return col;
+}
+
 export function paintTableLayer() {
   const canvas = makeCanvas();
   const ctx = canvas.getContext('2d');
@@ -663,8 +971,22 @@ export function paintTableLayer() {
         // printed oval line
         if (Math.abs(ei - 0.86) < 0.012 * (1 + (1 - Math.abs(iy)) * 0.2)) c = mixc(c, C('#a88a5a'), 0.35);
         if (Math.abs(ei - 0.83) < 0.006) c = mixc(c, C('#a88a5a'), 0.2);
+        // bigger cigarette burns: a charred pit in a brown scorched halo
+        for (const [bx, by, br] of BURNS) {
+          const dd = Math.hypot(x - bx, (y - by) * 1.7);
+          if (dd < br * 2.2) {
+            c = mixc(c, C('#2a120a'), smoothstep(br * 2.2, br, dd) * 0.6);
+            if (dd < br) c = mixc(C('#0c0503'), C('#3a1a0e'), dd / br * 0.6);
+            if (dd > br * 0.85 && dd < br * 1.1 && hash2(Math.floor(x * 4), Math.floor(y * 4), 515) > 0.5) c = mixc(c, C('#6a5a48'), 0.5);
+          }
+        }
+        // soaked-in blood, darker and glossier at the middle
+        const bs = fbm(x * 0.09 + 60, y * 0.16, 517, 4) * gauss2(x, y, 266, 246, 30, 10);
+        if (bs > 0.32) c = mixc(c, C('#1e0304'), smoothstep(0.32, 0.5, bs) * 0.8);
         // edge shadow under the rail
         c = mul(c, 1 - smoothstep(0.9, 1.0, ei) * 0.55);
+        const tr = tearAt(x, y);
+        if (tr) c = shadeTear(c, tr, x, y);
       } else if (eo <= 1) {
         // padded leather rail
         const span = (ei - 1) / ((ei - 1) + (1 - eo) + 1e-6); // 0 inner .. 1 outer
@@ -677,6 +999,16 @@ export function paintTableLayer() {
         if (vnoise(x * 0.7, y * 1.2, 3) > 0.86) c = mul(c, 0.6);
         // stitching
         if (Math.abs(span - 0.5) < 0.06 && ((x + y) & 3) === 0) c = mixc(c, C('#7a5a3a'), 0.6);
+        // the rail split open in places, yellow foam bulging from the wound
+        for (const [rx0, rw] of [[64, 9], [402, 7], [250, 6]]) {
+          const k = Math.abs(x - rx0) / rw;
+          if (k < 1 && y > cy && Math.abs(span - 0.45) < 0.32 * Math.sqrt(1 - k * k) * (0.7 + 0.5 * vnoise(x * 2, 1, 519))) {
+            const foam = fbm(x * 0.8, y * 0.8, 521, 3);
+            c = mul(C('#a08a50'), 0.55 + foam * 0.6);
+            c = mul(c, 0.6 + 0.6 * clamp(1 - span, 0, 1));
+            if (vnoise(x * 3, y * 3, 523) > 0.7) c = mul(c, 0.6);
+          }
+        }
       } else {
         // apron/skirt of the table below the rail (sides only)
         const ax = (x + 0.5 - cx) / rx, ay = (y + 0.5 - (cy + 15)) / ry;

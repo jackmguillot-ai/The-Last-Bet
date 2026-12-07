@@ -7,7 +7,7 @@
 //      hands: { L:{x,y,pose,scale}, R:{...} }, eyeGlow, grin }
 import { shade } from './noise.js';
 import { makeHeadArt, drawHead as drawFace, FACE_TRAITS, DEALER_LOOK, spots, ridges } from './faces.js';
-import { renderRelief, drawRelief, gauss, segDist } from './relief.js';
+import { renderRelief, drawRelief, gauss, segDist, lightFor } from './relief.js';
 import { vnoise, fbm, hash2, clamp } from './noise.js';
 
 const TAU = Math.PI * 2;
@@ -15,10 +15,13 @@ const SKIN = '#b4a698';
 const SKIN_D = '#76665a';
 const SHIRT = '#857c70';
 const VEST = '#2c0f12';
-export const SHOULDER_L = { x: -24, y: -61 };
-export const SHOULDER_R = { x: 24, y: -61 };
+export const SHOULDER_L = { x: -21, y: -60 };
+export const SHOULDER_R = { x: 21, y: -60 };
 export const UPPER = 33, FORE = 36;
 
+const sm = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+const mixc = (c, rgb, t) => { c[0] += (rgb[0] - c[0]) * t; c[1] += (rgb[1] - c[1]) * t; c[2] += (rgb[2] - c[2]) * t; };
+const mulc = (c, k) => { c[0] *= k; c[1] *= k; c[2] *= k; };
 function ell(ctx, x, y, rx, ry, rot = 0) { ctx.beginPath(); ctx.ellipse(x, y, Math.max(0.01, rx), Math.max(0.01, ry), rot, 0, TAU); }
 function lin(ctx, x0, y0, x1, y1, stops) { const g = ctx.createLinearGradient(x0, y0, x1, y1); for (const [o, c] of stops) g.addColorStop(o, c); return g; }
 function rad(ctx, x, y, r0, r1, stops) { const g = ctx.createRadialGradient(x, y, r0, x, y, r1); for (const [o, c] of stops) g.addColorStop(o, c); return g; }
@@ -41,42 +44,50 @@ export function drawDealerBody(ctx, a) {
   drawRelief(ctx, dealerTorso());
   ctx.restore();
   // brass buttons + watch chain
-  ctx.fillStyle = '#b8903c';
-  for (let i = 0; i < 4; i++) ctx.fillRect(1.2, sy + 24 + i * 6, 1.3, 1.3);
-  ctx.fillStyle = 'rgba(255,240,180,0.5)';
-  for (let i = 0; i < 4; i++) ctx.fillRect(1.3, sy + 24 + i * 6, 0.5, 0.5);
-  ctx.strokeStyle = '#a8843a'; ctx.lineWidth = 0.45;
-  ctx.setLineDash([0.6, 0.35]);
-  ctx.beginPath(); ctx.moveTo(2, sy + 31); ctx.quadraticCurveTo(-8, sy + 38, -15, sy + 33); ctx.stroke();
+  // domed brass buttons, one missing (threads left), each with a shadow
+  for (let i = 0; i < 4; i++) {
+    const bx = 1.85, by = sy + 24.6 + i * 6;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ell(ctx, bx + 0.25, by + 0.45, 0.85, 0.75); ctx.fill();
+    if (i === 2) { ctx.strokeStyle = 'rgba(160,150,130,0.6)'; ctx.lineWidth = 0.15; ctx.beginPath(); ctx.moveTo(bx - 0.3, by - 0.2); ctx.lineTo(bx + 0.2, by + 0.6); ctx.moveTo(bx + 0.3, by - 0.3); ctx.lineTo(bx - 0.1, by + 0.4); ctx.stroke(); continue; }
+    ctx.fillStyle = rad(ctx, bx - 0.25, by - 0.3, 0.05, 0.85, [[0, '#f4dc98'], [0.35, '#b8903c'], [1, '#4a3410']]);
+    ell(ctx, bx, by, 0.75, 0.75); ctx.fill();
+  }
+  // watch chain: links catch the light, a shadow under them
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.strokeStyle = pass ? '#b8923e' : 'rgba(0,0,0,0.45)'; ctx.lineWidth = 0.45;
+    ctx.setLineDash([0.6, 0.35]);
+    ctx.beginPath(); ctx.moveTo(2 + (pass ? 0 : 0.2), sy + 31 + (pass ? 0 : 0.5)); ctx.quadraticCurveTo(-8, sy + 38 + (pass ? 0 : 0.5), -15, sy + 33 + (pass ? 0 : 0.5)); ctx.stroke();
+  }
   ctx.setLineDash([]);
 
-  // --- shirt collar & bowtie
-  ctx.fillStyle = shade(SHIRT, 1.25);
-  ctx.beginPath(); ctx.moveTo(-6, sy - 5); ctx.lineTo(-1, sy + 2); ctx.lineTo(-8, sy - 1); ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(6, sy - 5); ctx.lineTo(1, sy + 2); ctx.lineTo(8, sy - 1); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#0c0808';
-  ctx.beginPath(); ctx.moveTo(0, sy + 1); ctx.lineTo(-6.5, sy - 2.5); ctx.lineTo(-6, sy + 4); ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(0, sy + 1); ctx.lineTo(6.5, sy - 2.5); ctx.lineTo(6, sy + 4); ctx.closePath(); ctx.fill();
-  ctx.fillRect(-1.5, sy - 0.5, 3, 3);
-  ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(-5, sy - 1.5, 2, 0.6);
-
-  // --- long neck
+  // --- long sinewy neck (relief), stretched from under the jaw to the
+  // collar; the jaw throws a shadow down it
   const h = dealerHead(a);
-  ctx.fillStyle = lin(ctx, 0, h.y + 10, 0, sy, [[0, shade(SKIN, 0.45)], [1, shade(SKIN, 0.75)]]);
-  ctx.beginPath(); ctx.moveTo(h.x - 4.5, h.y + 9); ctx.lineTo(h.x + 4.5, h.y + 9); ctx.lineTo(5, sy - 4); ctx.lineTo(-5, sy - 4); ctx.closePath(); ctx.fill();
-  ctx.save(); ctx.clip();
-  const ng = ctx.createLinearGradient(-5, 0, 5, 0);
-  ng.addColorStop(0, 'rgba(20,10,8,0.55)'); ng.addColorStop(0.35, 'rgba(255,240,220,0.08)'); ng.addColorStop(0.6, 'rgba(0,0,0,0)'); ng.addColorStop(1, 'rgba(20,10,8,0.6)');
-  ctx.fillStyle = ng; ctx.fillRect(-7, h.y + 8, 14, sy - h.y);
-  // stringy tendons, a bobbing adam's apple, a pulsing vein
-  ctx.strokeStyle = 'rgba(30,14,10,0.4)'; ctx.lineWidth = 0.4;
-  ctx.beginPath(); ctx.moveTo(h.x - 3, h.y + 10); ctx.lineTo(-1.6, sy - 4); ctx.moveTo(h.x + 3, h.y + 10); ctx.lineTo(1.6, sy - 4); ctx.stroke();
-  const ad = h.y + 15 + Math.max(0, Math.sin((a.t || 0) * 0.7)) ** 8 * 1.5; // swallowing
-  ctx.fillStyle = 'rgba(255,235,215,0.22)'; ell(ctx, h.x * 0.5, ad, 1.1, 1.6); ctx.fill();
-  ctx.fillStyle = 'rgba(30,14,10,0.4)'; ell(ctx, h.x * 0.5, ad + 1.8, 1.2, 0.5); ctx.fill();
-  ctx.strokeStyle = `rgba(80,70,110,${0.35 + 0.15 * Math.sin((a.t || 0) * 5)})`; ctx.lineWidth = 0.35;
-  ctx.beginPath(); ctx.moveTo(h.x + 2.2, h.y + 9); ctx.quadraticCurveTo(3.4, (h.y + sy) / 2, 2.4, sy - 4); ctx.stroke();
+  const nTop = h.y + 7, nBot = sy + 1.5;
+  ctx.save();
+  ctx.translate(h.x * 0.6, nTop);
+  ctx.transform(1, 0, -h.x * 0.6 / (nBot - nTop), (nBot - nTop) / NECK_LEN, 0, 0);
+  drawRelief(ctx, neckSprite());
   ctx.restore();
+  // swallowing: the adam's apple rides up the throat now and then
+  const sw = Math.max(0, Math.sin((a.t || 0) * 0.7)) ** 8;
+  if (sw > 0.02) {
+    ctx.fillStyle = `rgba(20,10,8,${0.35 * sw})`;
+    ell(ctx, h.x * 0.3, nTop + (nBot - nTop) * 0.5, 1.4, 1.2); ctx.fill();
+    ctx.fillStyle = `rgba(255,235,210,${0.18 * sw})`;
+    ell(ctx, h.x * 0.3, nTop + (nBot - nTop) * 0.5 - 1.8 * sw, 1.1, 1.0); ctx.fill();
+  }
+  const js = ctx.createLinearGradient(0, nTop, 0, nTop + 7);
+  js.addColorStop(0, 'rgba(8,3,3,0.75)'); js.addColorStop(1, 'rgba(8,3,3,0)');
+  ctx.fillStyle = js; ctx.fillRect(h.x * 0.6 - 7, nTop, 14, 7);
+  // a pulse in the vein
+  ctx.strokeStyle = `rgba(80,76,110,${0.25 + 0.12 * Math.sin((a.t || 0) * 5)})`; ctx.lineWidth = 0.35;
+  ctx.beginPath(); ctx.moveTo(h.x * 0.6 + 2.6, nTop + 2); ctx.quadraticCurveTo(3.6, (nTop + nBot) / 2, 2.8, nBot - 1); ctx.stroke();
+  // --- wing collar and a crumpled bow tie (relief)
+  ctx.save(); ctx.translate(0, sy); drawRelief(ctx, collarSprite()); ctx.restore();
+  // the head's shadow falls across the collar and chest
+  ctx.fillStyle = rad(ctx, h.x * 0.6, sy + 3, 1, 14, [[0, 'rgba(6,2,2,0.45)'], [1, 'rgba(6,2,2,0)']]);
+  ctx.fillRect(h.x * 0.6 - 14, sy - 6, 28, 22);
   ctx.restore();
 
   drawDealerHead(ctx, a, h);
@@ -87,87 +98,119 @@ function drawDealerHead(ctx, a, h) {
   ctx.translate(h.x, h.y);
   ctx.rotate(a.tilt || 0);
   ctx.scale(h.s, h.s);
-  const jaw = (a.talk || 0) * 2.6;
-  // the detailed head (relief sprite + blinking lids over empty sockets)
-  ctx.save();
+  const jaw = (a.talk || 0);
+  // the detailed head (relief sprite + blinking lids over empty sockets);
+  // the grin is drawn in the same face units so it sits in the relief
   ctx.scale(HEAD_K, HEAD_K);
+  const turn = (a.look || 0) * 0.35;
   drawFace(ctx, dealerArt(), {
-    turn: (a.look || 0) * 0.35, t: a.t || 0,
+    turn, t: a.t || 0,
     blinkK: a.blinkK != null ? a.blinkK : (a.blink ? 1 : 0), gaze: { x: 0, y: 0 }, mouth: 0,
   });
-  ctx.restore();
-  drawGrin(ctx, a, jaw);
+  drawGrin(ctx, a, jaw, turn);
   ctx.restore();
 }
 const HEAD_K = 1.31;
 let _dealerArt = null;
 function dealerArt() { return _dealerArt ||= makeHeadArt(DEALER_LOOK, FACE_TRAITS.dealer); }
 
-function drawGrin(ctx, a, jaw) {
-  const w = 7.4 + (a.grin || 0) * 1.3;
-  const y = 6.4;
-  const upC = y - 1.6;                 // upper lip control (corners curl up)
-  const loC = y + 6.4 + jaw * 1.8;     // lower lip control
-  const cavity = () => {
+// Teeth set round the curve of the jaw: each tooth sits at an angle phi on
+// an arc, so they narrow and fall into shadow toward the mouth corners.
+const UPPER_T = [
+  // [width weight, length, shade, gone]
+  [0.8, 2.0, 0.55], [0.9, 2.1, 0.7], [1, 2.2, 0.75], [1, 2.0, 0.6], [1.05, 2.3, 0.85], [1.25, 2.4, 0.95],
+  [1.3, 2.5, 0.9], [1.1, 1.6, 0.5, 1], [1.0, 2.3, 0.8], [1.0, 2.0, 0.7], [0.9, 2.2, 0.55], [0.8, 1.9, 0.5], [0.7, 1.8, 0.45],
+];
+const LOWER_T = [[0.8, 1.8, 0.4], [0.9, 2.0, 0.5], [0.9, 2.1, 0.55], [1, 2.2, 0.6], [1, 2.2, 0.65, 1], [1, 2.4, 0.7], [1, 2.4, 0.66], [1, 2.2, 0.6], [0.9, 2.0, 0.55], [0.9, 1.9, 0.45], [0.8, 1.8, 0.4]];
+const ENAMEL = [[216, 200, 158], [196, 172, 112], [170, 140, 82], [226, 212, 176], [150, 118, 64]];
+function drawGrin(ctx, a, jaw, turn) {
+  const my = FACE_TRAITS.dealer.mouthY;
+  const W = 4.5 + (a.grin || 0) * 0.35;
+  const shiftX = turn * 1.6;
+  const open = 0.15 + jaw * 1.7;
+  const upY = (u) => my - 1.45 - u * u * 1.05;                 // top of the opening
+  const loY = (u) => my + 2.05 + open * (1 - u * u) - u * u * 2.2;
+  const occ = (u) => my + 0.55 + open * 0.35 * (1 - u * u) - u * u * 1.6;
+  const path = () => {
     ctx.beginPath();
-    ctx.moveTo(-w, y - 3);
-    ctx.quadraticCurveTo(0, upC, w, y - 3);
-    ctx.quadraticCurveTo(0, loC, -w, y - 3);
+    for (let i = 0; i <= 24; i++) { const u = -1 + i / 12; ctx.lineTo(shiftX + u * W, upY(u)); }
+    for (let i = 24; i >= 0; i--) { const u = -1 + i / 12; ctx.lineTo(shiftX + u * W, loY(u)); }
     ctx.closePath();
   };
-  // cracked, bloodless lips round the cavity
   ctx.save();
-  ctx.translate(0, 0.35); ctx.scale(1.07, 1.1);
-  cavity(); ctx.fillStyle = 'rgba(60,24,22,0.95)'; ctx.fill();
+  path();
+  ctx.fillStyle = '#0b0303'; ctx.fill();
+  ctx.clip();
+  // gums: receded far up the roots, dark and swollen in places
+  ctx.fillStyle = '#4a1612';
+  ctx.beginPath();
+  for (let i = 0; i <= 24; i++) { const u = -1 + i / 12; ctx.lineTo(shiftX + u * W, upY(u) - 0.2); }
+  for (let i = 24; i >= 0; i--) { const u = -1 + i / 12; ctx.lineTo(shiftX + u * W, upY(u) + 0.75 - u * u * 0.3); }
+  ctx.fill();
+  const row = (T, top, bot, lower) => {
+    let total = 0; for (const t of T) total += t[0];
+    let acc = 0;
+    for (let i = 0; i < T.length; i++) {
+      const [wk, len, sh, gone] = T[i];
+      const p0 = -1.25 + (acc / total) * 2.5, p1 = -1.25 + ((acc + wk) / total) * 2.5;
+      acc += wk;
+      if (gone) continue;
+      const x0 = Math.sin(p0) / Math.sin(1.25), x1 = Math.sin(p1) / Math.sin(1.25);
+      const um = (x0 + x1) / 2, face = Math.cos((p0 + p1) / 2);   // how much it faces us
+      const X0 = shiftX + x0 * W + 0.05, X1 = shiftX + x1 * W - 0.05;
+      const yA = lower ? occ(um) + 0.05 : top(um) + 0.3, yB = lower ? Math.min(bot(um) + 0.3, occ(um) + len + 0.6) : occ(um) + (len - 2.2) * 0.4;
+      if (yB <= yA) continue;
+      const e = ENAMEL[(i * 3 + (lower ? 1 : 0)) % ENAMEL.length];
+      const gold = !lower && i === 9;
+      const base = gold ? [196, 146, 52] : e;
+      const k = sh * (0.35 + 0.65 * face) * (lower ? 0.7 : 1);
+      // cylinder shading across the tooth: rounded, lit from upper left
+      const g = ctx.createLinearGradient(X0, 0, X1, 0);
+      const cc = (m) => `rgb(${base[0] * k * m | 0},${base[1] * k * m | 0},${base[2] * k * m | 0})`;
+      g.addColorStop(0, cc(0.45)); g.addColorStop(0.3, cc(1.08)); g.addColorStop(0.7, cc(0.85)); g.addColorStop(1, cc(0.4));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      if (lower) { ctx.moveTo(X0, yB); ctx.lineTo(X0, yA + 0.25); ctx.quadraticCurveTo((X0 + X1) / 2, yA - 0.15, X1, yA + 0.25); ctx.lineTo(X1, yB); }
+      else { ctx.moveTo(X0, yA); ctx.lineTo(X1, yA); ctx.lineTo(X1, yB - 0.3); ctx.quadraticCurveTo((X0 + X1) / 2, yB + 0.15, X0, yB - 0.3); }
+      ctx.closePath(); ctx.fill();
+      // exposed root: browner near the gum, the decay line between
+      if (!lower) {
+        ctx.fillStyle = `rgba(${gold ? '120,80,30' : '96,66,30'},0.75)`;
+        ctx.fillRect(X0, yA, X1 - X0, 0.55);
+        if ((i * 7) % 5 === 1) { ctx.fillStyle = 'rgba(40,22,10,0.8)'; ctx.fillRect(X0 + (X1 - X0) * 0.55, yA + 0.6, (X1 - X0) * 0.3, 0.5); }
+      }
+      // wet glint on the lit side of the front teeth
+      if (face > 0.75) { ctx.fillStyle = `rgba(255,248,225,${gold ? 0.7 : 0.35})`; ctx.fillRect(X0 + (X1 - X0) * 0.22, yA + 0.6, 0.18, Math.max(0.2, (yB - yA) - 1.1)); }
+    }
+  };
+  if (jaw > 0.25) {
+    ctx.fillStyle = `rgba(96,34,34,${Math.min(0.85, jaw)})`;
+    ell(ctx, shiftX, occ(0) + open * 0.9, W * 0.45, open * 0.45); ctx.fill();
+  }
+  row(UPPER_T, upY, null, false);
+  row(LOWER_T, null, loY, true);
+  // the upper lip casts a shadow down onto the teeth; the corners sink into
+  // the cheeks; the lower row is in the dark of the open jaw
+  const sg = ctx.createLinearGradient(0, my - 2.6, 0, my - 0.2);
+  sg.addColorStop(0, 'rgba(10,2,2,0.8)'); sg.addColorStop(1, 'rgba(10,2,2,0)');
+  ctx.fillStyle = sg; ctx.fillRect(shiftX - W - 1, my - 4, 2 * W + 2, 3.8);
+  const cg = ctx.createRadialGradient(shiftX, my + 0.4, W * 0.45, shiftX, my + 0.4, W * 1.05);
+  cg.addColorStop(0, 'rgba(8,2,2,0)'); cg.addColorStop(1, 'rgba(8,2,2,0.85)');
+  ctx.fillStyle = cg; ctx.fillRect(shiftX - W - 1, my - 4, 2 * W + 2, 10);
+  if (jaw > 0.25) {
+    // spit strings between the rows
+    ctx.strokeStyle = 'rgba(210,200,190,0.4)'; ctx.lineWidth = 0.12;
+    ctx.beginPath(); ctx.moveTo(shiftX - 1.6, occ(-0.3)); ctx.quadraticCurveTo(shiftX - 1.4, occ(-0.3) + open * 0.8, shiftX - 1.2, loY(-0.25) - 0.4); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(shiftX + 2.3, occ(0.45)); ctx.lineTo(shiftX + 2.4, loY(0.45) - 0.3); ctx.stroke();
+  }
   ctx.restore();
-  cavity(); ctx.fillStyle = '#0a0202'; ctx.fill();
-  ctx.save(); cavity(); ctx.clip();
-  // gums: swollen, receding, dark
-  const gumG = ctx.createLinearGradient(0, upC - 1, 0, y + 1);
-  gumG.addColorStop(0, '#3a0c0c'); gumG.addColorStop(1, '#8a3030');
-  ctx.fillStyle = gumG;
-  ctx.beginPath(); ctx.moveTo(-w, y - 3); ctx.quadraticCurveTo(0, upC, w, y - 3); ctx.quadraticCurveTo(0, upC + 3.2, -w, y - 3); ctx.fill();
-  // teeth: long, crowded, each its own shade of rot
-  const gap = 0.5 + jaw * 1.6;
-  const n = 13, tw = (2 * w) / n;
-  const TEETH = ['#e4d6b4', '#d8c494', '#c8b07a', '#e8dcc0', '#b89a5c', '#d6c49c', '#9a7a44', '#e0d0a8', '#c4a870', '#dccaa0', '#a88a50', '#e2d2ae', '#cbb37e'];
-  for (let i = 0; i < n; i++) {
-    const tx = -w + i * tw;
-    const cxT = tx + tw / 2, edge = Math.abs(cxT) / w;
-    const gumY = y - 3 + (upC - (y - 3)) * (1 - edge * edge) * 0.95 + 0.9;
-    const midY = y + 2.3 + jaw * 0.9 - gap - edge * edge * 2.6;
-    const col = i === 8 ? '#c8962c' : TEETH[(i * 7) % TEETH.length];
-    if (i === 3) continue; // a missing one
-    const g = ctx.createLinearGradient(0, gumY, 0, midY);
-    g.addColorStop(0, '#6a4a2a'); g.addColorStop(0.25, col); g.addColorStop(0.85, col); g.addColorStop(1, '#3a2a18');
-    ctx.fillStyle = g;
-    ctx.fillRect(tx + 0.12, gumY, tw - 0.24, Math.max(0.5, midY - gumY + (i === 10 ? -0.8 : 0)));
-    ctx.fillStyle = 'rgba(255,250,230,0.35)'; ctx.fillRect(tx + 0.25, gumY + 0.6, 0.22, Math.max(0.3, midY - gumY - 1.4));
-  }
-  // lower row
-  for (let i = 0; i < n; i++) {
-    const tx = -w + i * tw, cxT = tx + tw / 2, edge = Math.abs(cxT) / w;
-    const top = y + 2.3 + jaw * 0.9 + gap - edge * edge * 2.4;
-    const bot = top + 2.4 + jaw;
-    if (i === 6 || i === 11) continue;
-    const col = TEETH[(i * 5 + 3) % TEETH.length];
-    const g = ctx.createLinearGradient(0, top, 0, bot);
-    g.addColorStop(0, '#3a2a18'); g.addColorStop(0.15, col); g.addColorStop(1, '#5a3a24');
-    ctx.fillStyle = g; ctx.fillRect(tx + 0.15, top, tw - 0.3, bot - top);
-  }
-  // the gold tooth catches the lamp
-  ctx.fillStyle = 'rgba(255,230,150,0.7)'; ctx.fillRect(-w + 8 * tw + 0.3, y - 1.2, 0.3, 1.8);
-  // spit strands when the jaw opens
-  if (jaw > 0.6) {
-    ctx.strokeStyle = 'rgba(220,210,200,0.45)'; ctx.lineWidth = 0.18;
-    ctx.beginPath(); ctx.moveTo(-2.5, y + 1.6); ctx.quadraticCurveTo(-2.2, y + 3 + jaw, -1.8, y + 3.2 + jaw * 1.4); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(3.4, y + 1.2); ctx.lineTo(3.6, y + 3 + jaw * 1.3); ctx.stroke();
-  }
-  ctx.restore();
-  ctx.strokeStyle = '#2a0a06'; ctx.lineWidth = 0.6;
-  cavity(); ctx.stroke();
-  ctx.strokeStyle = 'rgba(200,150,140,0.25)'; ctx.lineWidth = 0.25;
-  ctx.beginPath(); ctx.moveTo(-w * 0.6, y - 2.4); ctx.quadraticCurveTo(0, upC - 0.5, w * 0.6, y - 2.4); ctx.stroke();
+  // lip rims: lit top edge of the lower lip, the wet line of the upper
+  ctx.lineWidth = 0.2;
+  ctx.strokeStyle = 'rgba(40,14,14,0.9)'; path(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(210,170,160,0.28)'; ctx.lineWidth = 0.16;
+  ctx.beginPath();
+  for (let i = 3; i <= 21; i++) { const u = -1 + i / 12; ctx.lineTo(shiftX + u * W, loY(u) + 0.25); }
+  ctx.stroke();
 }
 
 // ---------------------------------------------------------------- arms
@@ -185,52 +228,160 @@ function solveElbow(S, H, side) {
   return { x: S.x + Math.cos(ang) * UPPER, y: S.y + Math.sin(ang) * UPPER, hx: S.x + dx, hy: S.y + dy };
 }
 
-function limb(ctx, x0, y0, x1, y1, w0, w1, fill, fabric = false) {
-  const ang = Math.atan2(y1 - y0, x1 - x0);
-  const nx = -Math.sin(ang), ny = Math.cos(ang);
-  ctx.beginPath();
-  ctx.moveTo(x0 + nx * w0, y0 + ny * w0);
-  ctx.lineTo(x1 + nx * w1, y1 + ny * w1);
-  ctx.lineTo(x1 - nx * w1, y1 - ny * w1);
-  ctx.lineTo(x0 - nx * w0, y0 - ny * w0);
-  ctx.closePath();
-  ctx.fillStyle = fill; ctx.fill();
-  ell(ctx, x1, y1, w1, w1); ctx.fill();
-  // round it: dark edges, a soft highlight down one side
-  const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, w = (w0 + w1) / 2;
-  const g = ctx.createLinearGradient(mx + nx * w, my + ny * w, mx - nx * w, my - ny * w);
-  g.addColorStop(0, 'rgba(10,4,4,0.55)'); g.addColorStop(0.3, 'rgba(255,240,220,0.10)'); g.addColorStop(0.55, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(10,4,4,0.6)');
-  ctx.beginPath();
-  ctx.moveTo(x0 + nx * w0, y0 + ny * w0); ctx.lineTo(x1 + nx * w1, y1 + ny * w1);
-  ctx.lineTo(x1 - nx * w1, y1 - ny * w1); ctx.lineTo(x0 - nx * w0, y0 - ny * w0); ctx.closePath();
-  ctx.fillStyle = g; ctx.fill();
-  if (fabric) {
-    // cloth: grime, creases, weave
-    ctx.save(); ctx.clip();
-    ctx.translate(x0, y0); ctx.rotate(ang);
-    ctx.globalAlpha *= 0.55; ctx.fillStyle = clothPattern(ctx);
-    ctx.fillRect(-2, -w0 - 1, Math.hypot(x1 - x0, y1 - y0) + 4, 2 * w0 + 2);
-    ctx.restore();
+// Arm segments are relief sprites built along +x (bone start at the origin)
+// and drawn rotated. Each is baked with the lamp rotated into its own frame,
+// at quantized angles, so a hanging arm is lit from above like a raised one.
+const ANG_STEPS = 72;
+const _segs = new Map();
+const _segQueue = [];
+const SHIRT_RGB = [133, 124, 112];
+export const DEALER_SKIN = [170, 155, 130];
+function upperSampler(len) {
+  const c = [0, 0, 0];
+  return (x, y, s) => {
+    const t = clamp(x / len, 0, 1);
+    // the sleeve: full at the shoulder, cinched by the garter, loose again,
+    // bunched at the elbow
+    let r = 5.1 - t * 1.4 - 0.75 * Math.exp(-(((t - 0.42) / 0.035) ** 2)) + 0.35 * Math.exp(-(((t - 0.5) / 0.06) ** 2)) + 0.3 * Math.exp(-(((t - 0.34) / 0.05) ** 2));
+    r += (vnoise(x * 0.35, y > 0 ? 3 : 7, 341) - 0.5) * 0.35;
+    const d = segDist(x, y, 0, 0, len, 0);
+    if (d > r) return;
+    s.a = clamp((r - d) * 3, 0, 1);
+    const cyl = Math.sqrt(Math.max(0, 1 - (d / r) ** 2));
+    s.h = cyl * r;
+    // drag folds diagonally from the shoulder, rings bunched at the elbow
+    const fold = Math.sin(x * 0.45 + y * 0.7 + vnoise(x * 0.2, y * 0.2, 343) * 2.5) * 0.18 + Math.sin(x * 1.6 - y * 0.4) * 0.14 * sm((t - 0.72) / 0.2);
+    s.h += fold * cyl;
+    c[0] = SHIRT_RGB[0]; c[1] = SHIRT_RGB[1]; c[2] = SHIRT_RGB[2];
+    const g = fbm(x * 0.25, y * 0.25, 345, 4);
+    c[0] *= 0.7 + g * 0.45; c[1] *= 0.68 + g * 0.45; c[2] *= 0.62 + g * 0.45;
+    // yellowed sweat under the arm, grey grime at the elbow, old blood flecks
+    if (t < 0.3) mixc(c, [138, 118, 66], 0.35 * sm((0.3 - t) / 0.2) * sm(-y / r));
+    mixc(c, [70, 62, 54], 0.4 * sm((t - 0.82) / 0.12));
+    const bl = spots(x, y + 30, 0.55, 347, 0.12);
+    if (bl.d < 0.12 + bl.id * 0.2) mixc(c, [86, 26, 20], 0.55);
+    if (((Math.floor(x * 5) + Math.floor(y * 5)) & 1) === 0) mulc(c, 1.03);
+    s.sss = 0.15; s.spec = 0.05; s.gloss = 10;
+    // the sleeve garter: red elastic with a tarnished clasp
+    const gt = Math.abs(t - 0.42) * len;
+    if (gt < 0.75) {
+      c[0] = 112; c[1] = 18; c[2] = 22;
+      if (((Math.floor(x * 6) + Math.floor(y * 3)) & 1) === 0) mulc(c, 0.85);
+      s.h += 0.4; s.spec = 0.18; s.gloss = 18;
+      if (Math.abs(y) < 0.9) { c[0] = 150; c[1] = 126; c[2] = 70; s.spec = 0.6; s.gloss = 50; s.h += 0.3; }
+    }
+    // shoulder seam
+    if (Math.abs(x - 1.5) < 0.12 && t < 0.2) { mulc(c, 0.6); s.h -= 0.15; }
+    s.r = c[0]; s.g = c[1]; s.b = c[2];
+  };
+}
+function foreSampler(len) {
+  const c = [0, 0, 0];
+  const SK = DEALER_SKIN;
+  return (x, y, s) => {
+    const t = clamp(x / len, 0, 1);
+    const ROLL = 0.33;
+    let r;
+    if (t < ROLL) r = 3.9 - t * 1.2 + 0.7 * Math.exp(-(((t - ROLL + 0.035) / 0.045) ** 2));   // rolled-up sleeve
+    else r = 2.85 + 0.35 * Math.exp(-(((t - 0.45) / 0.12) ** 2)) - (t - ROLL) * 1.35;          // wasted forearm
+    // the knob of the wrist bone pokes out on one side
+    if (y > 0) r += 0.45 * Math.exp(-(((t - 0.93) / 0.035) ** 2));
+    const d = segDist(x, y, 0, 0, len, 0);
+    if (d > r) return;
+    s.a = clamp((r - d) * 3, 0, 1);
+    const cyl = Math.sqrt(Math.max(0, 1 - (d / r) ** 2));
+    s.h = cyl * r;
+    if (t < ROLL) {
+      // cuff: thick roll of shirt with ring folds
+      c[0] = SHIRT_RGB[0] * 0.85; c[1] = SHIRT_RGB[1] * 0.83; c[2] = SHIRT_RGB[2] * 0.8;
+      s.h += Math.sin(x * 2.4) * 0.22 * cyl;
+      const g = fbm(x * 0.3, y * 0.3, 351, 3);
+      mulc(c, 0.72 + g * 0.45);
+      if (t > ROLL - 0.08) { mulc(c, 1.08); s.h += 0.2; }
+      if (t > ROLL - 0.012) { mulc(c, 0.55); }
+      s.sss = 0.15; s.spec = 0.05; s.gloss = 10;
+    } else {
+      c[0] = SK[0]; c[1] = SK[1]; c[2] = SK[2];
+      // two tendons run down to the wrist; the bone shows along the top
+      const u = (t - ROLL) / (1 - ROLL);
+      s.h += 0.3 * sm((u - 0.4) / 0.3) * (Math.exp(-(((y - 0.7) / 0.3) ** 2)) + Math.exp(-(((y + 0.5) / 0.3) ** 2)));
+      s.h += 0.25 * Math.exp(-(((y - r * 0.55) / 0.5) ** 2));
+      // veins standing up under the thin skin
+      const v = ridges(x * 0.6, y * 1.2, 0.5, 353, 0.04);
+      if (v) { s.h += 0.2 * v; mixc(c, [100, 104, 118], 0.3 * v); }
+      // mottling, liver spots, sparse long dark hairs
+      const m = fbm(x * 0.6, y * 0.6, 355, 3);
+      mulc(c, 0.88 + m * 0.18);
+      const sp = spots(x, y, 0.9, 357, 0.35);
+      if (sp.d < 0.25 + sp.id * 0.2) mixc(c, [110, 86, 56], 0.5);
+      if (hash2(Math.floor(x * 1.5), Math.floor(y * 6), 359) > 0.97) mulc(c, 0.75);
+      // a raw ligature bruise round the wrist: yellow, purple, split
+      const br = Math.exp(-(((t - 0.88) / 0.035) ** 2));
+      mixc(c, [92, 60, 92], br * 0.55);
+      mixc(c, [150, 140, 70], Math.exp(-(((t - 0.83) / 0.03) ** 2)) * 0.25);
+      if (br > 0.6 && hash2(Math.floor(x * 4), Math.floor(y * 4), 361) > 0.7) { mixc(c, [120, 30, 26], 0.7); s.spec = 0.4; s.gloss = 40; }
+      // shadow of the cuff onto the arm just below it
+      mulc(c, 1 - 0.35 * Math.exp(-((t - ROLL) / 0.03)));
+      s.sss = 0.45; s.spec = Math.max(s.spec, 0.12); s.gloss = Math.max(s.gloss, 24);
+    }
+    s.r = c[0]; s.g = c[1]; s.b = c[2];
+  };
+}
+function segKey(kind, q) { return kind + q; }
+function buildSeg(kind, q) {
+  const ang = (q / ANG_STEPS) * Math.PI * 2;
+  const len = kind === 'upper' ? UPPER : FORE;
+  const spr = renderRelief({ x0: -6, y0: -6.5, x1: len + 4.5, y1: 6.5 }, 3,
+    kind === 'upper' ? upperSampler(len) : foreSampler(len),
+    { light: lightFor(ang), cavity: 0.5, cavityRadius: 1.2, shadowLen: 2 });
+  _segs.set(segKey(kind, q), spr);
+  return spr;
+}
+// nearest built sprite for an angle; queue the exact one for later frames
+function segFor(kind, ang) {
+  const f = ((ang / (Math.PI * 2)) * ANG_STEPS % ANG_STEPS + ANG_STEPS) % ANG_STEPS;
+  const q = Math.round(f) % ANG_STEPS;
+  const hit = _segs.get(segKey(kind, q));
+  if (hit) return { spr: hit, qa: (q / ANG_STEPS) * Math.PI * 2 };
+  if (!_segQueue.some((j) => j.kind === kind && j.q === q)) _segQueue.push({ kind, q });
+  for (let k = 1; k < ANG_STEPS / 2; k++) {
+    for (const qq of [(q + k) % ANG_STEPS, (q - k + ANG_STEPS) % ANG_STEPS]) {
+      const s2 = _segs.get(segKey(kind, qq));
+      if (s2) return { spr: s2, qa: (qq / ANG_STEPS) * Math.PI * 2 };
+    }
+  }
+  return { spr: buildSeg(kind, q), qa: (q / ANG_STEPS) * Math.PI * 2 };
+}
+export function pumpDealerBuilds(budgetMs = 4) {
+  const t0 = performance.now();
+  while (_segQueue.length && performance.now() - t0 < budgetMs) {
+    const j = _segQueue.shift();
+    if (!_segs.has(segKey(j.kind, j.q))) buildSeg(j.kind, j.q);
   }
 }
-let _cloth = null;
-function clothPattern(ctx) {
-  if (!_cloth) {
-    const c = document.createElement('canvas'); c.width = 48; c.height = 48;
-    const g = c.getContext('2d'), img = g.createImageData(48, 48);
-    for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) {
-      const n = fbm(x / 9, y / 9, 331, 3), crease = Math.max(0, vnoise(x / 6, y / 14, 333) - 0.6) * 2.5;
-      const v = 0.55 + n * 0.5 - crease * 0.5 + (((x + y) & 1) ? 0.04 : -0.04);
-      const p = (y * 48 + x) * 4;
-      img.data[p] = 60 * v; img.data[p + 1] = 46 * v; img.data[p + 2] = 36 * v; img.data[p + 3] = 255 * (1 - Math.min(1, v));
-    }
-    g.putImageData(img, 0, 0);
-    _cloth = c;
+// pre-bake the angles the arms use at rest so the first frames are right
+export function prewarmDealer() {
+  for (const side of [-1, 1]) {
+    const S = side < 0 ? SHOULDER_L : SHOULDER_R;
+    const k = solveElbow(S, { x: side * 22, y: 6 }, side);
+    segFor('upper', Math.atan2(k.y - S.y, k.x - S.x));
+    segFor('fore', Math.atan2(k.hy - k.y, k.hx - k.x));
   }
-  return ctx.createPattern(_cloth, 'repeat');
+  pumpDealerBuilds(1e9);
+}
+function drawSeg(ctx, kind, x0, y0, x1, y1, wScale = 1) {
+  const ang = Math.atan2(y1 - y0, x1 - x0);
+  const { spr } = segFor(kind, ang);
+  const len = kind === 'upper' ? UPPER : FORE;
+  ctx.save();
+  ctx.translate(x0, y0); ctx.rotate(ang);
+  ctx.scale(Math.hypot(x1 - x0, y1 - y0) / len, wScale);
+  drawRelief(ctx, spr);
+  ctx.restore();
 }
 
 export function drawDealerArms(ctx, a) {
+  pumpDealerBuilds(3);
   const lean = a.lean || 0;
   for (const side of [-1, 1]) {
     const S0 = side < 0 ? SHOULDER_L : SHOULDER_R;
@@ -238,20 +389,16 @@ export function drawDealerArms(ctx, a) {
     const hand = side < 0 ? a.hands.L : a.hands.R;
     const k = solveElbow(S, hand, side);
     const sc = hand.scale || 1;
-    // upper arm (shirt sleeve) with a red sleeve garter
-    limb(ctx, S.x, S.y, k.x, k.y, 4.6, 3.6, lin(ctx, S.x, S.y, k.x, k.y, [[0, shade(SHIRT, 1.1)], [1, shade(SHIRT, 0.7)]]), true);
-    const gx = S.x + (k.x - S.x) * 0.45, gy = S.y + (k.y - S.y) * 0.45;
-    ctx.save(); ctx.translate(gx, gy); ctx.rotate(Math.atan2(k.y - S.y, k.x - S.x) + Math.PI / 2);
-    ctx.fillStyle = '#6a1010'; ctx.fillRect(-4.2, -1, 8.4, 1.6); ctx.restore();
-    // forearm: rolled sleeve then gaunt skin
-    const mx = k.x + (k.hx - k.x) * 0.35, my = k.y + (k.hy - k.y) * 0.35;
-    limb(ctx, k.x, k.y, mx, my, 3.6, 3.4, shade(SHIRT, 0.95), true);
-    // elbow: the sleeve bunches in rings where it's rolled
-    ctx.strokeStyle = 'rgba(30,20,16,0.5)'; ctx.lineWidth = 0.4;
-    for (let r = 0; r < 3; r++) { const tt = 0.12 + r * 0.1; const ex = k.x + (mx - k.x) * tt, ey = k.y + (my - k.y) * tt; const aa = Math.atan2(my - k.y, mx - k.x) + Math.PI / 2; ctx.beginPath(); ctx.moveTo(ex + Math.cos(aa) * 3.4, ey + Math.sin(aa) * 3.4); ctx.quadraticCurveTo(ex + Math.cos(aa - 1.57) * 0.8, ey + Math.sin(aa - 1.57) * 0.8, ex - Math.cos(aa) * 3.4, ey - Math.sin(aa) * 3.4); ctx.stroke(); }
-    limb(ctx, mx, my, k.hx, k.hy, 2.5 * Math.min(1.4, sc), 2.0 * sc, lin(ctx, mx, my, k.hx, k.hy, [[0, shade(SKIN, 0.75)], [1, SKIN]]));
-    ctx.fillStyle = 'rgba(80,60,80,0.3)'; // veins
-    ctx.fillRect(mx + (k.hx - mx) * 0.3, my + (k.hy - my) * 0.3, 1.5, 0.5);
+    // soft contact shadow where the arm hangs against the body
+    ctx.save();
+    ctx.globalAlpha *= 0.35;
+    ctx.fillStyle = rad(ctx, (S.x + k.x) / 2 - side * 2, (S.y + k.y) / 2 + 2, 1, 9, [[0, 'rgba(0,0,0,0.9)'], [1, 'rgba(0,0,0,0)']]);
+    ctx.fillRect((S.x + k.x) / 2 - side * 2 - 9, (S.y + k.y) / 2 - 7, 18, 18);
+    ctx.restore();
+    // forearm first (it's further from the lamp's view behind the elbow
+    // bunching), then the sleeve over the joint, then the hand
+    drawSeg(ctx, 'fore', k.x, k.y, k.hx, k.hy, 1 + (sc - 1) * 0.35);
+    drawSeg(ctx, 'upper', S.x, S.y, k.x, k.y);
     drawHand(ctx, k.hx, k.hy, Math.atan2(k.hy - k.y, k.hx - k.x), hand.pose || 'flat', sc, side);
   }
 }
@@ -261,7 +408,7 @@ function drawHand(ctx, x, y, ang, pose, sc, side) {
   ctx.translate(x, y);
   ctx.rotate(ang);
   ctx.scale(sc, sc * (side < 0 ? -1 : 1));
-  drawRelief(ctx, dealerHand(pose));
+  drawRelief(ctx, dealerHand(pose, ang, side < 0));
   ctx.fillStyle = '#5a0c0c'; ctx.fillRect(7.6, 0.15, 1.1, 1.2); // a ring that was not his
   ctx.fillStyle = 'rgba(255,120,110,0.5)'; ctx.fillRect(7.7, 0.2, 0.4, 0.4);
   ctx.restore();
@@ -275,18 +422,105 @@ export function drawDealerEmissive(ctx, a) {
   ctx.save();
   ctx.translate(h.x, h.y); ctx.rotate(a.tilt || 0); ctx.scale(h.s, h.s);
   for (const side of [-1, 1]) {
-    const ex = side * 4.3 + (a.look || 0) * 0.8, ey = -3.4;
+    const ex = side * 3.05 * HEAD_K + (a.look || 0) * 0.7, ey = -2.25 * HEAD_K;
     ctx.fillStyle = `rgba(255,200,170,${0.55 * glow})`;
     ctx.fillRect(ex - 0.4, ey - 0.4, 0.8, 0.8);
   }
   if (Math.sin((a.t || 0) * 0.8) > 0.985) {
-    ctx.fillStyle = 'rgba(255,220,140,0.9)'; ctx.fillRect(2.2, 5.6, 0.8, 0.8);
+    ctx.fillStyle = 'rgba(255,220,140,0.9)'; ctx.fillRect(1.6 * HEAD_K, (FACE_TRAITS.dealer.mouthY - 0.6) * HEAD_K, 0.6, 0.6);
   }
   ctx.restore();
 }
 
 // ---------------------------------------------------------------- relief parts
 const BODY_SY = -64;
+const NECK_LEN = 16;
+let _neck = null;
+function neckSprite() {
+  if (_neck) return _neck;
+  const c = [0, 0, 0], SK = DEALER_SKIN, L = NECK_LEN;
+  _neck = renderRelief({ x0: -9.5, y0: -1, x1: 9.5, y1: L + 1 }, 4, (x, y, s) => {
+    const v = clamp(y / L, 0, 1), ax = Math.abs(x);
+    // thin at the throat, flaring into the trapezius at the bottom
+    const hw = 3.9 + v * 0.5 + 4.8 * _sm((v - 0.62) / 0.38) ** 2;
+    if (ax > hw || y < -0.5 || y > L + 0.6) return;
+    s.a = _sm((hw - ax) * 2.5) * _sm((L + 0.6 - y) * 2);
+    const cyl = Math.sqrt(Math.max(0, 1 - (ax / hw) ** 2));
+    s.h = cyl * 4.2;
+    // the two cords of the neck running from behind the ears to the
+    // notch above the breastbone, the hollow between them, the windpipe
+    const cx = 3.4 - v * 2.6;
+    const cord = Math.exp(-(((ax - cx) / 0.75) ** 2)) * (0.3 + v * 0.7);
+    s.h += 0.9 * cord;
+    s.h -= 0.8 * gauss(x, y, 0, L - 0.5, 1.4, 1.6);
+    s.h += 0.5 * gauss(x, y, 0, L * 0.42, 1.2, 1.6);                 // adam's apple
+    for (let i = 0; i < 5; i++) s.h += 0.12 * gauss(x, y, 0, L * (0.55 + i * 0.07), 1.1, 0.25);
+    c[0] = SK[0]; c[1] = SK[1]; c[2] = SK[2];
+    mulc(c, 0.86 + fbm(x * 0.6, y * 0.6, 371, 3) * 0.25);
+    // skin folds round the throat, grey stubble, a grime ring at the collar
+    const fold = Math.max(0, Math.sin(y * 1.9 + Math.sin(x * 0.4) * 0.8) - 0.75) * (1 - cord);
+    s.h -= fold * 0.5; mulc(c, 1 - fold * 0.5);
+    if (v < 0.35 && hash2(Math.floor(x * 9), Math.floor(y * 9), 373) > 0.82) mixc(c, [80, 76, 70], 0.3);
+    mixc(c, [72, 60, 42], 0.5 * _sm((v - 0.8) / 0.2));
+    // a vein and the marks of old stitches across the throat
+    const vn = segDist(x, y, 2.6, 1, 3.4, L * 0.8);
+    if (vn < 0.35) { s.h += 0.18 * (1 - vn / 0.35); mixc(c, [90, 96, 118], 0.4 * (1 - vn / 0.35)); }
+    const scar = Math.abs(y - (L * 0.3 + x * 0.12));
+    if (scar < 0.3 && ax < 3.4) { mixc(c, [140, 92, 84], 0.6); s.h -= 0.15; if (((x * 1.4) % 1 + 1) % 1 < 0.2) mixc(c, [20, 12, 12], 0.8); }
+    s.sss = 0.4; s.spec = 0.1 + 0.1 * cord; s.gloss = 26;
+    s.r = c[0]; s.g = c[1]; s.b = c[2];
+  }, { cavity: 0.6, cavityRadius: 1.0, shadowLen: 2 });
+  return _neck;
+}
+let _collar = null;
+function collarSprite() {
+  if (_collar) return _collar;
+  const c = [0, 0, 0];
+  // collar wings and the bow, in local units with y = 0 at the collar line
+  const inTri = (x, y, ax, ay, bx, by, cx, cy) => {
+    const d1 = (x - bx) * (ay - by) - (ax - bx) * (y - by);
+    const d2 = (x - cx) * (by - cy) - (bx - cx) * (y - cy);
+    const d3 = (x - ax) * (cy - ay) - (cx - ax) * (y - ay);
+    return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+  };
+  _collar = renderRelief({ x0: -10, y0: -7, x1: 10, y1: 6 }, 5, (x, y, s) => {
+    const ax = Math.abs(x), side = x < 0 ? -1 : 1;
+    // the knot and two crumpled lobes of the tie
+    const knot = (x / 1.5) ** 2 + ((y - 1.2) / 1.8) ** 2;
+    const lobeT = (ax - 1) / 5.8;
+    const lobeH = 1.4 + lobeT * 2.4 - Math.abs(Math.sin(lobeT * 3.1)) * 0.6;
+    const inLobe = lobeT > 0 && lobeT < 1 && Math.abs(y - 1.0 + lobeT * 0.4) < lobeH;
+    if (knot < 1 || inLobe) {
+      s.a = 1;
+      const crumple = vnoise(x * 1.3, y * 1.3, 381);
+      s.h = 2.2 + (knot < 1 ? 0.8 * Math.sqrt(1 - knot) : (1 - lobeT) * 0.8 + crumple * 0.7 + Math.sin(y * 2.5 + x) * 0.25);
+      c[0] = 22; c[1] = 16; c[2] = 18;
+      mulc(c, 0.85 + crumple * 0.45);
+      s.spec = 0.45; s.gloss = 30; s.sss = 0;
+      // greasy fingermarks and a dried drip on the satin
+      if (gauss(x, y, 3.5, 0.5, 1, 0.8) > 0.5) mixc(c, [60, 30, 26], 0.4);
+      s.r = c[0]; s.g = c[1]; s.b = c[2];
+      return;
+    }
+    // stiff wing collar: points folded down, standing band behind
+    const wing = inTri(ax, y, 1.2, 0.5, 5.6, -5.4, 8.2, -0.6);
+    const band = false;
+    if (wing || band) {
+      s.a = 1;
+      s.h = wing ? 1.4 + (8.2 - ax) * 0.08 + (y + 5) * 0.06 : 0.6;
+      c[0] = 172; c[1] = 162; c[2] = 140;
+      mulc(c, 0.78 + fbm(x * 0.5, y * 0.5, 383, 3) * 0.35);
+      mixc(c, [128, 108, 64], 0.4 * _sm((ax - 5) / 3));      // yellowed at the tips
+      if (!wing) mulc(c, 0.62);
+      // a fold line, a smear of blood on the right wing
+      if (wing && Math.abs((ax - 1.2) * 0.86 + (y - 0.5) * 0.6) < 0.18) { mulc(c, 0.75); s.h -= 0.1; }
+      if (side > 0 && gauss(x, y, 5.6, -2.2, 1.2, 0.9) > 0.4) mixc(c, [92, 26, 22], 0.6);
+      s.spec = 0.08; s.gloss = 14; s.sss = 0.1;
+      s.r = c[0]; s.g = c[1]; s.b = c[2];
+    }
+  }, { cavity: 0.5, cavityRadius: 0.8, shadowLen: 2.2 });
+  return _collar;
+}
 const _sm = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const _mix = (c, rgb, t) => { c[0] += (rgb[0] - c[0]) * t; c[1] += (rgb[1] - c[1]) * t; c[2] += (rgb[2] - c[2]) * t; };
 let _torso = null;
@@ -298,14 +532,15 @@ function dealerTorso() {
   _torso = renderRelief({ x0: -27, y0: sy - 6, x1: 27, y1: 7 }, 3, (x, y, s) => {
     const ax = Math.abs(x), side = x < 0 ? -1 : 1;
     const top = topAt(ax);
-    if (y < top || ax > 25.8 || y > 6.5) return;
-    s.a = _sm((25.8 - ax) * 2) * _sm((y - top) * 2.5);
+    const half = 25.8 - 3.2 * _sm((y - (sy + 28)) / 40);          // narrows to a starved waist
+    if (y < top || ax > half || y > 6.5) return;
+    s.a = _sm((half - ax) * 2) * _sm((y - top) * 2.5);
     // bony shoulders: a narrow chest with collarbones and shoulder knobs poking the shirt
     let h = Math.sqrt(Math.max(0, 1 - (ax / 27) ** 2)) * 9;
     h += 1.2 * gauss(ax, y, 21, sy + 2, 2.5, 2.2) + 0.5 * Math.exp(-((segDist(ax, y, 3, sy - 2, 16, sy + 1) / 0.6) ** 2));
     s.h = h; s.sss = 0.1; s.spec = 0.06; s.gloss = 12;
     const vH = Math.max(0, 11 - (y - (sy - 3)) * 0.45);   // vest opening
-    const inVest = ax < 22.5 && ax > vH && y > sy - 3 + Math.max(0, (ax - 11) * 0.9);
+    const inVest = ax > vH && y > sy - 3 + Math.max(0, (ax - 11) * 0.9);
     if (inVest) {
       c[0] = vest[0]; c[1] = vest[1]; c[2] = vest[2];
       s.h += 0.8;
@@ -357,8 +592,10 @@ const FINGERS = {
   open: [[10, -2.2, -0.45, 1], [11, -0.7, -0.15, 1], [10.5, 0.8, 0.15, 1], [9, 2.2, 0.45, 1]],
   flat: [[9, -1.8, -0.1, 1], [10, -0.6, 0, 1], [9.5, 0.6, 0.05, 1], [8, 1.8, 0.12, 1]],
 };
-function dealerHand(pose) {
-  if (_hands[pose]) return _hands[pose];
+function dealerHand(pose, ang = 0, mirror = false) {
+  const q = Math.round(((ang / (Math.PI * 2)) * 24 % 24 + 24) % 24) % 24;
+  const key = pose + q + (mirror ? 'm' : '');
+  if (_hands[key]) return _hands[key];
   const F = FINGERS[pose] || FINGERS.flat, c = [0, 0, 0];
   const segs = F.map(([len, off, rot, straight]) => {
     const ex = 5.5 + Math.cos(rot) * len, ey = off + Math.sin(rot) * len;
@@ -366,11 +603,11 @@ function dealerHand(pose) {
   });
   const thumbRot = pose === 'open' ? -0.9 : -0.5;
   const th = { x0: 3, y0: -2.6, x1: 3 + Math.cos(thumbRot) * 6, y1: -2.6 + Math.sin(thumbRot) * 6 };
-  _hands[pose] = renderRelief({ x0: -1.5, y0: -8.5, x1: 18, y1: 7 }, 5, (x, y, s) => {
+  _hands[key] = renderRelief({ x0: -2.5, y0: -8.5, x1: 18, y1: 7 }, 5, (x, y, s) => {
     let h = -1, nail = 0, knuckle = 0;
     // palm / back of hand
     const px = (x - 2.5) / 4.2, py = y / 3.3, pr = px * px + py * py;
-    if (pr < 1) h = 1.4 * Math.sqrt(1 - pr) + 0.3;
+    if (pr < 1) h = 0.85 * Math.sqrt(1 - pr) + 0.3;
     for (const f of segs) {
       const d = segDist(x, y, f.x0, f.y0, f.x1, f.y1);
       const r = f.curled ? 0.75 : 0.62;
@@ -384,7 +621,8 @@ function dealerHand(pose) {
     if (td < 0.75) { const fh = Math.sqrt(1 - (td / 0.75) ** 2) * 0.7 + 0.5; if (fh > h) { h = fh; nail = Math.hypot(x - th.x1, y - th.y1) < 1.1 ? 1 : 0; knuckle = 0; } }
     if (h < 0) return;
     s.a = 1; s.h = h + knuckle * 0.35;
-    c[0] = 196; c[1] = 182; c[2] = 164;
+    c[0] = DEALER_SKIN[0] * 0.8; c[1] = DEALER_SKIN[1] * 0.78; c[2] = DEALER_SKIN[2] * 0.76;
+    mulc(c, 0.85 + fbm(x * 0.7, y * 0.7, 325, 3) * 0.3);
     // knuckle wrinkles darker, tendons over the back, waxy sheen
     if (knuckle > 0.2) { c[0] *= 1 - knuckle * 0.25; c[1] *= 1 - knuckle * 0.3; c[2] *= 1 - knuckle * 0.3; }
     s.h += 0.2 * Math.exp(-((segDist(x, y, 0, 0, 5.5, -1.5) / 0.3) ** 2)) + 0.2 * Math.exp(-((segDist(x, y, 0, 0.5, 5.5, 1) / 0.3) ** 2));
@@ -395,6 +633,6 @@ function dealerHand(pose) {
     if (nail) { c[0] = 58; c[1] = 44; c[2] = 38; s.spec = 0.5; s.gloss = 40; }
     else { s.spec = 0.12; s.gloss = 22; s.sss = 0.4; }
     s.r = c[0]; s.g = c[1]; s.b = c[2];
-  }, { cavity: 0.5, cavityRadius: 0.6, shadowLen: 1.5 });
-  return _hands[pose];
+  }, { cavity: 0.5, cavityRadius: 0.6, shadowLen: 1.5, light: lightFor((q / 24) * Math.PI * 2, mirror) });
+  return _hands[key];
 }

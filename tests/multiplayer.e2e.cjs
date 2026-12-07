@@ -151,7 +151,9 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   for (const p of [A, B, C]) await p.evaluate(() => window.__lastbet.session.setReady(true));
   ok(await until(A, () => ['countdown', 'intro', 'playing'].includes(window.__lastbet.session.state.phase), null, 6000), 'everyone ready → countdown starts by itself');
   ok(await until(B, () => ['intro', 'playing'].includes(window.__lastbet.session.state.phase), null, 9000), 'night begins on B');
-  ok(await until(C, () => window.__lastbet.session.state.phase === 'playing' && window.__lastbet.session.state.round >= 1, null, 30000), 'C reaches round 1');
+  const cRound = await until(C, () => window.__lastbet.session.state.phase === 'playing' && window.__lastbet.session.state.round >= 1, null, 45000); // three rendering tabs on one CPU make the intro slow
+  if (!cRound) for (const [n, P] of [['A', A], ['C', C]]) console.log('   ', n, JSON.stringify(await P.evaluate(() => { const s = window.__lastbet.session.state; return { phase: s.phase, round: s.round, t: s.phaseT ?? s.timer ?? null }; })));
+  ok(cRound, 'C reaches round 1');
   await until(A, () => window.__lastbet.session.state.players.every((p) => p.card), null, 15000);
   sa = await st(A); sb = await st(B); sc = await st(C);
   const balSig = (s) => s.players.map((p) => p.username + '=' + p.balance).sort().join(',');

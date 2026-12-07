@@ -108,6 +108,25 @@ server/                     zero-dependency Node HTTP + WebSocket server
 tests/engine.test.mjs       engine tests on a virtual clock
 ```
 
+## How it looks (and how to add to it)
+
+- **2× pixels, relief-shaded.** Everything renders at 960×540 (layout units
+  are 480×270). Faces, bodies, hands, the dealer, chairs and limbs are
+  *relief sprites* (`render/relief.js`): a sampler gives height, colour and
+  gloss per pixel and the renderer lights it from the hanging lamp, with
+  cavity occlusion and self-shadowing. Sprites drawn rotated (arms, hands)
+  are baked with `lightFor(angle)` so the lamp stays above them.
+- **Depth.** The room is drawn in depth bands that shift at different rates as
+  the pointer moves or you lean in (`GamblingRoom._off`). Bodies cast shadows
+  on their chairs and darken where they sink behind the rail; the dealer
+  throws a looming shadow on the wall.
+- **Your hand of cards** (`room/handView.js`): cards are dealt into your left
+  hand and fanned about the grip, so more than one card works for future
+  games. PEEK bends the near corner up with your right thumb
+  (`render/cardFold.js`); FLIP turns the card and lays it face up.
+- **The dealer** (`render/dealerArt.js`): gaunt relief head and grin, a relief
+  neck, collar and torso, and IK arms built from lit relief segments.
+
 ## Where things go next
 
 - **A new game.** Add a module under `shared/games/` exposing the same shape

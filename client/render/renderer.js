@@ -120,6 +120,10 @@ export class Renderer {
 
     // Exit sign rarely stutters.
     fx.exit = Math.random() < 0.004 ? 0.2 : 1;
+    // the bar bulb is dying: it sags, stutters and sometimes goes out
+    st.barT = (st.barT || 0) - dt;
+    if (st.barT <= 0) { st.barT = 0.05 + Math.random() * 0.25; st.barV = Math.random() < 0.06 ? 0.05 : Math.random() < 0.15 ? 0.35 + Math.random() * 0.3 : 0.75 + Math.random() * 0.2; }
+    fx.bar = (fx.bar ?? 0.8) + ((st.barV ?? 0.8) - (fx.bar ?? 0.8)) * Math.min(1, dt * 18);
 
     // Lightning.
     st.nextLightning -= dt;
