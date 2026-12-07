@@ -164,8 +164,8 @@ export class Hand3D {
     const trem = (fbm(t * 5, 3.1, 71, 2) - 0.5) * nervous * 0.006;
     const e = this._emoteK();
     const E = this.eye;
-    // held low in front of you, tilted up toward your eyes
-    const grip = V(E.x - 0.035 + trem, E.y - 0.235 + Math.sin(t * 1.6) * 0.003 + e.lift - e.laugh, E.z - 0.3 - this.lean * 0.04);
+    // held low in front of you (in the bottom of your view), tilted up toward your eyes
+    const grip = V(E.x - 0.04 + trem, E.y - 0.175 + Math.sin(t * 1.6) * 0.003 + e.lift - e.laugh, E.z - 0.34 - this.lean * 0.04);
     // card frame: +y = the side facing you, +z = toward you (its bottom edge)
     const tilt = 0.95; // radians up from flat
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, Math.PI + 0.12 + Math.sin(t * 0.7) * 0.012, -0.06, 'YXZ'));
