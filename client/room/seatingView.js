@@ -63,7 +63,7 @@ export class SeatingView {
         if (!anim) {
           anim = {
             presence: 0, phase: Math.random() * 10, blinkT: 1 + Math.random() * 4, blink: 0, turn: -geom.facing * 0.6,
-            tap: false, tapT: 0, sheet: 0, lean: 0,
+            tap: false, tapT: 0, lean: 0,
             fidget: null, fidgetT: 2 + Math.random() * 5, // idle habit: look around / lean in / drum fingers
             emote: null,                                    // synced gesture: { kind, t }
           };
@@ -121,8 +121,6 @@ export class SeatingView {
       const a = s.anim;
       if (!a) continue;
       a.presence = Math.min(1, a.presence + dt * 1.1);
-      const eliminated = s.player.status === STATUS.ELIMINATED;
-      a.sheet += ((eliminated ? 1 : 0) - a.sheet) * Math.min(1, dt * 2.5);
       // blinks: fast close, brief hold, slower open; sometimes a double blink
       a.blinkT -= dt;
       if (a.blinkT <= 0) {
@@ -183,7 +181,7 @@ export class SeatingView {
     if (s && s.anim) s.anim.peekT = 0;
   }
   // true while you sit at the table with hands to show (drawn by HandView)
-  get fpSeated() { return !!(this.me && this.me.seat != null && this.me.status !== STATUS.ELIMINATED); }
+  get fpSeated() { return !!(this.me && this.me.seat != null && (this.me.status !== STATUS.ELIMINATED || (this.dying && this.dying(this.me.id)))); }
 
   // A synced gesture from the authority (nod, shake, knock, laugh, glare, shrug).
   emote(playerId, kind) {
@@ -195,7 +193,7 @@ export class SeatingView {
   _opts(s, a) {
     const t = this.time, ph = a.phase;
     const o = {
-      t, phase: ph, blink: a.blink > 0, turn: Math.max(-1, Math.min(1, a.turn)), sheet: a.sheet > 0.5,
+      t, phase: ph, blink: a.blink > 0, turn: Math.max(-1, Math.min(1, a.turn)),
       tap: a.tap || (a.fidget && a.fidget.kind === 'tap'), lean: a.lean, handFwd: a.lean * 2,
       blinkK: blinkCurve(a.blinkAge),
       gaze: a.gaze,

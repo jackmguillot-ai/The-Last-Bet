@@ -44,6 +44,7 @@ export class World3D {
     this.eye = { x: 0, y: 0 };      // pointer parallax (-1..1)
     this.par = { x: 0, y: 0 };
     this.hurt = 0;
+    this.flash = 0;   // a gunshot: the room blown out white-hot for a few frames
     // the room holding its breath (a card about to turn): the dark closes in
     this.suspense = 0; this.suspenseTarget = 0;
     this.frameNo = 0;
@@ -72,6 +73,7 @@ export class World3D {
     this.driver.update(dt, t);
     this.bar.update(t, this.fx, dt);
     this.hurt = Math.max(0, this.hurt - dt * 0.25);
+    this.flash = Math.max(0, this.flash - dt * 7);
     this.suspense += (this.suspenseTarget - this.suspense) * Math.min(1, dt * (this.suspenseTarget > this.suspense ? 1.6 : 0.8));
     // ease the camera; the pointer nudges your head
     const k = Math.min(1, dt * 3.2);
@@ -95,6 +97,8 @@ export class World3D {
       c.rotation.z += (Math.random() - 0.5) * 0.02 * this.fx.shake;
       c.rotation.x += (Math.random() - 0.5) * 0.015 * this.fx.shake;
     }
+    // the shot punches the view: a jolt upward that falls back
+    if (this.flash > 0.01) c.rotation.x += this.flash * this.flash * 0.035;
     if (Math.abs(c.fov - this.cam.fov) > 0.01) { c.fov = this.cam.fov; c.updateProjectionMatrix(); }
   }
 
@@ -105,7 +109,7 @@ export class World3D {
     const s = this.settings, fx = this.fx;
     this.post.render(this.scene, this.camera, {
       bright: fx.brightness, bloom: s.bloom !== false, limited: s.limitedPalette !== false,
-      dither: s.dither !== false, grain: (s.grain ?? 0.6) * 0.06, hurt: this.hurt, exposure: this.cctv ? 1.9 : 1.0,   // the security cameras gain up in the dark
+      dither: s.dither !== false, grain: (s.grain ?? 0.6) * 0.06, hurt: this.hurt, exposure: (this.cctv ? 1.9 : 1.0) * (1 + this.flash * this.flash * 0.85),   // the security cameras gain up in the dark
       vignette: 0.55 + this.suspense * 0.75,
     });
     const d = this.dctx;

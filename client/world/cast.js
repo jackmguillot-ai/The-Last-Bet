@@ -1,14 +1,17 @@
 // Cast: everyone in the room as sculpted, skinned 3D models. Chairs at the
 // seats, the players sitting in them (posed every frame from the same
 // animation state SeatingView keeps: gaze, blinks, fidgets, leans, peeks,
-// emotes), the sheet over the settled, the dealer standing behind the far
-// rim (posed from DealerView: gestures, talk, stare), and your own body in
-// your chair (first person: the head is hidden, the camera sits in it).
+// emotes), the dead left where they were shot (limp, arms hanging, the head
+// opened; see execution.js), the dealer standing behind the far rim (posed
+// from DealerView: gestures, talk, stare, and the revolver when someone goes
+// broke), and your own body in your chair (first person: the head is hidden,
+// the camera sits in it).
 import * as THREE from '../vendor/three/three.module.js';
 import { CharacterModel } from './characterModel.js';
 import { geometryFrom, sculptMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
 import { TABLE, SLOT_ANG, DEALER_Z, seatFrame, tableSurfaceY } from './layout3d.js';
+import { hashId } from './execution.js';
 import { DOOR } from './bar.js';
 import { getCharacter } from '../../shared/characters.js';
 import { STATUS } from '../../shared/constants.js';
@@ -55,19 +58,18 @@ export class Cast {
     this.models = new Map();   // key (playerId or 'dealer' / 'me') -> { model, id, look }
     this.pendingBuilds = new Set();
     this.chairs = new Map();   // slot key -> mesh
-    this.sheets = new Map();
     this.time = 0;
     this.meModel = null;
     this.dealer = null;
     this.dealerFx = null;
-    this.chairGeo = null; this.chairMat = null; this.sheetGeo = null;
+    this.chairGeo = null; this.chairMat = null;
+    this.exec = null;          // the Execution (set by Room3D)
     this.camEye = V(0, 1.27, 0.95);
     this._dealerState = { L: {}, R: {}, lean: 0 };
     this.ready = false;
     // the dealer first: he is there from the first frame of the menu
     this._ensureDealer();
     builder.prop('chair', 9).then((g) => { this.chairGeo = geometryFrom(g, { skinned: false }); this.chairMat = sculptMaterial({ skinned: false }); });
-    builder.prop('sheet', 1).then((g) => { this.sheetGeo = geometryFrom(g, { skinned: false }); this.sheetMat = sculptMaterial({ skinned: false }); this.sheetMat.alphaHash = true; });
   }
 
   // warm the cache: every playable character, so seats fill instantly later
@@ -188,7 +190,9 @@ export class Cast {
       const rec = this._model(key, ch.id, ch.look, OPP_Q, 5);
       if (!rec) continue;
       used.add(key);
-      this._poseSeated(rec, s, occupant.a, dt, t, fx);
+      const ex = this.exec && s.player ? this.exec.stateOf(occupant.p, s.key) : null;
+      if (ex && ex.dead) { this._placeAt(rec.model, s.key); this._fade(rec.model, clamp(occupant.a.presence, 0, 1)); this._poseCorpse(rec, s.key, ex.d, dt, occupant.p.id); continue; }
+      this._poseSeated(rec, s, occupant.a, dt, t, fx, ex && ex.pending ? ex : null);
     }
     // you
     const me = S.me;
@@ -199,19 +203,17 @@ export class Cast {
       if (rec) {
         used.add('me');
         this.meModel = rec;
-        const dead = me.status === STATUS.ELIMINATED;
-        const vis = meSeated && !dead;
+        const ex = this.exec ? this.exec.stateOf(me, 'ME') : null;
+        // shot: you stay in your chair as you fell (the cameras see you there)
+        const vis = meSeated;
         rec.presence = vis ? 1 : 0;
         this._fade(rec.model, vis ? 1 : 0);
         if (meSeated) this._placeAt(rec.model, 'ME');
-        // settled: a sheet over your own chair too (the cameras see it)
-        rec.sheetK = Math.min(1, (rec.sheetK || 0) + (dead && meSeated ? dt * 2.5 : -1));
-        this._sheet('me', 'ME', Math.max(0, rec.sheetK), 1);
+        rec.dead = !!(ex && ex.dead && meSeated);
+        if (rec.dead) this._poseCorpse(rec, 'ME', ex.d, dt, me.id);
       }
     } else this.meModel = null;
     for (const [k, rec] of this.models) if (!used.has(k)) { this._fade(rec.model, 0); rec.presence = 0; }
-    // sheets
-    for (const [key, sh] of this.sheets) if (!used.has(key)) { this.group.remove(sh); this.sheets.delete(key); }
 
     this._poseDealer(dt, t, fx);
   }
@@ -227,17 +229,18 @@ export class Cast {
   _dirToModel(m, d) { return d.clone().applyQuaternion(m.root.quaternion.clone().invert()); }
 
   // ------------------------------------------------------------------ seated
-  _poseSeated(rec, slot, a, dt, t, fx) {
+  _poseSeated(rec, slot, a, dt, t, fx, doomed = null) {
     const m = rec.model, S = this.seating;
     this._placeAt(m, slot.key);
     const pres = clamp(a.presence, 0, 1);
     const o = S._opts(slot, a);
     const st = rec.state;
-    // sheet: thrown over them when they're settled
-    const sheet = clamp(a.sheet, 0, 1);
-    this._sheet(rec.key, slot.key, sheet, pres);
-    this._fade(m, sheet > 0.6 ? 0 : pres);
-    if (sheet > 0.6 || pres <= 0.01) return;
+    this._fade(m, pres);
+    if (pres <= 0.01) return;
+    if (rec.wasDead) { rec.wasDead = false; st.L = {}; st.R = {}; }
+    // the gun is coming for them: they shrink back from it, eyes on it
+    const fear = doomed ? ease(Math.min(1, doomed.t / 0.8)) : 0;
+    if (fear) { o.lean = (o.lean || 0) * (1 - fear) - 0.45 * fear; o.blinkK = 0; o.twitch = 0; }
 
     m.reset();
     const ph = a.phase || 0;
@@ -257,6 +260,7 @@ export class Cast {
     if (a.emote && a.emote.kind === 'glare') target = this.camEye.clone();
     const act = this.table ? this.table.action(slot.seat) : null;
     if (act) target = act.look.clone();
+    else if (fear) target = this.exec.gun.position.clone();
     else if (a.peekT != null) { const rp = this.table && this.table.restPose(slot.seat, 0, 1); target = rp ? V(rp.x, TABLE.top, rp.z) : dealerHead; }
     else target = dealerHead;
     const tm = this._toModel(m, target).sub(head);
@@ -316,6 +320,12 @@ export class Cast {
       } else c.ember.material.color.setRGB(3 + Math.sin(t * 2 + ph) * 0.8, 0.7, 0.2);
       curlL = [0.25, 0.3, 0.9, 1.0]; thumbL = 0.4;
     }
+    if (fear) {
+      // hands come up off the felt a little, shaking
+      const sh = (k) => (Math.sin(t * 37 + k) + Math.sin(t * 23 + k * 2)) * 0.004 * fear;
+      tL.add(V(sh(1), 0.035 * fear + sh(2), -0.06 * fear)); tR.add(V(sh(3), 0.035 * fear + sh(4), -0.06 * fear));
+      curlL = curlR = [0.5, 0.6, 0.7, 0.8].map((c) => c * fear + 0.15 * (1 - fear));
+    }
     st.L ||= {}; st.R ||= {};
     const pL = springV(st.L, tL, dt, 160, 22), pR = act && act.w > 0.98 ? pinV(st.R, tR, dt) : springV(st.R, tR, dt, 160, 22);
     m.reach('L', pL, V(0.7, -1, -0.4).normalize());
@@ -343,24 +353,91 @@ export class Cast {
     return { target, curl: lerpA([0.15, 0.2, 0.22, 0.25], act.curl), thumb: 0.1 + (act.thumb - 0.1) * k, w };
   }
 
-  _sheet(key, slotKey, k, pres) {
-    if (!this.sheetGeo) return;
-    let sh = this.sheets.get(key);
-    if (k < 0.02) { if (sh) sh.visible = false; return; }
-    if (!sh) {
-      sh = new THREE.Mesh(this.sheetGeo, this.sheetMat.clone());
-      sh.material.alphaHash = true;
-      sh.castShadow = true; sh.receiveShadow = true;
-      this.group.add(sh);
-      this.sheets.set(key, sh);
+  // ------------------------------------------------------------------ the dead
+  // Shot: the head snaps away from the bullet, everything goes slack. They
+  // sag in the chair, the head rolled back and over to one side, jaw open,
+  // eyes half open and turned up, and the arms drop off the table to hang at
+  // their sides (lifted clear of the rail on the way, never through it, and
+  // clear of the chair's seat). The wound opens on this model.
+  _poseCorpse(rec, key, d, dt, id) {
+    const m = rec.model, st = rec.state;
+    if (!rec.wasDead) { rec.wasDead = true; }
+    if (this.exec) this.exec.wound(d, m, d.seed || hashId(id));
+    m.reset();
+    const age = d.age, s = d.side, u = d.uModel;
+    const settled = age === Infinity;
+    // the blow (peaks ~40 ms after the shot) and the slump (a soft settle)
+    const imp = settled ? 0 : (age / 0.04) * Math.exp(1 - age / 0.04);
+    const sl = settled ? 1 : clamp(1 - Math.exp(-age / 0.3) * (Math.cos(age * 7) + 0.5 * Math.sin(age * 7)), 0, 1.08);
+    const back = clamp(-u.z, -1, 1), lat = clamp(u.x, -1, 1);
+    m.rot('spine', -0.05 * sl - 0.22 * imp * back, 0, -s * 0.07 * sl - 0.12 * imp * lat);
+    m.rot('chest', -0.04 * sl - 0.12 * imp * back, s * 0.1 * sl, -s * 0.06 * sl);
+    m.rot('clavL', 0, 0, -0.06 * sl); m.rot('clavR', 0, 0, 0.06 * sl);
+    m.rot('neck', -0.28 * sl - 0.55 * imp * back, s * 0.18 * sl, -s * 0.34 * sl - 0.5 * imp * lat);
+    m.rot('head', -0.42 * sl - 0.75 * imp * back, s * 0.24 * sl, -s * 0.3 * sl - 0.6 * imp * lat);
+    m.jaw(0.05 + 0.3 * sl + 0.15 * imp);
+    m.eyes(s * 0.18 * sl, 0.34 * sl);
+    m.lids(0.32 * sl, 0.48 * sl);
+    // the arms
+    st.L ||= {}; st.R ||= {};
+    for (const side of ['L', 'R']) {
+      const sx = side === 'L' ? 1 : -1;
+      const sh = m.modelPos('uarm' + side);
+      const rest = V(...m.bind['hand' + side]);
+      const over = V(sx * 0.25, 0.99, 0.05);                 // up and back over the rail
+      const hang = V(sh.x + sx * 0.2, 0.57, sh.z + 0.05);      // down beside the seat
+      let T;
+      if (settled || age > 0.75) T = hang;
+      else if (age < 0.1) T = rest.clone().add(V(0, 0.1 * (age / 0.1), 0.02));
+      else if (age < 0.42) T = over;
+      else T = hang;
+      const sp = st[side];
+      if (settled || !sp.p) { sp.p = T.clone(); sp.v = V(); }
+      else springV(sp, T, dt, 70, 8.5);
+      const pole = V(sx * 1, -0.3, -0.7).normalize();
+      m.reach(side, sp.p, pole);
+      const hk = settled ? 1 : clamp((age - 0.45) / 0.5, 0, 1);
+      if (hk > 0) {
+        const b = m.bones.find((x) => x.name === 'hand' + side);
+        const q0 = b.quaternion.clone();
+        const Y = V(sx, 0, 0.12).normalize(), Z = V(sx * 0.12, -1, 0.12).normalize();
+        const X = Y.clone().cross(Z).normalize();
+        m.orientHand(side, X, Y, Z);
+        b.quaternion.copy(q0.slerp(b.quaternion.clone(), ease(hk)));
+      }
+      const limp = age < 0.12 && !settled ? [-0.15, -0.1, -0.05, 0] : [0.32, 0.42, 0.52, 0.62];
+      m.fingers(side, limp, age < 0.12 && !settled ? -0.2 : 0.3, age < 0.12 && !settled ? 1 : 0.15);
+      this._corpseClear(m, side, sp.p, pole);
     }
-    sh.visible = true;
-    const f = this.seatOf(slotKey);
-    // it drops over them from above
-    sh.position.set(f.x, (1 - ease(k)) * 0.5, f.z);
-    sh.rotation.y = f.ry;
-    sh.scale.set(1, 1 + (1 - k) * 0.2, 1);
-    sh.material.opacity = Math.min(1, k * 1.6) * pres;
+  }
+
+  // Keep a limp arm out of the table's rail and felt, and out of the seat of
+  // its own chair: anything inside is lifted (table) or pushed out (chair).
+  _corpseClear(m, side, P, pole) {
+    const sx = side === 'L' ? 1 : -1;
+    const pts = () => {
+      const out = [m.modelPos('hand' + side), m.modelPos('farm' + side).lerp(m.modelPos('hand' + side), 0.6)];
+      for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+        const j2 = m.modelPos(f + '2' + side), j3 = m.modelPos(f + '3' + side);
+        out.push(j3, j3.clone().addScaledVector(j3.clone().sub(j2), 0.9));
+      }
+      return out;
+    };
+    for (let i = 0; i < 4; i++) {
+      let lift = 0, push = 0;
+      for (const p of pts()) {
+        const w = m.root.localToWorld(p.clone());
+        const sy = tableSurfaceY(w.x, w.z);
+        if (sy !== -Infinity) lift = Math.max(lift, sy + 0.02 - w.y);
+        // the chair's seat (it stands where the model does): |x| < 0.31 below 0.5
+        if (p.y < 0.5 && p.y > 0.3 && Math.abs(p.z) < 0.3) push = Math.max(push, 0.315 - Math.abs(p.x));
+        // the thigh of the same side
+        if (p.y < 0.64 && p.y > 0.42 && p.z > 0 && p.z < 0.5) push = Math.max(push, 0.2 - Math.abs(p.x));
+      }
+      if (lift <= 0.0005 && push <= 0.0005) return;
+      P.y += Math.max(0, lift); P.x += sx * Math.max(0, push);
+      m.reach(side, P, pole);
+    }
   }
 
   // ------------------------------------------------------------------ dealer
@@ -385,7 +462,7 @@ export class Cast {
     // forearms over the padded rail, hands down on the felt just inside it,
     // wide of the shoulders, elbows bent out (the surface pass below keeps
     // every finger above the leather and the cloth)
-    let L = V(0.27, tableY + 0.03, rimZ + 0.2), R = V(-0.27, tableY + 0.03, rimZ + 0.2);
+    let L = V(0.27, tableY + 0.03, rimZ + 0.2), R = V(-0.23, tableY + 0.03, rimZ + 0.2); // the right a little in: the revolver stands just outside it
     let poseL = 'rest', poseR = 'rest';
     const toM = (p) => this._toModel(m, p);
     const shoulder = (side) => m.modelPos('uarm' + side);
@@ -428,16 +505,20 @@ export class Cast {
       poseR = 'flat'; poseL = 'hold';
       lean += 0.15;
     }
-    m.rot('spine', lean * 0.6 + breath * 0.004, 0, 0);
-    m.rot('chest', lean * 0.5 + breath * 0.006, 0, 0);
+    // the revolver: he turns from the hips to whoever he is about to shoot
+    const ex = this.exec ? this.exec.dealerTorso(toM) : null;
+    const ty = ex ? ex.yaw : 0;
+    if (ex) { lean += ex.lean; poseR = 'gun'; }
+    m.rot('spine', lean * 0.6 + breath * 0.004, ty * 0.55, 0);
+    m.rot('chest', lean * 0.5 + breath * 0.006, ty * 0.45, 0);
     const bob = (a.bob || 0) * 0.02;
     m.rot('clavL', 0, 0, bob + breath * 0.01); m.rot('clavR', 0, 0, -bob - breath * 0.01);
     // the head: tilts, drifts on his long neck, turns where he points, watches you
     const head = m.modelPos('head');
-    const eyeT = toM(this.camEye).sub(head);
-    const yawMe = Math.atan2(eyeT.x, eyeT.z), pitchMe = Math.atan2(eyeT.y, Math.hypot(eyeT.x, eyeT.z));
-    const look = (a.look || 0);
-    const hy = yawMe * 0.5 + look * 0.45 + (a.headX || 0) * 0.03;
+    const eyeT = toM(ex ? ex.look : this.camEye).sub(head);
+    const yawMe = Math.atan2(eyeT.x, eyeT.z) - ty, pitchMe = Math.atan2(eyeT.y, Math.hypot(eyeT.x, eyeT.z));
+    const look = ex ? 0 : (a.look || 0);
+    const hy = yawMe * (ex ? 0.75 : 0.5) + look * 0.45 + (a.headX || 0) * 0.03;
     // the neck counters the bow, so his face stays on you even as he leans in
     const hp = pitchMe * 0.5 + lean * 0.75;
     m.rot('neck', -hp * 0.4, hy * 0.4, (a.tilt || 0) * 0.4);
@@ -447,11 +528,16 @@ export class Cast {
     m.lids(clamp(a.blinkK || 0, 0, 1));
     m.jaw((a.talk || 0) * 0.24 + (a.grin || 0) * 0.02);
     // arms on springs (so gestures travel), IK to the targets
-    const pL = springV(st.L, L, dt, 95, 17), pR = springV(st.R, R, dt, 95, 17);
+    const pL = springV(st.L, L, dt, 95, 17);
+    let pR = springV(st.R, R, dt, 95, 17);
+    // the gun hand follows its own path exactly (it holds a gun, or is about to)
+    const arm = ex && this.exec.dealerArm(m, toM, R);
+    if (arm) { pR = arm.W; st.R.p.copy(arm.W); st.R.v.set(0, 0, 0); }
     m.reach('L', pL, V(0.8, -1, -0.5).normalize());
     m.reach('R', pR, V(-0.8, -1, -0.5).normalize());
     const handPose = (side, pose) => {
-      if (pose === 'point') m.fingers(side, [0, 1.5, 1.6, 1.6], 0.7, 0);
+      if (pose === 'gun') m.fingers(side, arm ? arm.curl : [0.3, 0.4, 0.5, 0.6], arm ? arm.thumb : 0.2, arm ? arm.spread : 0.1);
+      else if (pose === 'point') m.fingers(side, [0, 1.5, 1.6, 1.6], 0.7, 0);
       else if (pose === 'open') { m.fingers(side, [0.05, 0.05, 0.08, 0.1], -0.1, 1); m.rot('hand' + side, 0, 0, side === 'L' ? -0.9 : 0.9); }
       else if (pose === 'hold') { m.fingers(side, [0.55, 0.6, 0.7, 0.8], 0.5, 0.2); m.rot('hand' + side, 0, 0, side === 'L' ? -0.6 : 0.6); }
       else if (pose === 'rest') m.fingers(side, [0.35, 0.42, 0.5, 0.58], 0.2, 0.2);
@@ -461,6 +547,18 @@ export class Cast {
     // a hand that is down on the table lies flat on it, fingers forward,
     // rather than following the forearm's angle into the felt
     const flat = (side, pose, T) => {
+      if (pose === 'gun') {
+        // from the flat hand on the felt toward the frame the gun needs
+        const b = m.bones.find((x) => x.name === 'hand' + side);
+        const blend = arm ? arm.F.blend : 0;
+        let q0 = null;
+        if (blend < 1) { flat(side, 'rest', T); q0 = b.quaternion.clone(); }
+        if (blend > 0 && arm) {
+          m.orientHand(side, arm.F.X, arm.F.Y, arm.F.Z);
+          if (q0) b.quaternion.copy(q0.slerp(b.quaternion.clone(), blend));
+        }
+        return;
+      }
       if (pose === 'open' && T.y > tableY + 0.15) return;
       if (pose === 'point' && T.y > tableY + 0.2) return;
       const E = m.modelPos('farm' + side), W = m.modelPos('hand' + side);
@@ -480,6 +578,8 @@ export class Cast {
     // arm is lifted until all of it is clear
     this._dealerClear(m, 'L', pL, poseL, flat, handPose, V(0.8, -1, -0.5).normalize());
     this._dealerClear(m, 'R', pR, poseR, flat, handPose, V(-0.8, -1, -0.5).normalize());
+    // and the gun goes where his hand is
+    if (this.exec) this.exec.attach(m);
     // the stare: red points in his pupils
     const k = a.eyeGlow || 0;
     for (const e of D.eyes) { e.material.color.setRGB(k * 8, k * 0.4, k * 0.3); e.visible = k > 0.02; }

@@ -6,6 +6,7 @@ export const TABLE = Object.freeze({
   MAX_SEATS: 6,
   QUICKPLAY_SEATS: 6,
   STARTING_BALANCE: 1000,    // what you start with, and start again with after you die
+  EXECUTION_MS: 4300,        // from "eliminated" to the dealer's next word: the revolver is taken up, aimed, fired
   MAX_MONEY: 1e12,           // the most money anyone can carry (sanity cap on saved wallets)
   BASE_ANTE: 100,
   ANTE_STEP: 100,

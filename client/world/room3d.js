@@ -8,6 +8,8 @@ import { Cast } from './cast.js';
 import { Table3D } from './table3d.js';
 import { Hand3D } from './hand3d.js';
 import { Smoke } from './smoke.js';
+import { BloodFX } from './gore.js';
+import { Execution } from './execution.js';
 import { geometryFrom, sculptMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
 import { TABLE, SLOT_ANG, ROOM, seatFrame } from './layout3d.js';
@@ -36,6 +38,11 @@ export class Room3D {
     this.table = new Table3D(world, items, seating, this.cast);
     this.cast.table = this.table;
     this.hand = new Hand3D(world, this.cast, this.table);
+    // the revolver on the felt, and what it does
+    this.blood = new BloodFX(world);
+    this.exec = new Execution(world, this.builder, { seating, blood: this.blood });
+    this.cast.exec = this.exec;
+    seating.dying = (id) => this.exec.pending(id);
     // looking around from your chair: the arrow keys turn your head (held
     // keys, eased), the pointer adds a little parallax on top (World3D)
     this.lookKeys = { left: false, right: false, up: false, down: false };
@@ -117,7 +124,6 @@ export class Room3D {
       m.castShadow = true; m.receiveShadow = true;
       fn(m); g.add(m);
     });
-    put('revolver', (m) => { m.position.set(0.22, TT + 0.0, -0.4); m.rotation.y = 2.2; }, 4);
     const bar = this.world.bar;
     put('deerSkull', (m) => { m.position.set(...bar.skullAt); m.rotation.y = Math.PI / 2; m.scale.setScalar(1.2); }, 0);
     put('saint', (m) => { m.position.set(...bar.saintAt); m.scale.setScalar(1.3); }, 0);
@@ -138,7 +144,9 @@ export class Room3D {
     this.hand.update(dt, t, { seat: S.fpSeated ? S.meSeat : null, emote: e ? { ...e, dur: EMOTE_DUR[e.kind] || 1.2 } : null, lean: S._meLean || 0 });
     // the camera: where you are and what you're doing
     this._camera(dt, t);
+    this.exec.update(dt, this.cast);
     this.cast.update(dt, t, fx);
+    this.blood.update(dt);
     if (this.cast.meModel && S.fpSeated) this.hand.pose(this.cast.meModel, dt);
     else if (this.cast.meModel && S.me && S.me.status === 'eliminated') this.cast.meModel.model.hideHead(false);
     // the ashtray's cigarette breathes and smokes
@@ -200,7 +208,7 @@ export class Room3D {
       // your own chair, wherever it is at this table: seated, from your eyes;
       // standing (no chair yet, or settled), from behind it
       const f = seatFrame(SLOT_ANG.ME);
-      const seated = S.me && S.me.seat != null && S.me.status !== 'eliminated';
+      const seated = S.fpSeated;
       const lean = seated ? S._meLean || 0 : 0;
       // looking in at the middle of the felt, a little toward the dealer
       const cx = 0, cz = -0.3;

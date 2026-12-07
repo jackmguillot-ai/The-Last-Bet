@@ -327,30 +327,135 @@ export class AudioEngine {
       }
     }
   }
-  elimination() {
+  // ------------------------------------------------------------ the revolver
+  // A .44 indoors: a hard crack, the blast's body, a chest-deep thump, a
+  // clipped (overdriven) peak, the room answering for seconds afterward,
+  // then ringing ears. Everything else in the mix ducks under it.
+  gunshot(pan = 0) {
     if (!this.ctx) return;
-    const ctx = this.ctx, t = ctx.currentTime + 0.05;
-    // the shot: noise crack + chest thump
-    const n = this._noise();
-    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(6000, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.4);
-    const g = ctx.createGain(); this._env(g, t, 0.001, 1.0, 0.6);
-    n.connect(f).connect(g); this._out(g, 'sfx', 0, 0.9);
-    n.start(t); n.stop(t + 0.8);
+    const ctx = this.ctx, t = ctx.currentTime + 0.01;
+    const drive = ctx.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; curve[i] = Math.tanh(x * 4) * 0.9; }
+    drive.curve = curve;
+    const shot = ctx.createGain(); shot.gain.value = 1.0;
+    drive.connect(shot); this._out(shot, 'sfx', pan * 0.4, 1.4);
+    // the crack: bright, a few milliseconds
+    const n1 = this._noise();
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
+    const g1 = ctx.createGain(); this._env(g1, t, 0.0008, 2.2, 0.05);
+    n1.connect(hp).connect(g1).connect(drive); n1.start(t, Math.random()); n1.stop(t + 0.12);
+    // the body: broadband, falling
+    const n2 = this._noise();
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(9000, t); lp.frequency.exponentialRampToValueAtTime(400, t + 0.35);
+    const g2 = ctx.createGain(); this._env(g2, t, 0.001, 1.8, 0.45);
+    n2.connect(lp).connect(g2).connect(drive); n2.start(t, Math.random()); n2.stop(t + 0.6);
+    // the thump in your chest
     const o = ctx.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.5);
-    const og = ctx.createGain(); this._env(og, t, 0.002, 0.9, 0.6);
-    o.connect(og); this._out(og, 'sfx', 0, 0.3); o.start(t); o.stop(t + 0.7);
-    // tinnitus ring afterwards
-    const r = ctx.createOscillator(); r.type = 'sine'; r.frequency.value = 3800;
-    const rg = ctx.createGain();
-    rg.gain.setValueAtTime(0.0001, t + 0.1); rg.gain.exponentialRampToValueAtTime(0.04, t + 0.3); rg.gain.exponentialRampToValueAtTime(0.0001, t + 4);
-    r.connect(rg); this._out(rg, 'sfx', 0, 0); r.start(t + 0.1); r.stop(t + 4.1);
-    // duck the world for a moment
+    o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(28, t + 0.4);
+    const og = ctx.createGain(); this._env(og, t, 0.002, 2.4, 0.5);
+    o.connect(og).connect(drive); o.start(t); o.stop(t + 0.6);
+    // the room: a long, dark slap-back off the walls
+    const n3 = this._noise();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 650; bp.Q.value = 0.6;
+    const g3 = ctx.createGain(); this._env(g3, t + 0.06, 0.02, 0.35, 1.6);
+    n3.connect(bp).connect(g3); this._out(g3, 'sfx', -pan * 0.3, 1.2); n3.start(t + 0.06, Math.random()); n3.stop(t + 1.9);
+    // the shell rattles in the cylinder, glasses shiver on the bar
+    for (let i = 0; i < 5; i++) {
+      const tt = t + 0.18 + i * 0.045 + Math.random() * 0.03;
+      const r = ctx.createOscillator(); r.type = 'triangle'; r.frequency.value = 2400 + Math.random() * 2600;
+      const rg = ctx.createGain(); this._env(rg, tt, 0.001, 0.04, 0.18);
+      r.connect(rg); this._out(rg, 'sfx', Math.random() - 0.5, 0.5); r.start(tt); r.stop(tt + 0.25);
+    }
+    // ringing ears
+    const ring = ctx.createOscillator(); ring.type = 'sine'; ring.frequency.value = 3900;
+    const ringG = ctx.createGain();
+    ringG.gain.setValueAtTime(0.0001, t + 0.12); ringG.gain.exponentialRampToValueAtTime(0.05, t + 0.35); ringG.gain.exponentialRampToValueAtTime(0.0001, t + 5);
+    ring.connect(ringG); this._out(ringG, 'sfx', 0, 0); ring.start(t + 0.12); ring.stop(t + 5.1);
+    // the wet impact a beat behind the crack
+    this.splat(pan, t + 0.03);
+    // everything else goes deaf for a moment
     for (const k of ['music', 'ambience']) {
       const b = this.bus[k].gain;
-      b.setValueAtTime(this.vol[k] * 0.15, t + 0.05);
-      b.setTargetAtTime(this.vol[k], t + 1.2, 1.2);
+      b.cancelScheduledValues(t);
+      b.setValueAtTime(this.vol[k] * 0.06, t + 0.02);
+      b.setTargetAtTime(this.vol[k], t + 1.6, 1.4);
     }
+  }
+  // what the bullet does on the way out
+  splat(pan = 0, at = null) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = at ?? ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const tt = t + i * 0.018;
+      const n = this._noise();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 500 + i * 380; bp.Q.value = 1.4;
+      const g = ctx.createGain(); this._env(g, tt, 0.002, 0.5 - i * 0.1, 0.12 + i * 0.05);
+      n.connect(bp).connect(g); this._out(g, 'sfx', pan, 0.3); n.start(tt, Math.random()); n.stop(tt + 0.3);
+    }
+    // the patter of it landing on the felt and the boards
+    for (let i = 0; i < 26; i++) {
+      const tt = t + 0.15 + Math.random() * 0.7;
+      const n = this._noise();
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900 + Math.random() * 1500;
+      const g = ctx.createGain(); this._env(g, tt, 0.001, 0.05 + Math.random() * 0.07, 0.03);
+      n.connect(lp).connect(g); this._out(g, 'sfx', pan + (Math.random() - 0.5) * 0.4, 0.2); n.start(tt, Math.random()); n.stop(tt + 0.05);
+    }
+  }
+  // a dead weight settling into leather; the arms dropping
+  bodySlump(pan = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const thud = (tt, f, v) => {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(f, tt); o.frequency.exponentialRampToValueAtTime(f * 0.5, tt + 0.15);
+      const g = ctx.createGain(); this._env(g, tt, 0.004, v, 0.2);
+      o.connect(g); this._out(g, 'sfx', pan, 0.25); o.start(tt); o.stop(tt + 0.25);
+      const n = this._noise();
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 500;
+      const ng = ctx.createGain(); this._env(ng, tt, 0.003, v * 0.6, 0.18);
+      n.connect(lp).connect(ng); this._out(ng, 'sfx', pan, 0.2); n.start(tt, Math.random()); n.stop(tt + 0.25);
+    };
+    thud(t, 85, 0.5);          // into the chair
+    thud(t + 0.32, 140, 0.18); // one arm off the rail
+    thud(t + 0.41, 130, 0.16); // the other
+  }
+  // steel lifted off felt: a scrape and the weight of it
+  gunPickup(pan = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const n = this._noise();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(1200, t); bp.frequency.linearRampToValueAtTime(2200, t + 0.25); bp.Q.value = 2;
+    const g = ctx.createGain(); this._env(g, t, 0.03, 0.12, 0.25);
+    n.connect(bp).connect(g); this._out(g, 'sfx', pan, 0.3); n.start(t, Math.random()); n.stop(t + 0.35);
+    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = 1650;
+    const og = ctx.createGain(); this._env(og, t + 0.05, 0.001, 0.05, 0.3);
+    o.connect(og); this._out(og, 'sfx', pan, 0.4); o.start(t + 0.05); o.stop(t + 0.4);
+  }
+  // the hammer drawn back: two clean clicks, the cylinder turning
+  gunCock(pan = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    for (const [d, f, v] of [[0, 3200, 0.32], [0.075, 2400, 0.42]]) {
+      const n = this._noise();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 6;
+      const g = ctx.createGain(); this._env(g, t + d, 0.0005, v, 0.025);
+      n.connect(bp).connect(g); this._out(g, 'sfx', pan, 0.6); n.start(t + d, Math.random()); n.stop(t + d + 0.05);
+      const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = f * 0.37;
+      const og = ctx.createGain(); this._env(og, t + d, 0.0005, v * 0.15, 0.02);
+      o.connect(og); this._out(og, 'sfx', pan, 0.4); o.start(t + d); o.stop(t + d + 0.04);
+    }
+  }
+  // laid back down on the felt
+  gunDown(pan = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(210, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.08);
+    const g = ctx.createGain(); this._env(g, t, 0.001, 0.35, 0.12);
+    o.connect(g); this._out(g, 'sfx', pan, 0.3); o.start(t); o.stop(t + 0.16);
+    const n = this._noise();
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
+    const ng = ctx.createGain(); this._env(ng, t, 0.001, 0.12, 0.06);
+    n.connect(lp).connect(ng); this._out(ng, 'sfx', pan, 0.2); n.start(t, Math.random()); n.stop(t + 0.08);
   }
   winner() {
     if (!this.ctx) return;

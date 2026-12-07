@@ -67,6 +67,8 @@ export class Smoke {
       p.vx += (Math.sin(t * 1.3 + p.y * 9 + p.rot) * 0.012 + 0.002) * tw * dt;
       p.vz += Math.cos(t * 1.1 + p.x * 7 + p.rot) * 0.012 * tw * dt;
       p.vy *= 1 - dt * 0.12;
+      // a puff thrown out fast (gun smoke) slows in the air
+      if (p.drag) { const k = Math.max(0, 1 - dt * p.drag); p.vx *= k; p.vz *= k; p.vy = p.vy * k + 0.03 * dt; }
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       p.r += dt * 0.022;
       p.rot += p.spin * dt;

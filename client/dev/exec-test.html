@@ -1,0 +1,77 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#000}canvas{display:block;width:1280px;height:720px;image-rendering:pixelated}</style></head><body>
+<canvas id="screen"></canvas>
+<script type="module">
+// Dev harness for the execution: six players (you at seat 0), frames stepped
+// exactly. window.kill(seat) sends a player to the revolver; window.frame(k)
+// steps k frames of 1/30 s; window.setCam({pos, look, fov}) holds a camera
+// (null for your own eyes); window.preset(name) frames the usual shots.
+import * as THREE from '../vendor/three/three.module.js';
+import { World3D } from '../world/world3d.js';
+import { Room3D } from '../world/room3d.js';
+import { SeatingView } from '../room/seatingView.js';
+import { DealerView } from '../room/dealerView.js';
+import { TableItemsView } from '../room/tableItems.js';
+import { SLOT_ANG, seatFrame } from '../world/layout3d.js';
+const q = new URLSearchParams(location.search);
+const w = new World3D(document.getElementById('screen'), { limitedPalette: false, dither: false, grain: 0, flicker: 0, bloom: true });
+const seating = new SeatingView(), dealerView = new DealerView();
+const ids = (q.get('cast') || 'widow,butcher,gent,drifter,debtor,saint').split(',');
+const players = ids.map((id, i) => ({ id: 'p' + i, seat: i, characterId: id, status: 'playing', username: id, balance: 1000 }));
+const table = { seats: 6, players, meId: 'p0' };
+seating.setTable(table);
+const items = new TableItemsView(seating);
+const room = new Room3D(w, { seating, dealerView, items });
+room.setMode('table');
+window.world = w; window.room = room; window.seating = seating;
+let t = 0, cam = null;
+window.setCam = (c) => { cam = c; };
+const head = (seat) => { const k = seat === 0 ? 'ME' : 'S' + seat; const f = seatFrame(SLOT_ANG[k]); return [f.x - f.nx * 0.03, 1.27, f.z - f.nz * 0.03]; };
+window.head = head;
+window.preset = (name, seat = 3) => {
+  const h = head(seat);
+  const P = {
+    wide: { pos: [0.2, 2.2, 1.9], look: [0, 0.85, -0.3], fov: 55 },
+    gun: { pos: [-0.2, 1.15, -0.35], look: [-0.5, 0.8, -0.78], fov: 40 },
+    dealer: { pos: [0.1, 1.45, 0.5], look: [-0.1, 1.15, -1.0], fov: 50 },
+    side: { pos: [-1.9, 1.5, 0.2], look: [0, 1.1, -0.6], fov: 50 },
+    victim: { pos: [h[0] * 0.35, 1.45, h[2] * 0.35], look: [h[0], 1.05, h[2]], fov: 42 },
+    face: { pos: [h[0] * 0.55, 1.3, h[2] * 0.55], look: [h[0], 1.2, h[2]], fov: 30 },
+    behind: { pos: [h[0] * 1.6, 1.6, h[2] * 1.6], look: [h[0] * 0.8, 1.1, h[2] * 0.8], fov: 42 },
+    felt: { pos: [0.0, 2.3, 0.2], look: [0, 0.78, -0.15], fov: 50 },
+  };
+  // close on the gun wherever it is, from in front of / beside / below the hand
+  const g = new THREE.Vector3(); room.exec.gun.getWorldPosition(g);
+  const L = [g.x, g.y, g.z];
+  P.hand = { pos: [g.x + 0.18, g.y + 0.1, g.z + 0.35], look: L, fov: 30 };
+  P.hand2 = { pos: [g.x - 0.4, g.y + 0.05, g.z + 0.1], look: L, fov: 30 };
+  P.hand3 = { pos: [g.x + 0.05, g.y - 0.02, g.z + 0.45], look: L, fov: 30 };
+  P.neighbour = { pos: [...head(seat === 1 ? 2 : seat - 1)], look: [h[0], 1.15, h[2]], fov: 60 };
+  cam = P[name] || null;
+};
+window.kill = (seat, style) => {
+  const p = players.find((x) => x.seat === seat);
+  p.status = 'eliminated'; p.balance = 0;
+  seating.setTable(table);
+  room.exec.start(p.id, seat, seat === 0);
+  if (style !== undefined && style !== '') { const j = room.exec.jobs[room.exec.jobs.length - 1]; j.style = +style; }
+};
+window.revive = () => { for (const p of players) p.status = 'playing'; seating.setTable(table); room.exec.reset(); };
+const step = (k) => {
+  for (let i = 0; i < k; i++) {
+    t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); dealerView.update(1 / 30); room.update(1 / 30, t);
+    if (cam) { w.turn.yaw = 0; w.turn.pitch = 0; w.setView(cam, true); }
+  }
+};
+room.exec.on('shot', () => { w.flash = 1; w.fx.shake = 1.6; });
+while (room.building) { room.builder.pump(50); await new Promise((r) => setTimeout(r, 10)); step(1); }
+step(60);
+w.render();
+window.frame = (k = 1) => { step(k); w.render(); };
+// re-render this same instant from another camera
+window.snap = (name, seat = 3, c = null) => { if (c) cam = c; else window.preset(name, seat); if (cam) w.setView(cam, true); w.update(0, t); w.render(); };
+window.execT = () => room.exec.active ? room.exec.active.t : null;
+// a flat white light, only for judging shapes in the dark
+const dbg = new THREE.AmbientLight(0xffffff, 0); w.scene.add(dbg);
+window.debugLight = (k) => { dbg.intensity = k; };
+window.done = true;
+</script></body></html>

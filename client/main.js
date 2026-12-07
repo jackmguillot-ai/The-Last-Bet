@@ -297,6 +297,7 @@ async function boot() {
     panels.close();
     await fadeTo(0, 0.4);
     deathCam.stop(true);
+    room.exec.reset();
     hud.hide();
     dealer.clear();
     audio.setTension(0);
@@ -322,6 +323,8 @@ async function boot() {
   session.on('state', (state) => {
     // the night is over and the table reset: leave the cameras, come back to the room
     if (deathCam.active && (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN)) deathCam.stop();
+    // and the dead get up, the blood is mopped, the gun goes back on the felt
+    if (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN) room.exec.reset();
     seating.setTable({ seats: state.seats, players: state.players, meId: session.meId });
     items.syncState(state);
     // the authority says what you carry: save it (die, and it is $1000 again)
@@ -338,6 +341,25 @@ async function boot() {
     const p = seat != null ? seating.seatScreenPoint(seat, 'body') : null;
     return p ? Math.max(-1, Math.min(1, (p.x - 240) / 240)) : 0;
   };
+  // the execution, as it happens
+  const ex = room.exec;
+  ex.on('pickup', (j) => audio.gunPickup(-0.3));
+  ex.on('cock', (j) => { audio.gunCock(-0.2); if (j.isMe) renderer.suspenseTarget = 1; });
+  ex.on('shot', (j) => {
+    audio.gunshot(seatPan(j.seat));
+    renderer.flash = 1;
+    renderer.fx.shake = j.isMe ? 2.2 : 1.6;
+    dealerView.stare(1);
+    if (j.isMe) {
+      // you: the blood, the flicker, then the security cameras
+      renderer.hurt = 1;
+      renderer.suspenseTarget = 0;
+      audio.setTension(0);
+      deathCam.start();
+    } else setTimeout(() => audio.setTension(0), 1500);
+  });
+  ex.on('slump', (j) => audio.bodySlump(seatPan(j.seat)));
+  ex.on('down', () => audio.gunDown(-0.3));
   session.on('event', (e) => {
     switch (e.type) {
       case 'dealer': {
@@ -442,22 +464,12 @@ async function boot() {
         if (e.playerId === session.meId && e.amount > 0) audio.readyTick(0.1);
         break;
       case 'eliminated': {
-        if (e.playerId === session.meId) {
-          // you: the shot, the blood, the flicker, then the security cameras
-          audio.elimination();
-          audio.heartbeat(4);
-          renderer.fx.shake = 1.4;
-          renderer.hurt = 1;
-          hud.setAwaiting(null);
-          deathCam.start();
-          break;
-        }
-        setTimeout(() => {
-          renderer.blackout(0.04, 0.5);
-          renderer.fx.shake = 1;
-          audio.elimination();
-          dealerView.stare(1);
-        }, 400);
+        // the dealer takes up the revolver (world/execution.js plays it out;
+        // its events below make the noise)
+        const mine = e.playerId === session.meId;
+        room.exec.start(e.playerId, e.seat, mine);
+        dealerView.stare(1);
+        if (mine) { hud.setAwaiting(null); audio.setTension(1); audio.heartbeat(5); }
         break;
       }
       case 'winner': audio.winner(); break;

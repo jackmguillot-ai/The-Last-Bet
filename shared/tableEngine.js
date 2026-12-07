@@ -800,7 +800,8 @@ export class TableEngine {
       p.place = place;
       p.card = null;
       this._emit({ type: 'eliminated', playerId: p.id, seat: p.seat, username: p.username, place });
-      await this._wait(1500, token);
+      // the dealer takes up the revolver, aims and fires (clients play it out)
+      await this._wait(TABLE.EXECUTION_MS, token);
       await this._sayWait('elimination', { name: p.username }, p.seat, token);
     }
     const remaining = this.alive().length;
