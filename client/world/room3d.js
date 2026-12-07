@@ -21,7 +21,7 @@ export const ASHTRAY = [-0.5, TT, 0.12];
 // the security cameras the dead watch through (deathCam indexes these)
 export const CCTV = [
   { pos: [0.25, 2.8, 0.75], look: [0, 0.7, -0.25], fov: 72 },                       // CAM 01  TABLE
-  { pos: [ROOM.x0 + 0.3, 2.75, ROOM.z0 + 0.4], look: [0.4, 0.85, 0.5], fov: 78 },    // CAM 02  MAIN FLOOR
+  { pos: [ROOM.x0 + 0.35, 2.75, ROOM.z1 - 0.35], look: [0.2, 0.8, -0.6], fov: 64 }, // CAM 02  MAIN FLOOR
   { pos: [1.3, 2.65, ROOM.z1 - 0.2], look: [-0.1, 1.25, -1.4], fov: 62 },            // CAM 03  THE HOUSE
 ];
 

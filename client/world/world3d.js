@@ -100,7 +100,7 @@ export class World3D {
     const s = this.settings, fx = this.fx;
     this.post.render(this.scene, this.camera, {
       bright: fx.brightness, bloom: s.bloom !== false, limited: s.limitedPalette !== false,
-      dither: s.dither !== false, grain: (s.grain ?? 0.6) * 0.06, hurt: this.hurt, exposure: 1.0,
+      dither: s.dither !== false, grain: (s.grain ?? 0.6) * 0.06, hurt: this.hurt, exposure: this.cctv ? 1.9 : 1.0,   // the security cameras gain up in the dark
     });
     const d = this.dctx;
     d.drawImage(this.glCanvas, 0, 0);
