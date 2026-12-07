@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>THE LAST BET</title>
+  <meta name="description" content="An underground gambling club where the last one breathing walks out.">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="preload" href="assets/fonts/Rye.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/VT323.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/Silkscreen.woff2" as="font" type="font/woff2" crossorigin>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="screen" aria-label="The gambling room"></canvas>
+    <div id="crt" aria-hidden="true"></div>
+    <div id="ui-root">
+      <!-- Splash -->
+      <section id="splash" class="screen">
+        <div class="splash-prompt blink">PRESS ANY KEY</div>
+        <div class="splash-warn">Contains flickering lights and flashes. They can be calmed in Settings.<br>Headphones recommended.</div>
+      </section>
+
+      <!-- Main menu -->
+      <section id="menu" class="screen hidden">
+        <div class="menu-shade"></div>
+        <nav class="menu-list" role="menu">
+          <button class="menu-item" data-action="play" role="menuitem">PLAY</button>
+          <button class="menu-item" data-action="private" role="menuitem">PRIVATE TABLE</button>
+          <button class="menu-item" data-action="character" role="menuitem">CHARACTER</button>
+          <button class="menu-item" data-action="stats" role="menuitem">STATISTICS</button>
+          <button class="menu-item" data-action="settings" role="menuitem">SETTINGS</button>
+        </nav>
+        <div class="menu-footer">
+          <span id="net-status" class="net-dot">○ OFFLINE</span>
+          <span id="menu-player"></span>
+          <span id="version"></span>
+        </div>
+      </section>
+
+      <!-- Side panels (character / stats / settings / private) -->
+      <section id="panel" class="panel hidden" role="dialog" aria-modal="false">
+        <header class="panel-head"><span id="panel-title"></span><button class="panel-close" data-close aria-label="Close">✕</button></header>
+        <div id="panel-body" class="panel-body"></div>
+      </section>
+
+      <!-- In-room HUD -->
+      <section id="hud" class="screen hidden">
+        <div class="hud-top-left"><div id="hud-table"></div><div id="hud-phase"></div></div>
+        <button id="hud-menu" class="btn small hud-top-right" aria-label="Pause">≡ MENU</button>
+        <div id="plates"></div>
+        <div id="my-plate" class="my-plate"></div>
+        <div id="hud-actions" class="hud-actions"></div>
+        <div id="results" class="results hidden"></div>
+        <div id="pause" class="pause hidden">
+          <div class="pause-box">
+            <div class="pause-title">THE TABLE WAITS</div>
+            <button class="btn" data-pause="resume">RESUME</button>
+            <button class="btn" data-pause="settings">SETTINGS</button>
+            <button class="btn danger" data-pause="leave">LEAVE TABLE</button>
+          </div>
+        </div>
+        <div id="profile-card" class="profile-card hidden"></div>
+      </section>
+
+      <!-- Dealer dialogue -->
+      <div id="dialogue" class="dialogue hidden" aria-live="polite">
+        <div class="dialogue-name"></div>
+        <div class="dialogue-text"></div>
+      </div>
+
+      <div id="toast" class="toast hidden" role="status"></div>
+    </div>
+  </div>
+  <noscript>THE LAST BET needs JavaScript. The house insists.</noscript>
+  <script type="module" src="client/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,332 @@
+// THE LAST BET — client entry point.
+// Wires the modular systems together:
+//   render/   pixel renderer + art            room/   gambling room composition
+//   players/  profile & stats                 game/   table session (state mirror)
+//   dealer/   dealer controller               net/    network transports
+//   audio/    procedural sound                ui/     menu, panels, HUD, dialogue
+import { Renderer } from './render/renderer.js';
+import { paintTitle, scaleTitle } from './render/titleArt.js';
+import { GamblingRoom } from './room/gamblingRoom.js';
+import { SeatingView } from './room/seatingView.js';
+import { DealerView } from './room/dealerView.js';
+import { TableItemsView } from './room/tableItems.js';
+import { settings } from './core/settings.js';
+import { PlayerManager } from './players/playerManager.js';
+import { audio } from './audio/audio.js';
+import { Network } from './net/network.js';
+import { TableSession } from './game/session.js';
+import { DealerController } from './dealer/dealerController.js';
+import { UIManager } from './ui/ui.js';
+import { MainMenu } from './ui/menu.js';
+import { Panels } from './ui/panels.js';
+import { TableHUD } from './ui/hud.js';
+import { DialogueBox } from './ui/dialogue.js';
+import { $ } from './ui/dom.js';
+import { PHASE, STATUS, TABLE } from '../shared/constants.js';
+import { lineDuration } from '../shared/dealerLines.js';
+
+const FONTS = { title: 'Rye, Georgia, serif' };
+
+// Lines the dealer uses outside of a table (menu flavour).
+const MENU_LINES = {
+  welcome: [{ text: 'Ah. Come in out of the rain.', gesture: 'present' }, { text: 'Another guest. Sit, when you are ready.', gesture: 'point' }],
+  play: [{ text: 'Good. Your chair is warm.', gesture: 'point' }, { text: 'Then let us begin.', gesture: 'present' }],
+  private: [{ text: 'A private table. Bring friends. Or don\'t.', gesture: 'tilt' }],
+  character: [{ text: 'Show me who you are tonight.', gesture: 'lean' }],
+  stats: [{ text: 'The ledger remembers everything.', gesture: 'tap' }],
+  settings: [{ text: 'Adjust what you like. The room stays the same.', gesture: 'tilt' }],
+  idle: [{ text: 'The clock has not moved in years.', gesture: 'tilt' }, { text: 'Rain. Always rain.', gesture: 'idle' }, { text: 'The cameras see you. So do I.', gesture: 'lean' }],
+};
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+
+async function boot() {
+  try {
+    await Promise.all([
+      document.fonts.load('22px Rye'), document.fonts.load('12px VT323'),
+      document.fonts.load('8px Silkscreen'), document.fonts.load('bold 8px Silkscreen'),
+    ]);
+  } catch { /* fall back to system fonts */ }
+
+  // ---------------------------------------------------------------- systems
+  const renderer = new Renderer($('#screen'), settings.values);
+  const room = new GamblingRoom(FONTS);
+  const seating = new SeatingView();
+  const dealerView = new DealerView();
+  const items = new TableItemsView(seating);
+  room.seating = seating; room.dealer = dealerView; room.tableItems = items;
+  const title = paintTitle(FONTS.title);
+  const titleSmall = scaleTitle(title, 0.72);
+
+  const players = new PlayerManager();
+  const ui = new UIManager({ audio, settings });
+  const dialogue = new DialogueBox();
+  const dealer = new DealerController({
+    view: dealerView, audio, settings,
+    onText: (name, text, done) => dialogue.show(name, text, done),
+    onHide: () => dialogue.hide(),
+  });
+  const network = new Network();
+  const session = new TableSession(network, players);
+
+  // ---------------------------------------------------------------- app state
+  const app = { mode: 'splash', titleAlpha: 1, transitioning: false, idleTimer: 25 };
+  window.__lastbet = { app, renderer, room, seating, dealerView, dealer, session, players, network, settings, audio };
+
+  const applySettings = () => {
+    renderer.settings = settings.values;
+    audio.setVolumes(settings.values);
+    room.smokeDensity = settings.get('smoke');
+    ui.layout();
+  };
+  settings.on('change', applySettings);
+  applySettings();
+
+  // ---------------------------------------------------------------- UI modules
+  const menu = new MainMenu({ ui, onAction: (a) => onMenuAction(a) });
+  const panels = new Panels({
+    ui, players, settings, network, session,
+    onClose: () => menu.setActive(null),
+    onPrivateCreate: (seats) => enterTable(() => session.createPrivate(seats)),
+    onPrivateJoin: (code) => enterTable(() => session.joinPrivate(code)),
+    getStatus: () => (session.active ? (session.me ? (STATUS_TEXT[session.me.status] || 'Seated') : 'Seated') : 'In the lobby, dry for now'),
+  });
+  const STATUS_TEXT = { waiting: 'Seated, waiting', ready: 'Seated, ready', playing: 'Alive', eliminated: 'Settled', winner: 'Survivor' };
+  const hud = new TableHUD({
+    ui, session, seating,
+    onLeave: () => leaveTable(),
+    onSettings: () => panels.open('settings'),
+  });
+  menu.setPlayer(players.profile, players.character);
+  players.on('profile', () => menu.setPlayer(players.profile, players.character));
+
+  // ---------------------------------------------------------------- transitions
+  function fadeTo(target, seconds) {
+    return new Promise((resolve) => {
+      const start = renderer.fx.brightness, t0 = performance.now();
+      const step = () => {
+        const k = Math.min(1, (performance.now() - t0) / (seconds * 1000));
+        renderer.fx.brightness = start + (target - start) * k;
+        if (k < 1) requestAnimationFrame(step); else resolve();
+      };
+      step();
+    });
+  }
+  async function lightsOn() {
+    // the lights stutter on, like the old wiring is waking up
+    for (const [v, ms] of [[0.5, 70], [0.05, 90], [0.8, 60], [0.15, 140], [1, 0]]) {
+      renderer.fx.brightness = v;
+      if (v > 0.3) audio.flickerBuzz();
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+    }
+  }
+
+  // ---------------------------------------------------------------- splash → menu
+  async function leaveSplash() {
+    if (app.mode !== 'splash' || app.transitioning) return;
+    app.transitioning = true;
+    audio.unlock();
+    audio.startAmbience();
+    audio.startMusic();
+    ui.hide('splash');
+    await lightsOn();
+    app.mode = 'menu';
+    menu.show();
+    app.transitioning = false;
+    setTimeout(() => app.mode === 'menu' && dealer.say({ ...pick(MENU_LINES.welcome) }), 900);
+    network.init().then((mode) => {
+      menu.setNetwork(mode, network.presence);
+      network.send('hello', { profile: players.tableProfile() });
+    });
+  }
+  network.on('presence', (p) => menu.setNetwork(network.mode, p));
+  network.on('mode', (m) => menu.setNetwork(m, network.presence));
+  renderer.fx.brightness = 0;
+  $('#splash').addEventListener('click', leaveSplash);
+
+  // ---------------------------------------------------------------- menu
+  function onMenuAction(action) {
+    if (app.mode !== 'menu' || app.transitioning) return;
+    if (action === 'play') {
+      panels.close();
+      dealer.say(pick(MENU_LINES.play));
+      return enterTable(() => session.quickPlay());
+    }
+    menu.setActive(panels.current === action ? null : action);
+    panels.open(action);
+    if (panels.current) dealer.say(pick(MENU_LINES[action]));
+  }
+
+  async function enterTable(join) {
+    if (app.transitioning) return;
+    app.transitioning = true;
+    panels.close();
+    await fadeTo(0, 0.45);
+    menu.hide();
+    app.mode = 'table';
+    seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
+    items.onClear();
+    join();
+    await new Promise((r) => setTimeout(r, 250));
+    await lightsOn();
+    hud.show();
+    app.transitioning = false;
+  }
+
+  async function leaveTable() {
+    if (app.transitioning) return;
+    app.transitioning = true;
+    session.leave();
+    panels.close();
+    await fadeTo(0, 0.4);
+    hud.hide();
+    dealer.clear();
+    audio.setTension(0);
+    seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
+    items.onClear();
+    app.mode = 'menu';
+    menu.show();
+    await lightsOn();
+    app.transitioning = false;
+  }
+
+  // ---------------------------------------------------------------- session → world
+  session.on('joined', (info) => {
+    if (info.isPrivate && info.code && info.code !== 'SOLO') ui.toast(`Table code: ${info.code} — share it with those you trust.`, 5000);
+  });
+  session.on('error', (msg) => {
+    ui.toast(msg);
+    if (app.mode === 'table' && !session.active) leaveTable();
+  });
+  session.on('state', (state) => {
+    seating.setTable({ seats: state.seats, players: state.players, meId: session.meId });
+    items.syncState(state, session.meId);
+    hud.render(state);
+    if (state.phase === PHASE.LOBBY && hud.consumeRematch()) {
+      const me = state.players.find((p) => p.id === session.meId);
+      if (me && !me.ready && !(state.isPrivate && state.hostId === me.id)) session.setReady(true);
+    }
+  });
+  const seatPan = (seat) => {
+    const p = seat != null ? seating.seatScreenPoint(seat, 'body') : null;
+    return p ? (p.x - 240) / 240 : 0;
+  };
+  session.on('event', (e) => {
+    switch (e.type) {
+      case 'dealer': {
+        const target = e.target != null ? seating.seatScreenPoint(e.target, 'head') : null;
+        dealer.say({ text: e.text, gesture: e.gesture, target, duration: e.duration });
+        seating.lookAt = { x: 240, y: 100 };
+        break;
+      }
+      case 'player_joined': audio.chairScrape(seatPan(e.seat)); break;
+      case 'player_left': audio.chairScrape(seatPan(e.seat)); break;
+      case 'phase':
+        if (e.phase === PHASE.INTRO) audio.stinger();
+        break;
+      case 'ante': items.onAnte(e.antes); audio.chips(6); break;
+      case 'deal':
+        items.onDeal(e.order);
+        e.order.forEach((seat, i) => setTimeout(() => audio.cardDeal(seatPan(seat)), i * 180));
+        break;
+      case 'awaiting':
+        hud.setAwaiting(e.action);
+        audio.setTension(e.action === 'reveal' ? 0.7 : 0);
+        break;
+      case 'reveal':
+        audio.cardFlip(seatPan(e.seat));
+        break;
+      case 'payout':
+        items.onPayout(e.seat); audio.chips(10, seatPan(e.seat));
+        break;
+      case 'eliminated': {
+        setTimeout(() => {
+          renderer.blackout(0.04, 0.5);
+          renderer.fx.shake = 1;
+          audio.elimination();
+          dealerView.stare(1);
+        }, 400);
+        break;
+      }
+      case 'winner': audio.winner(); break;
+      case 'game_over': {
+        const me = e.results.find((r) => r.playerId === session.meId);
+        if (me) {
+          const won = me.place === 1;
+          const result = { won, place: me.place || e.results.length, players: e.results.length, rounds: me.rounds, balance: me.balance };
+          players.recordGame(result);
+          setTimeout(() => app.mode === 'table' && hud.showResults(result), 1800);
+        }
+        break;
+      }
+      default: break;
+    }
+  });
+
+  // ---------------------------------------------------------------- input
+  window.addEventListener('keydown', (e) => {
+    if (e.target && e.target.tagName === 'INPUT') return;
+    if (app.mode === 'splash') { e.preventDefault(); leaveSplash(); return; }
+    if (e.key === 'Escape') {
+      if (panels.isOpen) { panels.close(); audio.back(); return; }
+      if (app.mode === 'table') { hud.togglePause(); audio.back(); return; }
+    }
+    if (app.mode === 'menu' && !panels.isOpen) {
+      const r = menu.nav.key(e);
+      if (r) { e.preventDefault(); if (r === 'move') audio.hover(); }
+    }
+    if (app.mode === 'table' && e.key === ' ' && !hud.paused) {
+      e.preventDefault();
+      hud.primaryAction();
+    }
+  });
+
+  // ---------------------------------------------------------------- world audio hooks
+  renderer.on('lightning', ({ strength }) => audio.thunder(strength));
+  renderer.on('flicker', () => audio.flickerBuzz());
+  renderer.on('tick', ({ back }) => audio.tick(back));
+  renderer.on('camera', ({ index }) => audio.servo(index === 0 ? -0.7 : 0.7));
+
+  // ---------------------------------------------------------------- loop
+  let last = performance.now(), t = 0;
+  // pre-warm the simulation so smoke & rain are already in motion
+  for (let i = 0; i < 120; i++) { t += 1 / 30; renderer.update(1 / 30, t); room.update(1 / 30, t); }
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    t += dt;
+    renderer.update(dt, t);
+    room.update(dt, t);
+    dealer.update(dt);
+    if (!dealer.cur && seating.lookAt) seating.lookAt = null;
+
+    // menu idle chatter
+    if (app.mode === 'menu' && !app.transitioning) {
+      app.idleTimer -= dt;
+      if (app.idleTimer <= 0) { app.idleTimer = 28 + Math.random() * 20; if (!panels.isOpen) dealer.say(pick(MENU_LINES.idle)); }
+    }
+
+    const L = renderer.beginFrame();
+    room.draw(L, t, renderer.fx);
+
+    // title overlay: centered on the splash, top-left in the menu
+    const targetAlpha = app.mode === 'splash' ? 1 : app.mode === 'menu' ? 1 : 0;
+    app.titleAlpha += (targetAlpha - app.titleAlpha) * Math.min(1, dt * 4);
+    if (app.titleAlpha > 0.01) {
+      const o = L.overlay.ctx;
+      o.globalAlpha = app.titleAlpha * (0.94 + Math.random() * 0.06);
+      if (app.mode === 'splash') o.drawImage(title, Math.round(240 - title.width / 2), 58);
+      else o.drawImage(titleSmall, 16, 16);
+      o.globalAlpha = 1;
+    }
+    renderer.endFrame();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__lastbet.ready = true;
+}
+
+boot().catch((err) => {
+  console.error(err);
+  document.body.insertAdjacentHTML('beforeend', `<pre style="color:#c33;position:fixed;top:8px;left:8px;font:12px monospace">The house is closed: ${String(err && err.message || err)}</pre>`);
+});

@@ -1,0 +1,16 @@
+{
+  "name": "the-last-bet",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server/server.js",
+    "build:html": "node tools/build-html.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0"
+  }
+}

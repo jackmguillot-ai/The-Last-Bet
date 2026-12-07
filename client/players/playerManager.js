@@ -1,0 +1,68 @@
+// PlayerManager: the local player's profile (username, character) and
+// lifetime statistics. Persisted locally; sent to tables as a profile.
+import { storage } from '../core/storage.js';
+import { Emitter } from '../core/events.js';
+import { CHARACTER_IDS, getCharacter } from '../../shared/characters.js';
+import { TABLE } from '../../shared/constants.js';
+
+const DEFAULT_STATS = {
+  gamesPlayed: 0, wins: 0, timesSettled: 0, roundsSurvived: 0, bestFinish: null,
+  totalWinnings: 0, biggestPot: 0, tablesJoined: 0, firstVisit: null, lastVisit: null, history: [],
+};
+const STRANGER_NAMES = ['Stranger', 'Drifter', 'Nobody', 'Lucky', 'Ashen', 'Mercy', 'Crow'];
+
+export class PlayerManager extends Emitter {
+  constructor() {
+    super();
+    const p = storage.get('profile', null);
+    this.profile = p && p.username ? p : {
+      username: STRANGER_NAMES[Math.floor(Math.random() * STRANGER_NAMES.length)] + ' ' + (10 + Math.floor(Math.random() * 89)),
+      characterId: CHARACTER_IDS[Math.floor(Math.random() * CHARACTER_IDS.length)],
+      createdAt: Date.now(),
+    };
+    this.stats = { ...DEFAULT_STATS, ...(storage.get('stats', {}) || {}) };
+    if (!this.stats.firstVisit) this.stats.firstVisit = Date.now();
+    this.stats.lastVisit = Date.now();
+    this.save();
+  }
+  save() {
+    storage.set('profile', this.profile);
+    storage.set('stats', this.stats);
+  }
+  get character() { return getCharacter(this.profile.characterId); }
+  get startingBalance() { return TABLE.STARTING_BALANCE; }
+
+  setUsername(name) {
+    const clean = String(name || '').replace(/[^\w .'\-]/g, '').trim().slice(0, 16);
+    if (!clean) return false;
+    this.profile.username = clean;
+    this.save(); this.emit('profile', this.profile);
+    return true;
+  }
+  setCharacter(id) {
+    if (!CHARACTER_IDS.includes(id)) return;
+    this.profile.characterId = id;
+    this.save(); this.emit('profile', this.profile);
+  }
+  // What we send to a table when sitting down.
+  tableProfile() {
+    return { username: this.profile.username, characterId: this.profile.characterId, wins: this.stats.wins, gamesPlayed: this.stats.gamesPlayed };
+  }
+
+  recordTableJoined() { this.stats.tablesJoined++; this.save(); }
+  recordGame({ place, players, rounds, balance, won }) {
+    const s = this.stats;
+    s.gamesPlayed++;
+    if (won) s.wins++; else s.timesSettled++;
+    s.roundsSurvived += rounds || 0;
+    if (place && (s.bestFinish == null || place < s.bestFinish)) s.bestFinish = place;
+    if (won) { s.totalWinnings += balance; s.biggestPot = Math.max(s.biggestPot, balance); }
+    s.history.unshift({ at: Date.now(), place, players, rounds, won, balance: balance || 0 });
+    s.history = s.history.slice(0, 8);
+    this.save(); this.emit('stats', s);
+  }
+  resetStats() {
+    this.stats = { ...DEFAULT_STATS, firstVisit: Date.now(), lastVisit: Date.now(), history: [] };
+    this.save(); this.emit('stats', this.stats);
+  }
+}

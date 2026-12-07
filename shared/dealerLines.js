@@ -1,0 +1,103 @@
+// The Dealer's voice. Short. Deliberate. Every line is chosen by the
+// authoritative table engine so all players hear the same words.
+// Each entry: { text, gesture } where gesture drives the dealer's animation.
+// {name} {amount} {round} {seat} {count} {winner} are template fields.
+
+export const DEALER_NAME = 'THE HOUSE';
+
+export const LINES = {
+  arrival: [
+    { text: 'Sit.', gesture: 'point' },
+    { text: 'Another chair... warm again.', gesture: 'tilt' },
+    { text: '{name}. We were expecting you.', gesture: 'point' },
+    { text: 'Welcome, {name}. Mind the stains.', gesture: 'point' },
+    { text: '{name} takes a seat. Good.', gesture: 'tilt' },
+  ],
+  departure: [
+    { text: '{name} has left the table.', gesture: 'idle' },
+    { text: 'The chair is cold already.', gesture: 'tilt' },
+  ],
+  forfeit: [
+    { text: '{name} tried to leave. No one leaves the table.', gesture: 'lean' },
+    { text: '{name} walked away. The debt walks with them.', gesture: 'lean' },
+  ],
+  waiting: [
+    { text: 'We wait.', gesture: 'idle' },
+    { text: 'The table is patient. The clock is not.', gesture: 'tilt' },
+    { text: 'Rain again.', gesture: 'idle' },
+    { text: 'Don\'t mind the cameras.', gesture: 'tilt' },
+    { text: 'Tick... tock.', gesture: 'tap' },
+  ],
+  countdown: [
+    { text: 'Everyone is ready. How brave.', gesture: 'present' },
+  ],
+  intro: [
+    { text: 'Welcome... to The Last Bet.', gesture: 'present' },
+    { text: 'Every chip on this table is borrowed. Every breath, too.', gesture: 'lean' },
+    { text: 'You begin with {amount}. Lose it all, and you are... settled.', gesture: 'tap' },
+    { text: 'The last one breathing walks out that door.', gesture: 'door' },
+  ],
+  program: [
+    { text: 'The cards. The wheel. The chamber. All in time.', gesture: 'reach' },
+  ],
+  programRitual: [
+    { text: 'Tonight, we begin with an old ritual. High card.', gesture: 'present' },
+  ],
+  rules: [
+    { text: 'Each round, all of you ante. One card each.', gesture: 'tap' },
+    { text: 'Highest card takes the pot. Equal rank... the suit decides.', gesture: 'reach' },
+  ],
+  round: [
+    { text: 'Round {round}. The ante is {amount}.', gesture: 'tap' },
+    { text: 'Round {round}. {amount} to stay alive.', gesture: 'lean' },
+    { text: 'Round {round}. Pay {amount}. Pay it all if you must.', gesture: 'tap' },
+  ],
+  deal: [
+    { text: 'Cards.', gesture: 'present' },
+    { text: 'Look at them. Don\'t let them look back.', gesture: 'tilt' },
+    { text: 'One each. No more. No less.', gesture: 'present' },
+  ],
+  reveal: [
+    { text: 'Turn them over.', gesture: 'reach' },
+    { text: 'Show me.', gesture: 'lean' },
+  ],
+  outcome: [
+    { text: '{name} takes {amount}.', gesture: 'point' },
+    { text: 'The pot goes to {name}. {amount}.', gesture: 'point' },
+    { text: '{name}. Lucky. For now.', gesture: 'point' },
+  ],
+  allIn: [
+    { text: '{name} cannot cover the ante. Everything goes in.', gesture: 'lean' },
+  ],
+  elimination: [
+    { text: '{name} has nothing left.', gesture: 'lean' },
+    { text: '{name} is settled.', gesture: 'tilt' },
+    { text: 'Pull a sheet over {name}.', gesture: 'present' },
+    { text: 'The chair goes cold. Goodbye, {name}.', gesture: 'lean' },
+  ],
+  survivors: [
+    { text: '{count} remain.', gesture: 'tap' },
+    { text: '{count} still breathing.', gesture: 'tilt' },
+  ],
+  winner: [
+    { text: '{name}. The last bet is yours.', gesture: 'present' },
+  ],
+  winnerTail: [
+    { text: 'The door is open... for now.', gesture: 'door' },
+  ],
+  rematch: [
+    { text: 'Another night? The house always has another night.', gesture: 'laugh' },
+  ],
+  timeout: [
+    { text: 'Too slow. I\'ll turn it for you.', gesture: 'reach' },
+  ],
+};
+
+export function fillTemplate(text, params = {}) {
+  return text.replace(/\{(\w+)\}/g, (_, k) => (params[k] !== undefined ? String(params[k]) : ''));
+}
+
+// How long (ms) a line should hold before the engine proceeds.
+export function lineDuration(text) {
+  return Math.min(5200, 1300 + text.length * 48);
+}

@@ -1,0 +1,11 @@
+<!DOCTYPE html><html><body style="margin:0;background:#333"><canvas id="c" width="320" height="140" style="width:1280px;height:560px;image-rendering:pixelated"></canvas>
+<script type="module">
+import { drawDealerBody, drawDealerArms } from '/client/render/dealerArt.js';
+import { drawCharacterBody, drawCharacterHands, drawChair } from '/client/render/characterArt.js';
+import { CHARACTERS } from '/shared/characters.js';
+const c = document.getElementById('c').getContext('2d');
+const a = { t: 1, talk: Number(new URLSearchParams(location.search).get('talk')||0), hands:{L:{x:-22,y:6,pose:'flat',scale:1},R:{x:22,y:6,pose:'flat',scale:1}} };
+c.save(); c.translate(40, 135); drawDealerBody(c, a); drawDealerArms(c, a); c.restore();
+CHARACTERS.forEach((ch, i) => { c.save(); c.translate(100 + (i%4)*55, 65 + Math.floor(i/4)*70); c.scale(0.8,0.8); drawChair(c); drawCharacterBody(c, ch.look, {t:1, turn: 0.3}); drawCharacterHands(c, ch.look, {t:1}); c.restore(); });
+window.ready = true;
+</script></body></html>
