@@ -310,3 +310,23 @@ input[type=range]::-moz-range-thumb { width: 4px; height: 8px; background: #e8d8
 .host-tools { width: max-content; max-width: 166px; }
 .hud-actions .hint { max-width: 112px; text-align: right; line-height: 0.95; }
 .host-tools .li-note { max-width: 150px; }
+
+/* ------------------------------------------------------------ death sequence */
+/* while the blood runs, the living's interface goes away */
+#hud.dying #plates, #hud.dying #my-plate, #hud.dying #hud-actions, #hud.dying #lobby-info,
+#hud.dying .hud-top-left, #hud.dying #bubbles, #hud.dying #chat { visibility: hidden; }
+/* on the cameras: no nameplates (the lens moved), keep chat, show cam controls */
+#hud.on-camera #plates, #hud.on-camera #my-plate, #hud.on-camera #hud-actions,
+#hud.on-camera #bubbles, #hud.on-camera .hud-top-left, #hud.on-camera #lobby-info { visibility: hidden; }
+#hud.on-camera .chat { top: 40px; }
+.cam-bar {
+  position: absolute; right: 8px; bottom: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
+  font-family: 'VT323', monospace; color: #c8dcb8; text-shadow: 1px 1px 0 #000;
+}
+.cam-title { font-size: 10px; color: #9ab88a; letter-spacing: 0.5px; }
+.cam-ctl { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.cam-ctl .btn { border-color: #3a5a32; color: #c8dcb8; background: rgba(4, 12, 4, 0.8); }
+.cam-ctl .btn:hover { border-color: #8ac87a; color: #fff; background: rgba(10, 30, 10, 0.9); text-shadow: none; }
+#cam-name { min-width: 40px; text-align: center; }
+#hud.dying #hud-menu { visibility: hidden; }
+#hud.on-camera #hud-menu { top: auto; right: auto; left: 8px; bottom: 8px; }

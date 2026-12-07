@@ -78,6 +78,16 @@ export class TableHUD {
     });
   }
 
+  // The death sequence: hide the living's HUD while the blood runs, then
+  // show the camera controls once you're watching from the security feed.
+  setDeathStage(stage, camName) {
+    this.el.classList.toggle('dying', stage === 'blood' || stage === 'flicker');
+    this.el.classList.toggle('on-camera', stage === 'cam');
+    $('#cam-bar').classList.toggle('hidden', stage !== 'cam');
+    if (camName) $('#cam-name').textContent = camName;
+    if (stage) { this.hideCard(); this.bubbles.innerHTML = ''; }
+  }
+  setCamName(name) { $('#cam-name').textContent = name; }
   show() { this.el.classList.remove('hidden'); }
   hide() {
     this.el.classList.add('hidden');
@@ -88,6 +98,7 @@ export class TableHUD {
     this.lastChatId = -1;
     this.hostOpen = this.gameOpen = false;
     this.state = null;
+    this.setDeathStage(null);
   }
   get visible() { return !this.el.classList.contains('hidden'); }
   togglePause(force) {

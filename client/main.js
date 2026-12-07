@@ -10,6 +10,7 @@ import { GamblingRoom } from './room/gamblingRoom.js';
 import { SeatingView } from './room/seatingView.js';
 import { DealerView } from './room/dealerView.js';
 import { TableItemsView } from './room/tableItems.js';
+import { DeathCam } from './render/deathCam.js';
 import { settings } from './core/settings.js';
 import { PlayerManager } from './players/playerManager.js';
 import { audio } from './audio/audio.js';
@@ -54,6 +55,7 @@ async function boot() {
   const dealerView = new DealerView();
   const items = new TableItemsView(seating);
   room.seating = seating; room.dealer = dealerView; room.tableItems = items;
+  const deathCam = new DeathCam({ audio, settings });
   const title = paintTitle(FONTS.title);
   const titleSmall = scaleTitle(title, 0.72);
 
@@ -70,7 +72,7 @@ async function boot() {
 
   // ---------------------------------------------------------------- app state
   const app = { mode: 'splash', titleAlpha: 1, transitioning: false, idleTimer: 25 };
-  window.__lastbet = { app, renderer, room, seating, dealerView, dealer, session, players, network, settings, audio };
+  window.__lastbet = { app, renderer, room, seating, dealerView, dealer, session, players, network, settings, audio, deathCam };
 
   const applySettings = () => {
     renderer.settings = settings.values;
@@ -95,6 +97,12 @@ async function boot() {
     ui, session, seating, network,
     onLeave: () => leaveTable(),
     onSettings: () => panels.open('settings'),
+  });
+  deathCam.on('stage', (stage) => hud.setDeathStage(stage, deathCam.camInfo.name));
+  deathCam.on('cam', (c) => hud.setCamName(c.name));
+  document.querySelector('#cam-bar').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cam]');
+    if (b) { e.stopPropagation(); deathCam.switchCam(Number(b.dataset.cam)); }
   });
   const refreshPlayer = () => menu.setPlayer(players.profile, players.character, network.platformName);
   refreshPlayer();
@@ -197,6 +205,7 @@ async function boot() {
     session.leave();
     panels.close();
     await fadeTo(0, 0.4);
+    deathCam.stop(true);
     hud.hide();
     dealer.clear();
     audio.setTension(0);
@@ -218,6 +227,8 @@ async function boot() {
     if (app.mode === 'table' && !session.active) leaveTable();
   });
   session.on('state', (state) => {
+    // the night is over and the table reset: leave the cameras, come back to the room
+    if (deathCam.active && (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN)) deathCam.stop();
     seating.setTable({ seats: state.seats, players: state.players, meId: session.meId });
     items.syncState(state, session.meId);
     hud.render(state);
@@ -280,6 +291,15 @@ async function boot() {
         items.onPayout(e.seat); audio.chips(10, seatPan(e.seat));
         break;
       case 'eliminated': {
+        if (e.playerId === session.meId) {
+          // you: the shot, the blood, the flicker, then the security cameras
+          audio.elimination();
+          audio.heartbeat(4);
+          renderer.fx.shake = 1.4;
+          hud.setAwaiting(null);
+          deathCam.start();
+          break;
+        }
         setTimeout(() => {
           renderer.blackout(0.04, 0.5);
           renderer.fx.shake = 1;
@@ -307,6 +327,9 @@ async function boot() {
   window.addEventListener('keydown', (e) => {
     if (e.target && e.target.tagName === 'INPUT') return;
     if (app.mode === 'splash') { e.preventDefault(); leaveSplash(); return; }
+    if (app.mode === 'table' && deathCam.inCamera && !hud.paused && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault(); deathCam.switchCam(e.key === 'ArrowLeft' ? -1 : 1); return;
+    }
     if (app.mode === 'table' && !hud.paused && !panels.isOpen && session.active && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === 'Enter' || e.key === 't' || e.key === 'T') { e.preventDefault(); hud.focusChat(); return; }
       const n = Number(e.key);
@@ -345,6 +368,7 @@ async function boot() {
     renderer.update(dt, t);
     room.update(dt, t);
     dealer.update(dt);
+    deathCam.update(dt);
     hud.tick();
     if (!dealer.cur && seating.lookAt) seating.lookAt = null;
 
@@ -368,6 +392,7 @@ async function boot() {
       o.globalAlpha = 1;
     }
     renderer.endFrame();
+    deathCam.render(renderer.dctx);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

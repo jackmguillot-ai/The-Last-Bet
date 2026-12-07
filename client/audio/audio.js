@@ -383,6 +383,37 @@ export class AudioEngine {
       o.connect(g); this._out(g, 'sfx', pan, 0.2); o.start(t); o.stop(t + 0.12);
     }
   }
+  // Analogue static (TV snow), for the death camera.
+  staticBurst(duration = 0.4) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const n = this._noise(true); // looped: bursts can outlast the 2 s buffer
+    const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 900;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.5, t + 0.02);
+    // crackle: the level jumps around like a failing signal
+    for (let k = 0.05; k < duration; k += 0.05) g.gain.setValueAtTime(0.2 + Math.random() * 0.4, t + k);
+    g.gain.linearRampToValueAtTime(0, t + duration + 0.05);
+    n.connect(f).connect(g); this._out(g, 'sfx', 0, 0.22);
+    n.start(t, Math.random()); n.stop(t + duration + 0.1);
+  }
+  // A heart slowing down and stopping: lub-dub beats, further apart each time.
+  heartbeat(beats = 4) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    let at = ctx.currentTime + 0.25, gap = 0.62;
+    for (let b = 0; b < beats; b++) {
+      const vol = 0.55 * (1 - b / (beats + 1));
+      for (const [off, f0, v] of [[0, 62, 1], [0.16, 54, 0.7]]) {
+        const t = at + off;
+        const o = ctx.createOscillator(); o.type = 'sine';
+        o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * 0.6, t + 0.14);
+        const g = ctx.createGain(); this._env(g, t, 0.01, vol * v, 0.16);
+        o.connect(g); this._out(g, 'sfx', 0, 0.9); o.start(t); o.stop(t + 0.22);
+      }
+      at += gap; gap *= 1.35;
+    }
+  }
   hover() {
     if (!this.ctx) return;
     const ctx = this.ctx, t = ctx.currentTime;
