@@ -1,17 +1,18 @@
 // THE LAST BET — client entry point.
 // Wires the modular systems together:
-//   render/   pixel renderer + art            room/   gambling room composition
+//   world/    3D bar, cast, pixel post         room/   table/seat/dealer state
 //   players/  profile & stats                 game/   table session (state mirror)
 //   dealer/   dealer controller               net/    network transports
 //   audio/    procedural sound                ui/     menu, panels, HUD, dialogue
-import { Renderer } from './render/renderer.js';
-import { pumpHeadBuilds } from './render/faces.js';
+import { World3D } from './world/world3d.js';
+import { Room3D } from './world/room3d.js';
+import { Portraits } from './world/portraits.js';
+import { setPortraitService } from './ui/portrait.js';
 import { paintTitle, scaleTitle } from './render/titleArt.js';
-import { GamblingRoom } from './room/gamblingRoom.js';
+import { SCALE } from './render/layout.js';
 import { SeatingView } from './room/seatingView.js';
 import { DealerView } from './room/dealerView.js';
 import { TableItemsView } from './room/tableItems.js';
-import { HandView } from './room/handView.js';
 import { getCharacter } from '../shared/characters.js';
 import { DeathCam } from './render/deathCam.js';
 import { settings } from './core/settings.js';
@@ -52,14 +53,16 @@ async function boot() {
   } catch { /* fall back to system fonts */ }
 
   // ---------------------------------------------------------------- systems
-  const renderer = new Renderer($('#screen'), settings.values);
-  const room = new GamblingRoom(FONTS);
+  // the bar is a 3D scene rendered small and pushed through a pixel overlay
+  const renderer = new World3D($('#screen'), settings.values);
   const seating = new SeatingView();
   const dealerView = new DealerView();
   const items = new TableItemsView(seating);
-  const hand = new HandView();
-  room.seating = seating; room.dealer = dealerView; room.tableItems = items; room.hand = hand;
+  const deathCam = new DeathCam({ audio, settings });
+  const room = new Room3D(renderer, { seating, dealerView, items, deathCam });
+  const hand = room.hand;
   items.hand = hand;
+  setPortraitService(new Portraits(renderer.r, room.builder));
   hand.onLand = (index, card) => items.landMine(card);
   hand.onSound = (kind) => {
     if (kind === 'deal') audio.cardDeal(0.15);
@@ -67,7 +70,6 @@ async function boot() {
     else if (kind === 'flip') audio.cardFlip(0.15);
     else if (kind === 'slap') { audio.cardSlap(0.1); renderer.fx.shake = Math.max(renderer.fx.shake, 0.3); }
   };
-  const deathCam = new DeathCam({ audio, settings });
   const title = paintTitle(FONTS.title);
   const titleSmall = scaleTitle(title, 0.72);
 
@@ -162,8 +164,8 @@ async function boot() {
   });
   window.addEventListener('pointermove', (e) => {
     // the eye follows the pointer a little: parallax gives the room depth
-    room.eye.x = Math.max(-1, Math.min(1, (e.clientX / window.innerWidth) * 2 - 1));
-    room.eye.y = Math.max(-1, Math.min(1, (e.clientY / window.innerHeight) * 2 - 1));
+    renderer.eye.x = Math.max(-1, Math.min(1, (e.clientX / window.innerWidth) * 2 - 1));
+    renderer.eye.y = Math.max(-1, Math.min(1, (e.clientY / window.innerHeight) * 2 - 1));
     const over = onCard(e);
     if (over !== app.cardHover) { app.cardHover = over; document.body.classList.toggle('over-card', over); }
   });
@@ -207,6 +209,7 @@ async function boot() {
     audio.startAmbience();
     audio.startMusic();
     ui.hide('splash');
+    room.setMode('menu');
     await lightsOn();
     app.mode = 'menu';
     menu.show();
@@ -259,6 +262,7 @@ async function boot() {
     await fadeTo(0, 0.45);
     menu.hide();
     app.mode = 'table';
+    room.setMode('table');
     seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
     items.onClear(); hand.clear();
     join();
@@ -282,6 +286,7 @@ async function boot() {
     seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
     items.onClear(); hand.clear();
     app.mode = 'menu';
+    room.setMode('menu');
     menu.show();
     await lightsOn();
     app.transitioning = false;
@@ -379,6 +384,7 @@ async function boot() {
           audio.elimination();
           audio.heartbeat(4);
           renderer.fx.shake = 1.4;
+          renderer.hurt = 1;
           hud.setAwaiting(null);
           deathCam.start();
           break;
@@ -442,15 +448,15 @@ async function boot() {
   // ---------------------------------------------------------------- loop
   let last = performance.now(), t = 0;
   // pre-warm the simulation so smoke & rain are already in motion
+  room.noPump = true;
   for (let i = 0; i < 120; i++) { t += 1 / 30; renderer.update(1 / 30, t); room.update(1 / 30, t); }
+  room.noPump = false;
 
   function frame(now) {
     // the first rAF timestamp can predate `last`: never step time backward
     const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     t += dt;
-    renderer.tune(dt);
-    pumpHeadBuilds(app.mode === 'splash' || app.mode === 'menu' ? 9 : 5);
     renderer.update(dt, t);
     room.update(dt, t);
     dealer.update(dt);
@@ -465,20 +471,20 @@ async function boot() {
       if (app.idleTimer <= 0) { app.idleTimer = 28 + Math.random() * 20; if (!panels.isOpen) dealer.say(pick(MENU_LINES.idle)); }
     }
 
-    const L = renderer.beginFrame();
-    room.draw(L, t, renderer.fx);
-
     // title overlay: centered on the splash, top-left in the menu
     const targetAlpha = app.mode === 'splash' ? 1 : app.mode === 'menu' ? 1 : 0;
     app.titleAlpha += (targetAlpha - app.titleAlpha) * Math.min(1, dt * 4);
     if (app.titleAlpha > 0.01) {
-      const o = L.overlay.ctx;
+      // drawn in layout units onto the overlay, which the pixel pass dithers with the room
+      const o = renderer.overlay();
+      o.setTransform(SCALE, 0, 0, SCALE, 0, 0);
       o.globalAlpha = app.titleAlpha * (0.94 + Math.random() * 0.06);
       if (app.mode === 'splash') o.drawImage(title, Math.round(240 - title.lw / 2), 58, title.lw, title.lh);
       else o.drawImage(titleSmall, 16, 16, titleSmall.lw, titleSmall.lh);
       o.globalAlpha = 1;
+      o.setTransform(1, 0, 0, 1, 0, 0);
     }
-    renderer.endFrame();
+    renderer.render();
     deathCam.render(renderer.dctx);
     requestAnimationFrame(frame);
   }

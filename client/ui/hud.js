@@ -7,7 +7,7 @@ import { $, h, money, ordinal } from './dom.js';
 import { getCharacter } from '../../shared/characters.js';
 import { PHASE, STATUS, STATUS_LABEL, TABLE, EMOTES, cardLabel } from '../../shared/constants.js';
 import { GAMES, getGame } from '../../shared/games/registry.js';
-import { portraitCanvas } from './portrait.js';
+import { paintPortrait } from './portrait.js';
 
 const LOBBY_PHASES = new Set([PHASE.LOBBY, PHASE.ENDED]);
 const EMOTE_BY_ID = Object.fromEntries(EMOTES.map((e) => [e.id, e]));
@@ -296,7 +296,7 @@ export class TableHUD {
     this.myPlate.innerHTML = '';
     if (!me) return;
     const cv = h('canvas', { width: 24, height: 24 });
-    cv.getContext('2d').drawImage(portraitCanvas(me.characterId, 24, { sheet: me.status === STATUS.ELIMINATED }), 0, 0);
+    paintPortrait(cv, me.characterId, 24, { sheet: me.status === STATUS.ELIMINATED });
     const isHost = state.hostId === me.id && state.isPrivate;
     let st = STATUS_LABEL[me.status] || me.status;
     if (me.seat != null && LOBBY_PHASES.has(state.phase)) st = `CHAIR ${me.seat + 1} · ${me.ready ? '✓ READY' : 'NOT READY'}`;
@@ -356,7 +356,8 @@ export class TableHUD {
       const w = el.offsetWidth, hgt = el.offsetHeight;
       return { el, w, h: hgt, x: parseFloat(el.style.left) - w / 2, y: parseFloat(el.style.top) - hgt };
     });
-    const clamp = (r) => { r.x = Math.max(3, Math.min(477 - r.w, r.x)); r.y = Math.max(26, r.y); };
+    // keep clear of the top edge, and of the chat box and emote row (top right)
+    const clamp = (r) => { r.x = Math.max(3, Math.min(477 - r.w, r.x)); r.y = Math.max(r.x + r.w > 338 ? 56 : 26, r.y); };
     items.forEach(clamp);
     for (let pass = 0; pass < 6; pass++) {
       let moved = false;
@@ -486,7 +487,7 @@ export class TableHUD {
     const st = this.state;
     C.innerHTML = '';
     const cv = h('canvas', { width: 44, height: 44 });
-    cv.getContext('2d').drawImage(portraitCanvas(p.characterId, 44, { sheet: p.status === STATUS.ELIMINATED }), 0, 0);
+    paintPortrait(cv, p.characterId, 44, { sheet: p.status === STATUS.ELIMINATED });
     const row = (l, v, cls = 'value') => h('div', { class: 'row' }, h('span', { class: 'label' }, l), h('span', { class: cls }, v));
     const me = this.me;
     const canUnseat = st && st.isPrivate && me && st.hostId === me.id && p.id !== me.id && p.seat != null && LOBBY_PHASES.has(st.phase);

@@ -1,0 +1,440 @@
+// Cast: everyone in the room as sculpted, skinned 3D models. Chairs at the
+// seats, the players sitting in them (posed every frame from the same
+// animation state SeatingView keeps: gaze, blinks, fidgets, leans, peeks,
+// emotes), the sheet over the settled, the dealer standing behind the far
+// rim (posed from DealerView: gestures, talk, stare), and your own body in
+// your chair (first person: the head is hidden, the camera sits in it).
+import * as THREE from '../vendor/three/three.module.js';
+import { CharacterModel } from './characterModel.js';
+import { geometryFrom, sculptMaterial } from './materials.js';
+import { lathe, glow } from './geom.js';
+import { TABLE, SLOT_ANG, DEALER_Z, seatFrame, feltPoint } from './layout3d.js';
+import { DOOR } from './bar.js';
+import { getCharacter } from '../../shared/characters.js';
+import { STATUS } from '../../shared/constants.js';
+
+const DEALER_LOOK = {
+  build: 'dealer', skin: '#9c8e76', hair: { style: 'slick', color: '#1a1410' },
+  coat: { style: 'suit', color: '#5a1214', trim: '#2a0a0a' }, shirt: '#857c70',
+  tie: { type: 'bow', color: '#0a0a0a' }, face: {}, hat: null,
+};
+const OPP_Q = 1.3;      // the far seats are sculpted a little coarser
+const DEALER_SCALE = 1.1, DEALER_LIFT = 0.17;
+
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const _v = V(), _w = V();
+
+// spring a vector toward a target (k stiffness, d damping)
+function springV(s, target, dt, k = 120, d = 18) {
+  if (!s.v) { s.v = V(); s.p = target.clone(); }
+  _v.copy(target).sub(s.p).multiplyScalar(k).addScaledVector(s.v, -d);
+  s.v.addScaledVector(_v, dt);
+  s.p.addScaledVector(s.v, dt);
+  return s.p;
+}
+
+export class Cast {
+  constructor(world, builder, { seating, dealerView, smoke }) {
+    this.world = world;
+    this.builder = builder;
+    this.seating = seating;
+    this.dealerView = dealerView;
+    this.smoke = smoke;
+    this.group = new THREE.Group();
+    world.scene.add(this.group);
+    this.models = new Map();   // key (playerId or 'dealer' / 'me') -> { model, id, look }
+    this.pendingBuilds = new Set();
+    this.chairs = new Map();   // slot key -> mesh
+    this.sheets = new Map();
+    this.time = 0;
+    this.meModel = null;
+    this.dealer = null;
+    this.dealerFx = null;
+    this.chairGeo = null; this.chairMat = null; this.sheetGeo = null;
+    this.camEye = V(0, 1.27, 0.95);
+    this._dealerState = { L: {}, R: {}, lean: 0 };
+    this.ready = false;
+    // the dealer first: he is there from the first frame of the menu
+    this._ensureDealer();
+    builder.prop('chair', 9).then((g) => { this.chairGeo = geometryFrom(g, { skinned: false }); this.chairMat = sculptMaterial({ skinned: false }); });
+    builder.prop('sheet', 1).then((g) => { this.sheetGeo = geometryFrom(g, { skinned: false }); this.sheetMat = sculptMaterial({ skinned: false }); this.sheetMat.alphaHash = true; });
+  }
+
+  // warm the cache: every playable character, so seats fill instantly later
+  prewarm(ids) { for (const id of ids) this.builder.character(id, getCharacter(id).look, OPP_Q, 1); }
+
+  _ensureDealer() {
+    if (this.dealer || this.pendingBuilds.has('dealer')) return;
+    this.pendingBuilds.add('dealer');
+    this.builder.character('dealer', DEALER_LOOK, 1, 10).then((built) => {
+      const m = new CharacterModel(built);
+      m.root.scale.setScalar(DEALER_SCALE);
+      m.root.position.set(0, DEALER_LIFT, DEALER_Z);
+      this._fade(m, 0);
+      this.group.add(m.root);
+      // red pinpoints behind his eyes, for when he stares
+      const eg = [];
+      for (const s of ['L', 'R']) {
+        const e = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 8, 6), glow(0, 0, 0));
+        e.position.set(0, 0, 0.011);
+        m.bones[m.bones.findIndex((b) => b.name === 'eye' + s)].add(e);
+        eg.push(e);
+      }
+      this.dealer = { model: m, presence: 0, eyes: eg };
+    });
+  }
+
+  _fade(m, k) {
+    const mats = [m.mesh.material, ...m.extra.map((e) => e.material)];
+    for (const mat of mats) {
+      if (!mat.userData.baseOpacity) mat.userData.baseOpacity = mat.opacity;
+      mat.alphaHash = true;
+      mat.opacity = mat.userData.baseOpacity * (k > 0.97 ? 1 : k);
+    }
+    m.root.visible = k > 0.01;
+  }
+
+  // ------------------------------------------------------------------ seats
+  // the 3D frame of a slot key (ME, NL, ML, FL, FR, MR, NR)
+  seatOf(key) { return seatFrame(SLOT_ANG[key]); }
+  // world position of a seated head (for anchors and pointing)
+  headWorld(key, out = V()) {
+    const f = this.seatOf(key);
+    return out.set(f.x - f.nx * 0.03, 1.28, f.z - f.nz * 0.03);
+  }
+
+  _chair(key) {
+    if (!this.chairGeo) return null;
+    let c = this.chairs.get(key);
+    if (!c) {
+      c = new THREE.Mesh(this.chairGeo, this.chairMat);
+      c.castShadow = true; c.receiveShadow = true;
+      const f = this.seatOf(key);
+      c.position.set(f.x, 0, f.z); c.rotation.y = f.ry;
+      this.group.add(c);
+      this.chairs.set(key, c);
+    }
+    return c;
+  }
+
+  _model(key, id, look, q, prio) {
+    const cur = this.models.get(key);
+    if (cur && cur.id === id) return cur;
+    if (cur && cur.id !== id) { this.group.remove(cur.model.root); this.models.delete(key); }
+    const tag = key + ':' + id;
+    if (this.pendingBuilds.has(tag)) return null;
+    this.pendingBuilds.add(tag);
+    this.builder.character(id, look, q, prio).then((built) => {
+      this.pendingBuilds.delete(tag);
+      const m = new CharacterModel(built);
+      this._fade(m, 0);
+      this.group.add(m.root);
+      const rec = { model: m, id, look, key, state: {}, presence: 0 };
+      if (look.smokes) rec.cig = this._cigarette(m);
+      // models are shared per key; a stale one (the seat changed hands) waits to be reused
+      const old = this.models.get(key);
+      if (old && old.id !== id) this.group.remove(old.model.root);
+      this.models.set(key, rec);
+    });
+    return null;
+  }
+
+  // a lit cigarette pinched in the left hand
+  _cigarette(m) {
+    const g = new THREE.Group();
+    const paper = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0038, 0.06, 8), new THREE.MeshStandardMaterial({ color: 0xe8e0d0, roughness: 0.8 }));
+    paper.rotation.x = Math.PI / 2; paper.position.z = 0.02;
+    const filter = new THREE.Mesh(new THREE.CylinderGeometry(0.0039, 0.0039, 0.016, 8), new THREE.MeshStandardMaterial({ color: 0xc08a4a, roughness: 0.7 }));
+    filter.rotation.x = Math.PI / 2; filter.position.z = -0.016;
+    const ember = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 8, 6), glow(4, 0.8, 0.2));
+    ember.position.z = 0.051; ember.scale.z = 0.6;
+    g.add(paper, filter, ember);
+    const bone = m.bones.find((b) => b.name === 'index2L');
+    bone.add(g);
+    // lay it across between index and middle
+    g.position.set(-0.008, -0.004, 0.0);
+    g.rotation.set(0, -1.2, 0.1);
+    return { g, ember, nextDrag: 4 + Math.random() * 8, drag: -1 };
+  }
+
+  // ------------------------------------------------------------------ frame
+  update(dt, t, fx) {
+    this.time = t;
+    const S = this.seating;
+    const used = new Set();
+    // the chairs at this table: yours and every visible slot
+    const keys = ['ME', ...S.slots.map((s) => s.key)];
+    for (const k of keys) { const c = this._chair(k); if (c) c.visible = true; }
+    for (const [k, c] of this.chairs) if (!keys.includes(k)) c.visible = false;
+
+    // opponents
+    for (const s of S.slots) {
+      const occupant = s.player ? { p: s.player, a: s.anim } : (s.leaving ? { p: s.leaving.player, a: s.leaving.anim } : null);
+      if (!occupant) continue;
+      const ch = getCharacter(occupant.p.characterId);
+      const key = 'p:' + occupant.p.id;
+      const rec = this._model(key, ch.id, ch.look, OPP_Q, 5);
+      if (!rec) continue;
+      used.add(key);
+      this._poseSeated(rec, s, occupant.a, dt, t, fx);
+    }
+    // you
+    const me = S.me;
+    const meSeated = !!(me && me.seat != null);
+    if (me) {
+      const ch = getCharacter(me.characterId);
+      const rec = this._model('me', ch.id, ch.look, 1, 8);
+      if (rec) {
+        used.add('me');
+        this.meModel = rec;
+        const dead = me.status === STATUS.ELIMINATED;
+        const vis = meSeated && !dead;
+        rec.presence = vis ? 1 : 0;
+        this._fade(rec.model, vis ? 1 : 0);
+        if (meSeated) this._placeAt(rec.model, 'ME');
+        // settled: a sheet over your own chair too (the cameras see it)
+        rec.sheetK = Math.min(1, (rec.sheetK || 0) + (dead && meSeated ? dt * 2.5 : -1));
+        this._sheet('me', 'ME', Math.max(0, rec.sheetK), 1);
+      }
+    } else this.meModel = null;
+    for (const [k, rec] of this.models) if (!used.has(k)) { this._fade(rec.model, 0); rec.presence = 0; }
+    // sheets
+    for (const [key, sh] of this.sheets) if (!used.has(key)) { this.group.remove(sh); this.sheets.delete(key); }
+
+    this._poseDealer(dt, t, fx);
+  }
+
+  _placeAt(m, key) {
+    const f = this.seatOf(key);
+    m.root.position.set(f.x, 0, f.z);
+    m.root.rotation.y = f.ry;
+    m.root.updateMatrixWorld(true);
+  }
+
+  _toModel(m, p) { m.root.updateMatrixWorld(true); return m.root.worldToLocal(p.clone()); }
+  _dirToModel(m, d) { return d.clone().applyQuaternion(m.root.quaternion.clone().invert()); }
+
+  // ------------------------------------------------------------------ seated
+  _poseSeated(rec, slot, a, dt, t, fx) {
+    const m = rec.model, S = this.seating;
+    this._placeAt(m, slot.key);
+    const pres = clamp(a.presence, 0, 1);
+    const o = S._opts(slot, a);
+    const st = rec.state;
+    // sheet: thrown over them when they're settled
+    const sheet = clamp(a.sheet, 0, 1);
+    this._sheet(rec.key, slot.key, sheet, pres);
+    this._fade(m, sheet > 0.6 ? 0 : pres);
+    if (sheet > 0.6 || pres <= 0.01) return;
+
+    m.reset();
+    const ph = a.phase || 0;
+    const breath = Math.sin(t * 1.5 + ph);
+    // posture: lean in, breathe, laugh
+    const lean = o.lean || 0;
+    m.rot('spine', 0.04 + lean * 0.12 + breath * 0.008, 0, 0);
+    m.rot('chest', 0.03 + lean * 0.1 + breath * 0.012, 0, 0);
+    const shDY = -(o.shoulderDY || 0) * 0.06; // up is +
+    m.rot('clavL', 0, 0, shDY + breath * 0.01);
+    m.rot('clavR', 0, 0, -shDY - breath * 0.01);
+
+    // where they look (3D): the dealer, a habit glance, a glare at you, their card
+    const head = m.modelPos('head');
+    let target;
+    const dealerHead = V(0, 1.68, DEALER_Z + 0.1);
+    if (a.emote && a.emote.kind === 'glare') target = this.camEye.clone();
+    else if (a.peekT != null) { const fp = this._cardSpot(slot); target = V(fp.x, TABLE.top, fp.z); }
+    else target = dealerHead;
+    const tm = this._toModel(m, target).sub(head);
+    let yaw = Math.atan2(tm.x, tm.z), pitch = Math.atan2(tm.y, Math.hypot(tm.x, tm.z));
+    if (a.fidget && a.fidget.kind === 'look' && !S.lookAt) yaw += a.fidget.dir * 0.7;
+    yaw = clamp(yaw, -1.25, 1.25); pitch = clamp(pitch, -0.7, 0.5);
+    // the head follows the eyes on a damped spring
+    st.h ||= { yaw, pitch, vy: 0, vp: 0 };
+    const h = st.h;
+    h.vy += ((yaw - h.yaw) * 30 - h.vy * 9) * dt; h.yaw += h.vy * dt;
+    h.vp += ((pitch - h.pitch) * 30 - h.vp * 9) * dt; h.pitch += h.vp * dt;
+    const shake = (o.turn - clamp(a.turn, -1, 1)) * 0.45; // the head-shake emote
+    const nod = (o.headDY || 0) * 0.08;
+    const hy = h.yaw + shake + (o.headDX || 0) * 0.05;
+    const hp = h.pitch - nod - lean * 0.12;
+    m.rot('chest', 0, hy * 0.15, 0);
+    m.rot('neck', -hp * 0.4, hy * 0.35, (o.tilt || 0) * 0.5);
+    m.rot('head', -hp * 0.6, hy * 0.5, (o.tilt || 0) * 0.9);
+    // eyes: the rest of the way, plus the saccades
+    const g = o.gaze || { x: 0, y: 0 };
+    const ey = clamp((yaw - h.yaw) * 0.9 + (a.gazeTarget?.x || 0) * 0.25, -0.5, 0.5);
+    const ep = clamp((pitch - h.pitch) * 0.9 - (g.y || 0) * 0.12 + (a.peekT != null ? -0.2 : 0), -0.4, 0.35);
+    m.eyes(ey, ep);
+    const blink = clamp(o.blinkK || 0, 0, 1);
+    m.lids(clamp(blink + (o.twitch || 0), 0, 1), blink);
+    m.jaw((o.mouth || 0) * 0.28 + Math.max(0, breath) * 0.01);
+
+    // hands: rest on the felt where they were sculpted, then move with intent
+    const bL = V(...m.bind.handL), bR = V(...m.bind.handR);
+    const fwd = V(0, 0, 1);
+    const spread = (o.handSpread || 0) / 4;
+    const tL = bL.clone().addScaledVector(fwd, lean * 0.08).add(V(spread * 0.08, spread * 0.05, -spread * 0.04));
+    let tR = bR.clone().addScaledVector(fwd, lean * 0.08).add(V(-spread * 0.08, spread * 0.05, -spread * 0.04));
+    let curlR = [0.15, 0.2, 0.22, 0.25], thumbR = 0.1, curlL = [0.15, 0.2, 0.22, 0.25], thumbL = 0.1;
+    if (o.tap && !o.knock) {
+      curlR = [0, 1, 2, 3].map((i) => 0.15 + Math.max(0, Math.sin(t * 13 - i * 0.9)) * 0.45);
+      tR.y += 0.008;
+    }
+    if (o.knock) { tR.y += o.knock * 0.014; tR.z -= 0.03; curlR = [1.4, 1.5, 1.5, 1.4]; thumbR = 0.9; }
+    if (o.reachR) {
+      // to their card, the thumb under the near corner
+      const fp = this._cardSpot(slot);
+      const cm = this._toModel(m, V(fp.x, TABLE.top + 0.02, fp.z));
+      tR = tR.lerp(cm, ease(o.reachR));
+      tR.y += Math.sin(Math.min(1, o.reachR) * Math.PI) * 0.03;
+      curlR = [0.3, 0.4, 0.5, 0.55]; thumbR = 0.3;
+    }
+    // smokers bring it to their lips now and then
+    if (rec.cig) {
+      const c = rec.cig;
+      c.nextDrag -= dt;
+      if (c.drag < 0 && c.nextDrag <= 0) c.drag = 0;
+      if (c.drag >= 0) {
+        c.drag += dt;
+        const k = Math.sin(Math.min(1, c.drag / 3) * Math.PI);
+        const mouth = m.modelPos('head').add(V(0.03, -0.07, 0.11));
+        tL.lerp(mouth, ease(Math.min(1, k * 1.4)));
+        c.ember.material.color.setRGB(4 + k * 6, 0.8 + k * 1.2, 0.2);
+        if (c.drag > 3) { c.drag = -1; c.nextDrag = 7 + Math.random() * 10; }
+      } else c.ember.material.color.setRGB(3 + Math.sin(t * 2 + ph) * 0.8, 0.7, 0.2);
+      curlL = [0.25, 0.3, 0.9, 1.0]; thumbL = 0.4;
+    }
+    st.L ||= {}; st.R ||= {};
+    const pL = springV(st.L, tL, dt, 160, 22), pR = springV(st.R, tR, dt, 160, 22);
+    m.reach('L', pL, V(0.7, -1, -0.4).normalize());
+    m.reach('R', pR, V(-0.7, -1, -0.4).normalize());
+    if (spread > 0.05) { m.rot('handL', 0, 0, -spread * 1.2); m.rot('handR', 0, 0, spread * 1.2); }
+    m.fingers('L', curlL, thumbL, 0.2);
+    m.fingers('R', curlR, thumbR, 0.2);
+    // smoke from the cigarette tip
+    if (rec.cig && pres > 0.8) {
+      rec.cig.ember.getWorldPosition(_w);
+      if (Math.random() < dt * 9) this.smoke.emit(_w, 0.8);
+    }
+  }
+
+  _cardSpot(slot) {
+    const p = feltPoint(SLOT_ANG[slot.key], 0.3);
+    return { x: p.x, z: p.z };
+  }
+
+  _sheet(key, slotKey, k, pres) {
+    if (!this.sheetGeo) return;
+    let sh = this.sheets.get(key);
+    if (k < 0.02) { if (sh) sh.visible = false; return; }
+    if (!sh) {
+      sh = new THREE.Mesh(this.sheetGeo, this.sheetMat.clone());
+      sh.material.alphaHash = true;
+      sh.castShadow = true; sh.receiveShadow = true;
+      this.group.add(sh);
+      this.sheets.set(key, sh);
+    }
+    sh.visible = true;
+    const f = this.seatOf(slotKey);
+    // it drops over them from above
+    sh.position.set(f.x, (1 - ease(k)) * 0.5, f.z);
+    sh.rotation.y = f.ry;
+    sh.scale.set(1, 1 + (1 - k) * 0.2, 1);
+    sh.material.opacity = Math.min(1, k * 1.6) * pres;
+  }
+
+  // ------------------------------------------------------------------ dealer
+  _poseDealer(dt, t, fx) {
+    const D = this.dealer;
+    if (!D) return;
+    const dv = this.dealerView, a = dv.a, m = D.model;
+    D.presence += ((dv.presence ?? 1) - D.presence) * Math.min(1, dt * 1.5);
+    this._fade(m, D.presence);
+    if (D.presence < 0.01) return;
+    m.reset();
+    // half standing, half leaning on a stool behind him: legs down and back
+    m.rot('thighL', 1.15, 0, 0); m.rot('thighR', 1.15, 0, 0);
+    m.rot('shinL', -1.0, 0, 0); m.rot('shinR', -1.0, 0, 0);
+    const g = dv.time < dv.gestureUntil ? dv.gestureName : 'idle';
+    const st = this._dealerState;
+    const tableY = (TABLE.top - DEALER_LIFT) / DEALER_SCALE + 0.025;
+    const rimZ = (-(TABLE.rz + TABLE.rail) - DEALER_Z) / DEALER_SCALE;
+    const breath = a.breath || 0;
+    let lean = a.lean * 0.3 + 0.2;
+    // hands: model space; side R is world -x (screen left), L is world +x
+    // resting on the rail, wide of the shoulders, elbows bent out
+    let L = V(0.27, tableY + 0.02, rimZ + 0.1), R = V(-0.27, tableY + 0.02, rimZ + 0.1);
+    let poseL = 'flat', poseR = 'flat';
+    const toM = (p) => this._toModel(m, p);
+    const shoulder = (side) => m.modelPos('uarm' + side);
+    switch (g) {
+      case 'present': L = V(0.5, 0.95, 0.32); R = V(-0.5, 0.95, 0.32); poseL = poseR = 'open'; break;
+      case 'point': {
+        // at their chest, not their eyes: the arm comes forward, not up
+        const tgt = dv.target && dv.target.world ? V(...dv.target.world).add(V(0, -0.3, 0)) : V(0.8, 0.95, 0.8);
+        const tl = toM(tgt);
+        const side = tl.x >= 0 ? 'L' : 'R';
+        const S0 = shoulder(side);
+        const dir = tl.clone().sub(S0).normalize();
+        const H = S0.clone().addScaledVector(dir, (m.armLen.ua + m.armLen.fa) * 0.88);
+        if (side === 'L') { L = H; poseL = 'point'; } else { R = H; poseR = 'point'; }
+        break;
+      }
+      case 'reach': R = V(-0.05, tableY + 0.1, rimZ + 0.55); poseR = 'open'; lean += 0.3; break;
+      case 'tap': R = V(-0.1, tableY + 0.005 + Math.abs(Math.sin(t * 9)) * 0.035, rimZ + 0.3); poseR = 'point'; break;
+      case 'door': {
+        const tl = toM(V(DOOR.x, 1.2, -3));
+        const S0 = shoulder('R');
+        R = S0.clone().addScaledVector(tl.sub(S0).normalize(), (m.armLen.ua + m.armLen.fa) * 0.95); poseR = 'point';
+        break;
+      }
+      case 'lean': L = V(0.34, tableY + 0.02, rimZ + 0.26); R = V(-0.34, tableY + 0.02, rimZ + 0.26); lean += 0.35; break;
+      default: {
+        // idle: fingers drumming now and then
+        if (Math.sin(t * 0.5) > 0.6) poseR = 'drum';
+      }
+    }
+    m.rot('spine', lean * 0.6 + breath * 0.004, 0, 0);
+    m.rot('chest', lean * 0.5 + breath * 0.006, 0, 0);
+    const bob = (a.bob || 0) * 0.02;
+    m.rot('clavL', 0, 0, bob + breath * 0.01); m.rot('clavR', 0, 0, -bob - breath * 0.01);
+    // the head: tilts, drifts on his long neck, turns where he points, watches you
+    const head = m.modelPos('head');
+    const eyeT = toM(this.camEye).sub(head);
+    const yawMe = Math.atan2(eyeT.x, eyeT.z), pitchMe = Math.atan2(eyeT.y, Math.hypot(eyeT.x, eyeT.z));
+    const look = (a.look || 0);
+    const hy = yawMe * 0.5 + look * 0.45 + (a.headX || 0) * 0.03;
+    const hp = pitchMe * 0.5 - lean * 0.4;
+    m.rot('neck', -hp * 0.4, hy * 0.4, (a.tilt || 0) * 0.4);
+    m.rot('head', -hp * 0.6, hy * 0.6, (a.tilt || 0) * 0.8);
+    // eyes always find you
+    m.eyes(clamp(yawMe - hy, -0.5, 0.5), clamp(pitchMe - hp, -0.4, 0.4));
+    m.lids(clamp(a.blinkK || 0, 0, 1));
+    m.jaw((a.talk || 0) * 0.24 + (a.grin || 0) * 0.02);
+    // arms on springs (so gestures travel), IK to the targets
+    const pL = springV(st.L, L, dt, 95, 17), pR = springV(st.R, R, dt, 95, 17);
+    m.reach('L', pL, V(0.8, -1, -0.5).normalize());
+    m.reach('R', pR, V(-0.8, -1, -0.5).normalize());
+    const handPose = (side, pose) => {
+      if (pose === 'point') m.fingers(side, [0, 1.5, 1.6, 1.6], 0.7, 0);
+      else if (pose === 'open') { m.fingers(side, [0.05, 0.05, 0.08, 0.1], -0.1, 1); m.rot('hand' + side, 0, 0, side === 'L' ? -0.9 : 0.9); }
+      else if (pose === 'drum') m.fingers(side, [0, 1, 2, 3].map((i) => 0.1 + Math.max(0, Math.sin(t * 12 - i * 0.8)) * 0.5), 0.1, 0.25);
+      else m.fingers(side, [0.12, 0.15, 0.18, 0.2], 0.05, 0.3);
+    };
+    handPose('L', poseL); handPose('R', poseR);
+    // the stare: red points in his pupils
+    const k = a.eyeGlow || 0;
+    for (const e of D.eyes) { e.material.color.setRGB(k * 8, k * 0.4, k * 0.3); e.visible = k > 0.02; }
+  }
+
+  // world position of the dealer's dealing hand (cards fly from here)
+  dealerHand(out = V()) {
+    if (!this.dealer) return out.set(-0.15, TABLE.top + 0.05, DEALER_Z + 0.4);
+    const m = this.dealer.model;
+    m.bones.find((b) => b.name === 'handR').getWorldPosition(out);
+    return out;
+  }
+}

@@ -1,8 +1,10 @@
 // DealerView: animation state for the dealer. The DealerController (or any
 // game system) calls gesture()/speak()/mouth(); this class turns that into
-// smooth hand/head motion and draws via dealerArt.
+// smooth hand/head motion, which world/cast.js puts on his 3D model.
 import { DEALER_POS, DOOR } from '../render/layout.js';
-import { drawDealerBody, drawDealerArms, drawDealerEmissive, SHOULDER_L, SHOULDER_R } from '../render/dealerArt.js';
+// where his shoulders sit relative to his position (layout units), for pointing
+const SHOULDER_L = { x: -21, y: -60 };
+const SHOULDER_R = { x: 21, y: -60 };
 
 const IDLE = { L: { x: -22, y: 6, pose: 'flat', scale: 1 }, R: { x: 22, y: 6, pose: 'flat', scale: 1 } };
 
@@ -129,21 +131,5 @@ export class DealerView {
     // eyes
     this._eyeGlowTarget = Math.max(0, this._eyeGlowTarget - dt * 0.35);
     a.eyeGlow += ((tg.lean > 0.5 ? 1 : this._eyeGlowTarget) - a.eyeGlow) * Math.min(1, dt * 3);
-  }
-
-  _apply(ctx, fn) {
-    if (this.presence <= 0.01) return;
-    ctx.save();
-    ctx.translate(this.pos.x, this.pos.y);
-    ctx.scale(this.pos.scale, this.pos.scale);
-    if (this.presence < 1) ctx.globalAlpha = this.presence;
-    fn(ctx, this.a);
-    ctx.restore();
-  }
-  drawBody(ctx) { this._apply(ctx, drawDealerBody); }
-  drawArms(ctx) { this._apply(ctx, drawDealerArms); }
-  drawEmissive(ctx) { this._apply(ctx, drawDealerEmissive); }
-  drawSilhouette(ctx) {
-    this._apply(ctx, (c, a) => { drawDealerBody(c, a); drawDealerArms(c, a); });
   }
 }

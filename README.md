@@ -88,11 +88,21 @@ shared/                     runs in browser AND Node (the server reuses it)
 
 client/
   main.js                   boot + wiring between systems; frame loop
-  render/                   pixel renderer: palette, lighting, post FX,
-                            room painter, props, particles, character,
-                            dealer and title art
-  room/                     the gambling room scene: seating, dealer view
-                            (gestures/IK), table items (cards, chips)
+  world/                    the 3D game (three.js, vendor/three/):
+    world3d.js              renderer, camera rig, HUD projection
+    post.js                 the pixel overlay (supersample, bloom, palette
+                            quantize, Bayer dither, grain, vignette)
+    bar.js, textures.js     the room: walls, window, door, clock, shrine,
+                            TV, bar, neon, cameras, lamp; procedural textures
+    sculpt.js, anatomy.js   SDF sculpting + meshing; the characters' bodies
+    builder.js, buildWorker sculpting runs in a worker pool
+    characterModel.js       skinned model: skeleton, IK arms, hands, face
+    cast.js                 seats everyone, poses them, the dealer
+    table3d.js, hand3d.js   cards and chips; your first-person hands
+    room3d.js, portraits.js camera modes, CCTV views, UI anchors; portraits
+  render/                   palette, card faces, title art, death cam
+  room/                     table state: seating, dealer view (gestures),
+                            table items (deal / flip / payout timings)
   players/playerManager.js  local profile + statistics (localStorage)
   dealer/dealerController   typewriter speech, voice blips, jaw movement
   audio/audio.js            fully synthesized Web Audio: music, rain,
@@ -102,7 +112,7 @@ client/
   net/arkaTransport.js      Arka kit transport, host-authoritative engine
   game/session.js           client-side mirror of the table you sit at
   ui/                       menu, panels, HUD, dialogue, portraits
-  dev/                      room-test.html / art-test.html for art work
+  dev/                      world-test.html (the 3D room) / cards-test.html
 
 server/                     zero-dependency Node HTTP + WebSocket server
 tests/engine.test.mjs       engine tests on a virtual clock
@@ -110,22 +120,32 @@ tests/engine.test.mjs       engine tests on a virtual clock
 
 ## How it looks (and how to add to it)
 
-- **2× pixels, relief-shaded.** Everything renders at 960×540 (layout units
-  are 480×270). Faces, bodies, hands, the dealer, chairs and limbs are
-  *relief sprites* (`render/relief.js`): a sampler gives height, colour and
-  gloss per pixel and the renderer lights it from the hanging lamp, with
-  cavity occlusion and self-shadowing. Sprites drawn rotated (arms, hands)
-  are baked with `lightFor(angle)` so the lamp stays above them.
-- **Depth.** The room is drawn in depth bands that shift at different rates as
-  the pointer moves or you lean in (`GamblingRoom._off`). Bodies cast shadows
-  on their chairs and darken where they sink behind the rail; the dealer
-  throws a looming shadow on the wall.
-- **Your hand of cards** (`room/handView.js`): cards are dealt into your left
-  hand and fanned about the grip, so more than one card works for future
-  games. PEEK bends the near corner up with your right thumb
-  (`render/cardFold.js`); FLIP turns the card and lays it face up.
-- **The dealer** (`render/dealerArt.js`): gaunt relief head and grin, a relief
-  neck, collar and torso, and IK arms built from lit relief segments.
+- **A real 3D room under a pixel overlay.** The bar is a three.js scene
+  rendered at 1280×720, box-filtered down to 640×360, then pushed through
+  `world/post.js`: ACES tone mapping, bloom, vignette, film grain, a 4×4
+  Bayer dither and quantization to the game palette. CSS scales the canvas
+  up with crisp pixels. No sprites draw the world: walls, furniture,
+  bottles, the neon, chips and cards are all meshes, lit by the hanging lamp
+  (shadow-casting spot), the neon, the window's lightning, the TV and candles.
+- **Every body is sculpted.** Characters are signed-distance sculptures
+  (`world/sculpt.js`, `world/anatomy.js`): torso, limbs, faces, ears, teeth,
+  eyes, hair, hats, clothes and fully jointed hands (every finger has three
+  bones) are blended shapes meshed into one polygon surface with vertex
+  colour, then skinned to a skeleton. No tubes, boxes or spheres stand in
+  for a body part. Sculpting runs in a worker pool (`world/builder.js`); in
+  the single-file build the worker is inlined and started from a Blob.
+- **Animation.** `world/cast.js` poses everyone from the table state: heads
+  and eyes track the dealer, a peeked card or you; hands move on springs and
+  IK (tap, knock, reach, spread); smokers take drags. The dealer gestures
+  from `room/dealerView.js` with two-bone IK arms and glowing eyes.
+- **Your hands** (`world/hand3d.js`): your own model, seen from its eyes,
+  holds the card in the left hand. PEEK bends the near corner up with your
+  right thumb; FLIP turns it face up onto the felt.
+- **Portraits** (`world/portraits.js`) are photographs of the same models,
+  quantized to the palette.
+- **The dead watch through the cameras.** CCTV views are real cameras in the
+  room (`CCTV` in `world/room3d.js`); `render/deathCam.js` adds the lens,
+  scanlines and tape noise.
 
 ## Where things go next
 
@@ -137,4 +157,5 @@ tests/engine.test.mjs       engine tests on a virtual clock
   forwards actions there unchanged, so a new intent works online, on Arka and
   offline at once.
 - **New characters.** Add an entry with a `look` object to
-  `shared/characters.js`. The art is procedural, so no image files are needed.
+  `shared/characters.js`. The models are sculpted from it in
+  `world/anatomy.js`, so no image or model files are needed.

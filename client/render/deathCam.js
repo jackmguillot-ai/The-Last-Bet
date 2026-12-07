@@ -15,11 +15,12 @@ const BLOOD_T = 2.7;     // the wash
 const FLICKER_T = 1.3;   // the stutter
 const FADE_OUT_T = 0.5;
 
-// Cameras: a crop of the room (centre + zoom), a roll, and lens bulge.
+// Cameras: the 3D room renders each security camera's own view (CCTV in
+// world/room3d.js); here each gets a slight roll and its lens bulge.
 const CAMS = [
-  { name: 'CAM 01', cx: 232, cy: 172, zoom: 1.3, roll: -0.05, barrel: 0.26, label: 'TABLE' },
-  { name: 'CAM 02', cx: 240, cy: 140, zoom: 1.04, roll: 0.035, barrel: 0.22, label: 'MAIN FLOOR' },
-  { name: 'CAM 03', cx: 240, cy: 112, zoom: 1.65, roll: 0.02, barrel: 0.22, label: 'THE HOUSE' },
+  { name: 'CAM 01', cx: 240, cy: 135, zoom: 1.04, roll: -0.03, barrel: 0.26, label: 'TABLE' },
+  { name: 'CAM 02', cx: 240, cy: 135, zoom: 1.04, roll: 0.025, barrel: 0.22, label: 'MAIN FLOOR' },
+  { name: 'CAM 03', cx: 240, cy: 135, zoom: 1.04, roll: 0.015, barrel: 0.22, label: 'THE HOUSE' },
 ];
 
 export class DeathCam {

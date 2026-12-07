@@ -3,7 +3,7 @@ import { $, h, money, ordinal } from './dom.js';
 import { CHARACTERS, getCharacter } from '../../shared/characters.js';
 import { TABLE, STATUS_LABEL } from '../../shared/constants.js';
 import { GAMES } from '../../shared/games/registry.js';
-import { portraitCanvas } from './portrait.js';
+import { paintPortrait } from './portrait.js';
 
 export class Panels {
   constructor({ ui, players, settings, network, session, onClose, onPrivateCreate, onPrivateJoin, getStatus }) {
@@ -46,14 +46,13 @@ export class Panels {
     const render = () => {
       const c = getCharacter(P.profile.characterId);
       [...grid.children].forEach((cell) => cell.classList.toggle('selected', cell.dataset.id === c.id));
-      const src = portraitCanvas(c.id, 56);
-      detailPortrait.getContext('2d').drawImage(src, 0, 0);
+      paintPortrait(detailPortrait, c.id, 56);
       nameEl.textContent = c.name.toUpperCase();
       bioEl.textContent = c.bio;
     };
     for (const c of CHARACTERS) {
       const cv = h('canvas', { width: 42, height: 42 });
-      cv.getContext('2d').drawImage(portraitCanvas(c.id, 42), 0, 0);
+      paintPortrait(cv, c.id, 42);
       const cell = h('button', { class: 'char-cell', 'data-id': c.id, title: c.name, onclick: () => { P.setCharacter(c.id); render(); } }, cv, h('div', { class: 'nm' }, c.name.replace('The ', '')));
       grid.append(cell);
     }

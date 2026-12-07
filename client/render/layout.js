@@ -2,10 +2,9 @@
 // relative to these numbers so art, lighting and UI agree.
 export const W = 480;
 export const H = 270;
-// The frame is rendered at SCALE x the layout resolution: every layer's
-// context is transformed so art keeps drawing in layout units, but gets
-// SCALE^2 times the pixels to put detail into.
-export const SCALE = 2;
+// The 3D frame is 640x360 (world/world3d.js): SCALE x the layout units the
+// UI, the title art and the death cam draw in.
+export const SCALE = 4 / 3;
 export const RW = W * SCALE;
 export const RH = H * SCALE;
 

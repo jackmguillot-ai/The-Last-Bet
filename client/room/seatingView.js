@@ -5,10 +5,6 @@
 import { SLOT_LAYOUTS, slotGeometry } from '../render/layout.js';
 import { getCharacter } from '../../shared/characters.js';
 import { STATUS, TABLE } from '../../shared/constants.js';
-import {
-  drawChair, drawCharacterBody, drawCharacterHands, drawCharacterEmissive, characterSmokePoint, headPos,
-} from '../render/characterArt.js';
-import { shade } from '../render/noise.js';
 
 // Eyelid closure over a blink: shut in ~60ms, hold, reopen over ~180ms.
 function blinkCurve(age) {
@@ -56,7 +52,7 @@ export class SeatingView {
     this.slots = layout.map((key, i) => {
       const seat = (this.meSeat + 1 + i) % n;
       const player = players.find((p) => p.seat === seat) || null;
-      const geom = slotGeometry(key);
+      const geom = this.geomFor ? this.geomFor(key) : slotGeometry(key);
       let anim = null;
       if (player) {
         anim = this.anims.get(player.id);
@@ -78,29 +74,36 @@ export class SeatingView {
     for (const id of this.anims.keys()) if (!ids.has(id)) this.anims.delete(id);
   }
 
+  // Screen anchors (layout units, 480x270). With a 3D world attached
+  // (geomFor/pointFor), they are projections of the seats' heads and chests,
+  // and carry the world position (`world`) for things that aim in 3D.
+  refreshGeom() {
+    if (!this.geomFor) return;
+    for (const s of this.slots) Object.assign(s.geom, this.geomFor(s.key));
+  }
+  _pt(key, part, fallback) {
+    if (this.pointFor) return this.pointFor(key, part);
+    return fallback;
+  }
   playerScreenPoint(playerId, part = 'head') {
-    if (this.me && this.me.id === playerId) return { x: 240, y: 252 };
+    if (this.me && this.me.id === playerId) return this._pt('ME', part, { x: 240, y: 252 });
     const s = this.slots.find((x) => x.player && x.player.id === playerId);
     if (!s) return null;
     const g = s.geom;
-    if (part === 'head') return { x: g.x, y: g.y - 60 * g.scale };
-    return { x: g.x, y: g.y };
+    return this._pt(s.key, part, part === 'head' ? { x: g.x, y: g.y - 60 * g.scale } : { x: g.x, y: g.y });
   }
   seatScreenPoint(seat, part = 'head') {
-    if (seat === this.meSeat) return { x: 240, y: 252 };
+    if (seat === this.meSeat) return this._pt('ME', part, { x: 240, y: 252 });
     const s = this.slots.find((x) => x.seat === seat);
     if (!s) return null;
-    return part === 'head' ? { x: s.geom.x, y: s.geom.y - 60 * s.geom.scale } : { x: s.geom.x, y: s.geom.y };
+    return this._pt(s.key, part, part === 'head' ? { x: s.geom.x, y: s.geom.y - 60 * s.geom.scale } : { x: s.geom.x, y: s.geom.y });
   }
 
   nameplateAnchors() {
-    return this.slots.map((s) => ({
-      seat: s.seat,
-      player: s.player,
-      x: s.geom.x,
-      y: s.geom.y - 84 * s.geom.scale,
-      scale: s.geom.scale,
-    }));
+    return this.slots.map((s) => {
+      const p = this.pointFor ? this.pointFor(s.key, 'plate') : { x: s.geom.x, y: s.geom.y - 84 * s.geom.scale };
+      return { seat: s.seat, player: s.player, x: p.x, y: p.y, scale: s.geom.scale };
+    });
   }
 
   update(dt, t) {
@@ -197,6 +200,7 @@ export class SeatingView {
       headDX: Math.sin(t * 0.53 + ph * 1.3) * 0.25,
       twitch: a.twitchAge != null ? Math.max(0, Math.sin(a.twitchAge * 70)) * 0.55 * (1 - a.twitchAge / 0.6) : 0,
       mouth: 0,
+      facing: s.geom.facing,
     };
     if (a.peekT != null) {
       const k = a.peekT / PEEK_DUR;
@@ -223,113 +227,5 @@ export class SeatingView {
       }
     }
     return o;
-  }
-  _each(ctx, fn, includeLeaving = true) {
-    // far slots first so nearer characters overlap them
-    const order = this.slots.slice().sort((a, b) => a.geom.y - b.geom.y);
-    for (const s of order) {
-      const g = s.geom;
-      const draw = (player, anim) => {
-        ctx.save();
-        ctx.translate(g.x, g.y);
-        ctx.scale(g.scale, g.scale);
-        ctx.globalAlpha = Math.max(0, Math.min(1, anim.presence));
-        fn(ctx, getCharacter(player.characterId).look, this._opts(s, anim), s);
-        ctx.restore();
-      };
-      if (includeLeaving && s.leaving) draw(s.leaving.player, s.leaving.anim);
-      if (s.player && s.anim) draw(s.player, s.anim);
-    }
-  }
-
-  drawChairs(ctx) {
-    const order = this.slots.slice().sort((a, b) => a.geom.y - b.geom.y);
-    for (const s of order) {
-      ctx.save();
-      ctx.translate(s.geom.x, s.geom.y);
-      ctx.scale(s.geom.scale, s.geom.scale);
-      drawChair(ctx);
-      ctx.restore();
-    }
-  }
-  drawBodies(ctx) { this._each(ctx, (c, look, o) => drawCharacterBody(c, look, o)); }
-  drawHands(ctx) {
-    this._each(ctx, (c, look, o) => drawCharacterHands(c, look, o));
-    // your own forearms only when you're actually sitting down (and the
-    // up-close hands aren't taking care of it)
-    if (this.fpSeated && !this.externalHands) this.drawFirstPersonHands(ctx, getCharacter(this.me.characterId).look);
-  }
-  drawEmissive(ctx) { this._each(ctx, (c, look, o) => drawCharacterEmissive(c, look, o), false); }
-
-  smokeEmitters() {
-    const out = [];
-    for (const s of this.slots) {
-      if (!s.player || !s.anim || s.anim.presence < 0.8) continue;
-      const look = getCharacter(s.player.characterId).look;
-      const p = characterSmokePoint(look, this._opts(s, s.anim));
-      if (p) out.push({ x: s.geom.x + p.x * s.geom.scale, y: s.geom.y + p.y * s.geom.scale });
-    }
-    return out;
-  }
-
-  // The local player's own forearms resting on the felt at the bottom edge.
-  drawFirstPersonHands(ctx, look) {
-    const bare = look.coat.style === 'apron';
-    const sleeve = bare ? look.skin : look.coat.style === 'shirt' ? look.shirt : look.coat.color;
-    const cuff = bare ? null : (look.coat.style === 'shirt' ? shade(look.shirt, 0.85) : (look.shirt || '#c8bfae'));
-    const skin = look.skin;
-    const breathe = Math.sin(this.time * 1.6) * 0.5;
-    // your own gestures show in your hands: knock on the felt, shrug them apart, lean in
-    const e = this.meEmote;
-    const env = e ? Math.sin(Math.min(1, e.t / (EMOTE_DUR[e.kind] || 1.2)) * Math.PI) : 0;
-    const lean = this.me && this.me.lean ? 1 : 0;
-    this._meLean = (this._meLean || 0) + (lean - (this._meLean || 0)) * 0.12;
-    for (const side of [-1, 1]) {
-      ctx.save();
-      // wrist position; the hand points inward/up the table
-      let dx = 0, dy = -this._meLean * 6;
-      if (e && e.kind === 'knock' && side === 1) dy -= Math.max(0, Math.sin(e.t * Math.PI * 6)) * 7 * env;
-      if (e && e.kind === 'shrug') { dx = side * 10 * env; dy -= 4 * env; }
-      if (e && e.kind === 'laugh') dy -= Math.abs(Math.sin(e.t * 16)) * 1.5 * env;
-      const wx = 240 + side * 52 + dx, wy = 262 + breathe + dy;
-      ctx.translate(wx, wy);
-      ctx.scale(side, 1); // mirror the right hand
-      // forearm from below the frame
-      const g = ctx.createLinearGradient(30, 20, 0, 0);
-      g.addColorStop(0, shade(sleeve, 0.35)); g.addColorStop(1, shade(sleeve, 0.95));
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.moveTo(14, 16); ctx.lineTo(-2, -6); ctx.lineTo(9, -9); ctx.lineTo(38, 16); ctx.closePath(); ctx.fill();
-      if (cuff) {
-        ctx.fillStyle = cuff;
-        ctx.beginPath(); ctx.moveTo(-3, -5); ctx.lineTo(8, -9); ctx.lineTo(10, -6.5); ctx.lineTo(-1, -2.5); ctx.closePath(); ctx.fill();
-      }
-      // back of the hand
-      const hg = ctx.createLinearGradient(0, -12, -12, -4);
-      hg.addColorStop(0, shade(skin, 1.05)); hg.addColorStop(1, shade(skin, 0.7));
-      ctx.fillStyle = hg;
-      ctx.beginPath();
-      ctx.moveTo(-1, -3); ctx.quadraticCurveTo(-4, -10, -10, -13);
-      ctx.lineTo(-16, -11); ctx.quadraticCurveTo(-12, -6, -8, -2); ctx.quadraticCurveTo(-5, 0, -1, -3);
-      ctx.closePath(); ctx.fill();
-      // fingers, slightly curled, pointing up-left
-      const fingers = [[-10, -13, 7, -0.5], [-12.5, -12.2, 7.5, -0.25], [-14.5, -11, 7, -0.02], [-16, -9.5, 5.5, 0.2]];
-      for (const [fx, fy, len, a] of fingers) {
-        ctx.save(); ctx.translate(fx, fy); ctx.rotate(Math.PI + a);
-        const fg = ctx.createLinearGradient(0, 0, len, 0);
-        fg.addColorStop(0, shade(skin, 0.95)); fg.addColorStop(1, shade(skin, 0.6));
-        ctx.fillStyle = fg; ctx.fillRect(0, -1.1, len, 2.2);
-        ctx.fillStyle = 'rgba(40,14,10,0.45)'; ctx.fillRect(len * 0.5, -1.1, 0.6, 2.2);
-        ctx.fillStyle = 'rgba(255,230,210,0.25)'; ctx.fillRect(0, -1.1, len, 0.5);
-        ctx.restore();
-      }
-      // knuckle highlights and thumb
-      ctx.fillStyle = 'rgba(255,230,210,0.3)';
-      for (let k = 0; k < 4; k++) ctx.fillRect(-10 - k * 2.1, -12.6 + k * 1.1, 1, 0.8);
-      ctx.fillStyle = shade(skin, 0.85);
-      ctx.beginPath(); ctx.moveTo(-3, -2); ctx.quadraticCurveTo(-7, 2, -12, 1); ctx.lineTo(-11, -1); ctx.quadraticCurveTo(-7, -1, -5, -4); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = 'rgba(0,0,0,0.25)'; // contact shadow on the felt
-      ctx.fillRect(-17, -7, 14, 1);
-      ctx.restore();
-    }
   }
 }
