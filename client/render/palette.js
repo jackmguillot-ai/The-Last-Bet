@@ -14,6 +14,11 @@ const RAMPS = [
   '#2a1806 #3f2508 #57340b #72460f #8f5a15 #ad701d #c98a2a #e0a63c #f0c25a #fbdc86 #fff1c0',
   // sickly flesh
   '#3a2824 #563c33 #735043 #8f6754 #ab8068 #c49a7f #d9b499 #e9cdb5',
+  // living / dead skin: warm flesh, flushed pinks, bruised and waxen tones
+  '#2e1a16 #4a2a22 #66392c #82493a #9c5a46 #b46e56 #c98568 #da9c7e #e7b496 #f2cbb0',
+  '#7a4448 #985858 #b46e6c #c98a84 #dca8a0',
+  '#4a3a44 #6a5862 #8c7a80 #b0a29e #cfc3ba',
+  '#5a5030 #7a6e42 #9a8c58 #b8a874',
   // bottle greens / mould
   '#0d120d #162016 #213021 #2f4130 #435640 #5c6f50',
   // night blue / rain / tv

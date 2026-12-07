@@ -1,6 +1,6 @@
 // Animated props: albedo parts that move (clock, cameras, lamp) and the
 // emissive layer (neon, exit sign, TV, candles, window rain & lightning).
-import { W, H, LAMP, CLOCK, CAMERAS, WINDOW, TV, SHRINE, EXIT_SIGN, BAR_LAMP, NEON, SCONCE } from './layout.js';
+import { W, H, SCALE, LAMP, CLOCK, CAMERAS, WINDOW, TV, SHRINE, EXIT_SIGN, BAR_LAMP, NEON, SCONCE } from './layout.js';
 import { drawNeonText } from './roomPainter.js';
 import { drawPixelText } from './pixelFont.js';
 import { seededRandom } from './noise.js';
@@ -146,22 +146,31 @@ export function drawExitSign(ctx, fx) {
 
 // --------------------------------------------------------------- TV
 const tvRand = seededRandom(9);
+let tvCanvas = null;
 export function drawTV(ctx, t, fx) {
   const { x, y, w, h } = TV;
-  const img = ctx.getImageData(x, y, w, h);
+  // snow is generated at render resolution in a small canvas, then drawn in
+  if (!tvCanvas) { tvCanvas = document.createElement('canvas'); tvCanvas.width = w * SCALE; tvCanvas.height = h * SCALE; }
+  const tc = tvCanvas.getContext('2d');
+  const TWp = w * SCALE, THp = h * SCALE;
+  const img = tc.createImageData(TWp, THp);
   const d = img.data;
   const bar = ((t * 9) % (h + 10)) - 5;
   const k = fx.tv;
-  for (let yy = 0; yy < h; yy++) {
-    const band = Math.abs(yy - bar) < 2 ? 1.6 : 1;
-    for (let xx = 0; xx < w; xx++) {
-      const corner = Math.min(xx, w - 1 - xx, yy, h - 1 - yy) < 1 ? 0.45 : 1;
+  for (let yy = 0; yy < THp; yy++) {
+    const vy = yy / SCALE;
+    const band = (Math.abs(vy - bar) < 2 ? 1.6 : 1) * (1 + Math.sin(vy * 2.2 + t * 40) * 0.08);
+    for (let xx = 0; xx < TWp; xx++) {
+      const vxx = xx / SCALE;
+      const edge = Math.min(vxx, w - vxx, vy, h - vy);
+      const corner = edge < 1 ? 0.35 : edge < 2.5 ? 0.75 : 1; // curved CRT glass darkens at the rim
       const v = tvRand() * 150 * k * band * corner;
-      const i = (yy * w + xx) * 4;
+      const i = (yy * TWp + xx) * 4;
       d[i] = v * 0.75; d[i + 1] = v * 0.85; d[i + 2] = v; d[i + 3] = 255;
     }
   }
-  ctx.putImageData(img, x, y);
+  tc.putImageData(img, 0, 0);
+  ctx.drawImage(tvCanvas, x, y, w, h);
   // subliminal frame: a grin in the static, very rarely
   if (fx.tvGhost > 0) {
     ctx.fillStyle = `rgba(230,230,240,${0.6 * fx.tvGhost})`;

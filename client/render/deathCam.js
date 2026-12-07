@@ -9,7 +9,7 @@
 //               switch between cameras.
 // It runs as a post-pass on the final 480x270 frame, so the room, the dealer
 // and the other players keep playing underneath it.
-import { W, H } from './layout.js';
+import { W, H, RW, RH, SCALE } from './layout.js';
 
 const BLOOD_T = 2.7;     // the wash
 const FLICKER_T = 1.3;   // the stutter
@@ -90,8 +90,14 @@ export class DeathCam {
   }
 
   // Draw on top of the finished frame.
+  // ctx is the display canvas (RW x RH, identity transform). Vector work is
+  // done in layout units under a SCALE transform; pixel work in render px.
   render(ctx) {
     if (!this.active) return;
+    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    try { this._render(ctx); } finally { ctx.setTransform(1, 0, 0, 1, 0, 0); }
+  }
+  _render(ctx) {
     const calm = (this.settings?.get?.('flicker') ?? 1) < 0.2; // photosensitive-friendly
     if (this.stage === 'blood') return this._blood(ctx, this.t);
     if (this.stage === 'flicker') return this._flicker(ctx, this.t, calm);
@@ -210,15 +216,15 @@ export class DeathCam {
   }
   _tear(ctx, seed) {
     // shift a few horizontal bands sideways, like a bad sync
-    const img = ctx.getImageData(0, 0, W, H);
-    const d = img.data, row = W * 4;
+    const img = ctx.getImageData(0, 0, RW, RH);
+    const d = img.data, row = RW * 4;
     for (let b = 0; b < 4; b++) {
-      const y0 = Math.floor(hash(seed * 1.3 + b) * H), hgt = 3 + Math.floor(hash(seed + b * 2.2) * 18);
-      const shift = Math.floor((hash(seed * 2.7 + b) - 0.5) * 40);
-      for (let y = y0; y < Math.min(H, y0 + hgt); y++) {
+      const y0 = Math.floor(hash(seed * 1.3 + b) * RH), hgt = (3 + Math.floor(hash(seed + b * 2.2) * 18)) * SCALE;
+      const shift = Math.floor((hash(seed * 2.7 + b) - 0.5) * 40 * SCALE);
+      for (let y = y0; y < Math.min(RH, y0 + hgt); y++) {
         const line = d.slice(y * row, (y + 1) * row);
-        for (let x = 0; x < W; x++) {
-          const sx = (x - shift + W) % W;
+        for (let x = 0; x < RW; x++) {
+          const sx = (x - shift + RW) % RW;
           d.set(line.subarray(sx * 4, sx * 4 + 4), y * row + x * 4);
         }
       }
@@ -226,7 +232,7 @@ export class DeathCam {
     ctx.putImageData(img, 0, 0);
   }
   _static(ctx, amount) {
-    const img = ctx.getImageData(0, 0, W, H);
+    const img = ctx.getImageData(0, 0, RW, RH);
     const d = img.data;
     const a = Math.min(1, amount);
     for (let i = 0; i < d.length; i += 4) {
@@ -238,25 +244,25 @@ export class DeathCam {
 
   // ---------------------------------------------------------------- 3. camera
   _camera(ctx, calm) {
-    const src = ctx.getImageData(0, 0, W, H);
+    const src = ctx.getImageData(0, 0, RW, RH);
     const S = src.data;
-    if (!this.out) this.out = ctx.createImageData(W, H);
+    if (!this.out) this.out = ctx.createImageData(RW, RH);
     const O = this.out.data;
     const map = this.maps[this.cam];
     const now = performance.now() / 1000;
-    const roll = (now * 38) % (H + 60) - 30;          // slow rolling bright band
-    const jitterRow = calm ? -1 : Math.floor(Math.random() * H * 3); // occasional torn line
+    const roll = ((now * 38) % (H + 60) - 30) * SCALE;          // slow rolling bright band
+    const jitterRow = calm ? -1 : Math.floor(Math.random() * RH * 3); // occasional torn line
     const tear = !calm && Math.random() < 0.04;
-    const tearY = Math.floor(Math.random() * H), tearH = 2 + Math.floor(Math.random() * 6), tearS = Math.floor((Math.random() - 0.5) * 14);
-    for (let y = 0, i = 0; y < H; y++) {
+    const tearY = Math.floor(Math.random() * RH), tearH = (2 + Math.floor(Math.random() * 6)) * SCALE, tearS = Math.floor((Math.random() - 0.5) * 14 * SCALE);
+    for (let y = 0, i = 0; y < RH; y++) {
       // per-row horizontal wobble (sync drift) and scanlines
-      let shift = (Math.sin(y * 0.11 + now * 7) * 0.6) | 0;
-      if (y === jitterRow || y === jitterRow + 1) shift += 4;
+      let shift = (Math.sin(y / SCALE * 0.11 + now * 7) * 0.6 * SCALE) | 0;
+      if (y >= jitterRow && y < jitterRow + 2 * SCALE) shift += 4 * SCALE;
       if (tear && y >= tearY && y < tearY + tearH) shift += tearS;
-      const scan = (y & 1) ? 0.78 : 1;
-      const band = Math.max(0, 1 - Math.abs(y - roll) / 22) * 0.16;
-      for (let x = 0; x < W; x++, i++) {
-        const m = map[Math.min(W - 1, Math.max(0, x + shift)) + y * W];
+      const scan = ((y >> 1) & 1) ? 0.8 : 1; // scanlines 1 layout px apart
+      const band = Math.max(0, 1 - Math.abs(y - roll) / (22 * SCALE)) * 0.16;
+      for (let x = 0; x < RW; x++, i++) {
+        const m = map[Math.min(RW - 1, Math.max(0, x + shift)) + y * RW];
         let r = 0, g = 0, b = 0;
         if (m >= 0) {
           const p = m << 2;
@@ -278,18 +284,18 @@ export class DeathCam {
     if (!calm) {
       for (let k = 0; k < 7; k++) {
         if (Math.random() > 0.55) continue;
-        const y = Math.floor(Math.random() * H), len = 6 + Math.floor(Math.random() * 40);
+        const y = Math.floor(Math.random() * RH), len = (6 + Math.floor(Math.random() * 40)) * SCALE;
         const left = Math.random() < 0.5, col = Math.random() < 0.5 ? [200, 60, 220] : [60, 200, 230];
         for (let x = 0; x < len; x++) {
-          const o = (y * W + (left ? x : W - 1 - x)) << 2;
+          const o = (y * RW + (left ? x : RW - 1 - x)) << 2;
           O[o] = (O[o] + col[0]) / 2; O[o + 1] = (O[o + 1] + col[1]) / 2; O[o + 2] = (O[o + 2] + col[2]) / 2;
         }
       }
       // faint bright horizontal streaks across the whole picture
       for (let k = 0; k < 3; k++) {
         if (Math.random() > 0.3) continue;
-        const y = Math.floor(Math.random() * H);
-        for (let x = 0; x < W; x++) { const o = (y * W + x) << 2; O[o] += 30; O[o + 1] += 40; O[o + 2] += 30; }
+        const y = Math.floor(Math.random() * RH);
+        for (let x = 0; x < RW; x++) { const o = (y * RW + x) << 2; O[o] += 30; O[o + 1] += 40; O[o + 2] += 30; }
       }
     }
     if (this.switchT > 0) {
@@ -328,20 +334,20 @@ export class DeathCam {
 // Precompute, for each output pixel, which source pixel the lens sees:
 // crop/zoom around the camera's centre, roll, then barrel (fisheye) bulge.
 function buildMap(cam) {
-  const map = new Int32Array(W * H);
-  const vig = new Float32Array(W * H);
+  const map = new Int32Array(RW * RH);
+  const vig = new Float32Array(RW * RH);
   const cos = Math.cos(cam.roll), sin = Math.sin(cam.roll);
-  const R = Math.hypot(W / 2, H / 2);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const nx = (x - W / 2) / R, ny = (y - H / 2) / R;
+  const R = Math.hypot(RW / 2, RH / 2);
+  for (let y = 0; y < RH; y++) {
+    for (let x = 0; x < RW; x++) {
+      const nx = (x - RW / 2) / R, ny = (y - RH / 2) / R;
       const r2 = nx * nx + ny * ny;
       const f = 1 - cam.barrel * r2 * 0.9;                     // bulge: edges pull in
       let dx = nx * f * R / cam.zoom, dy = ny * f * R / cam.zoom;
       const rx = dx * cos - dy * sin, ry = dx * sin + dy * cos;
-      const sx = Math.round(cam.cx + rx), sy = Math.round(cam.cy + ry);
-      const i = y * W + x;
-      map[i] = sx >= 0 && sx < W && sy >= 0 && sy < H ? sy * W + sx : -1;
+      const sx = Math.round(cam.cx * SCALE + rx), sy = Math.round(cam.cy * SCALE + ry);
+      const i = y * RW + x;
+      map[i] = sx >= 0 && sx < RW && sy >= 0 && sy < RH ? sy * RW + sx : -1;
       vig[i] = Math.max(0, 1.08 - r2 * 1.15);                  // heavy lens vignette
     }
   }

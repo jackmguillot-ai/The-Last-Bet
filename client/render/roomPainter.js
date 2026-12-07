@@ -2,7 +2,7 @@
 //   back layer  — walls, ceiling, floor and fixed props (opaque)
 //   table layer — the big table with its felt and static clutter (alpha)
 // Colors here are *albedo*: the renderer lights them every frame.
-import { W, H, VP, WALL, TABLE_E, WINDOW, CLOCK, TV, SHRINE, DOOR, BAR, EXIT_SIGN, NEON } from './layout.js';
+import { W, H, RW, RH, SCALE, VP, WALL, TABLE_E, WINDOW, CLOCK, TV, SHRINE, DOOR, BAR, EXIT_SIGN, NEON } from './layout.js';
 import { fbm, vnoise, hash2, clamp, lerp, smoothstep, hexToRgb, seededRandom, rgb, shade } from './noise.js';
 
 const HW = (WALL.R - WALL.L) / 2;
@@ -11,10 +11,16 @@ const HH_B = WALL.B - VP.y;
 const DEPTH = 420;
 const WAINSCOT_TOP = 121;
 
-export function makeCanvas(w = W, h = H) {
+export function makeCanvas(w = RW, h = RH) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   return c;
+}
+// A full-frame canvas whose context draws in layout units.
+export function layoutContext(canvas) {
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  return ctx;
 }
 
 const C = (hex) => hexToRgb(hex);
@@ -138,10 +144,13 @@ function floor(u, w) {
 export function paintBackLayer(fonts) {
   const canvas = makeCanvas();
   const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(W, H);
+  const img = ctx.createImageData(RW, RH);
   const d = img.data;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
+  for (let Y = 0; Y < RH; Y++) {
+    // evaluate in layout units at each render pixel's centre
+    const y = (Y + 0.5) / SCALE - 0.5;
+    for (let X = 0; X < RW; X++) {
+      const x = (X + 0.5) / SCALE - 0.5;
       const dx = x + 0.5 - VP.x, dy = y + 0.5 - VP.y;
       const sx = Math.abs(dx) / HW;
       const sy = dy < 0 ? -dy / HH_T : dy / HH_B;
@@ -167,11 +176,12 @@ export function paintBackLayer(fonts) {
         c = floor(u, (1 - 1 / s) * DEPTH);
         c = mul(c, 0.55 + 0.45 * smoothstep(1.0, 1.3, s));
       }
-      const i = (y * W + x) * 4;
+      const i = (Y * RW + X) * 4;
       d[i] = clamp(c[0], 0, 255); d[i + 1] = clamp(c[1], 0, 255); d[i + 2] = clamp(c[2], 0, 255); d[i + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
 
   // Room edges (corner lines)
   ctx.strokeStyle = 'rgba(8,4,3,0.7)';
@@ -622,12 +632,15 @@ const FELT = C('#5c1019');
 export function paintTableLayer() {
   const canvas = makeCanvas();
   const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(W, H);
+  const img = ctx.createImageData(RW, RH);
   const d = img.data;
   const { cx, cy, rx, ry } = TABLE_E;
   const icx = cx, icy = cy - 3, irx = rx - 12, iry = ry - 10;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
+  for (let Y = 0; Y < RH; Y++) {
+    // evaluate in layout units at each render pixel's centre
+    const y = (Y + 0.5) / SCALE - 0.5;
+    for (let X = 0; X < RW; X++) {
+      const x = (X + 0.5) / SCALE - 0.5;
       const ex = (x + 0.5 - cx) / rx, ey = (y + 0.5 - cy) / ry;
       const eo = Math.sqrt(ex * ex + ey * ey);
       const ix = (x + 0.5 - icx) / irx, iy = (y + 0.5 - icy) / iry;
@@ -678,13 +691,14 @@ export function paintTableLayer() {
           a = 0;
         }
       }
-      const i = (y * W + x) * 4;
+      const i = (Y * RW + X) * 4;
       if (a && c) {
         d[i] = clamp(c[0], 0, 255); d[i + 1] = clamp(c[1], 0, 255); d[i + 2] = clamp(c[2], 0, 255); d[i + 3] = 255;
       }
     }
   }
   ctx.putImageData(img, 0, 0);
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
 
   // Faded emblem: a diamond in the center of the felt.
   ctx.save();

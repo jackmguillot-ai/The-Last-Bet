@@ -162,8 +162,22 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   const ownOk = [sb, sc].every((s) => { const m = meOf(s); return m.card && !m.card.hidden && m.card.rank; });
   ok(ownOk, 'each guest received their own card privately');
   await B.screenshot({ path: SHOTS + '3_playing_B.png' });
+  // B peeks through the HUD (the card in hand bends its corner up); A and C
+  // see that B looked, never what
+  await until(B, () => !!document.querySelector('#hud-actions .btn.primary'), null, 8000);
+  const peekLabel = await B.evaluate(() => (document.querySelector('#hud-actions .btn.primary') || {}).textContent || '');
+  ok(/PEEK/.test(peekLabel), 'first prompt is to peek: ' + peekLabel.trim());
+  await B.keyboard.press('Space');
+  const bMe = (await st(B)).meId;
+  ok(await until(A, (id) => window.__lastbet.session.state.players.find((p) => p.id === id).peeked, bMe, 6000), 'the peek reaches the host');
+  ok(await until(C, (id) => { const p = window.__lastbet.session.state.players.find((x) => x.id === id); return p.peeked && p.card && p.card.hidden; }, bMe, 6000), 'others see B looked, not what');
+  ok(await until(B, () => window.__lastbet.room.hand.cards.some((c) => c.peek || c.peeked || c.peekQueued), null, 3000), 'B\'s hand plays the corner lift');
+  ok(await until(B, () => /FLIP/.test((document.querySelector('#hud-actions .btn.primary') || {}).textContent || ''), null, 12000), 'then the prompt is to flip');
+  await B.screenshot({ path: SHOTS + '3b_peeked_B.png' });
   // reveal everything; wait for a payout
-  for (const p of [A, B, C]) await p.evaluate(() => window.__lastbet.session.reveal());
+  await B.keyboard.press('Space');
+  ok(await until(B, () => !window.__lastbet.room.hand.cards.length, null, 4000), 'B\'s card leaves the hand for the felt');
+  for (const p of [A, C]) await p.evaluate(() => window.__lastbet.session.reveal());
   ok(await until(B, () => window.__lastbet.session.state.players.some((p) => p.balance > 900), null, 25000), 'a payout lands');
   await sleep(600);
   sa = await st(A); sb = await st(B); sc = await st(C);

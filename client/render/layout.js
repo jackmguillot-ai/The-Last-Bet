@@ -2,6 +2,12 @@
 // relative to these numbers so art, lighting and UI agree.
 export const W = 480;
 export const H = 270;
+// The frame is rendered at SCALE x the layout resolution: every layer's
+// context is transformed so art keeps drawing in layout units, but gets
+// SCALE^2 times the pixels to put detail into.
+export const SCALE = 2;
+export const RW = W * SCALE;
+export const RH = H * SCALE;
 
 // One-point perspective room.
 export const VP = { x: 240, y: 103 };
@@ -63,7 +69,8 @@ export function slotGeometry(slotKey) {
   // Characters sit just outside the rim, pushed outward a little.
   const out = (rim.x - TABLE_E.cx) / TABLE_E.rx;
   const depth = (rim.y - (TABLE_E.cy - TABLE_E.ry)) / (TABLE_E.ry * 0.8); // 0 far .. ~1 near
-  const scale = 0.82 + depth * 0.42;
+  // characters sit close: up-close and personal
+  const scale = (0.82 + depth * 0.42) * 1.25;
   return {
     key: slotKey,
     angle: ang,

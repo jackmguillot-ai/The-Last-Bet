@@ -302,7 +302,7 @@ export class TableHUD {
     if (me.seat != null && LOBBY_PHASES.has(state.phase)) st = `CHAIR ${me.seat + 1} · ${me.ready ? '✓ READY' : 'NOT READY'}`;
     this.myPlate.append(cv, h('div', {},
       h('div', { class: 'pn' }, me.username + (isHost ? ' ◆ HOST' : '')),
-      h('div', { class: 'pb' }, money(me.balance) + (me.card && !me.card.hidden ? '  ·  ' + cardLabel(me.card) : '')),
+      h('div', { class: 'pb' }, money(me.balance) + (me.card && !me.card.hidden && (me.peeked || me.revealed) ? '  ·  ' + cardLabel(me.card) : '')),
       h('div', { class: `ps st-${me.status}` }, st)));
     this.myPlate.onclick = (e) => { e.stopPropagation(); this.showCard(me, 60, 200); };
   }
@@ -420,9 +420,22 @@ export class TableHUD {
       if (!seated) hint('You are watching from the rail.');
       else if (me.status === STATUS.ELIMINATED) hint('You have been settled. Watch, or leave.');
       else {
-        if (this.awaiting === 'reveal' && me.card && !me.revealed) {
-          A.append(btn('TURN YOUR CARD', 'primary pulse', () => S.reveal(), { 'data-timer': 'TURN YOUR CARD' }));
-          hint('[SPACE]');
+        const holding = me.card && !me.revealed && me.status === STATUS.PLAYING;
+        const peek = () => (this.onPeek ? this.onPeek() : S.peek());
+        const flip = () => (this.onFlip ? this.onFlip() : S.reveal());
+        if (holding && !me.peeked) {
+          // first you look: bend the corner up and read it
+          const timed = this.awaiting === 'reveal' ? { 'data-timer': 'PEEK AT YOUR CARD' } : {};
+          A.append(btn('PEEK AT YOUR CARD', 'primary pulse', peek, { title: '[SPACE] or click the card', ...timed }));
+          hint('[SPACE]  or click the card');
+        } else if (holding && this.awaiting === 'reveal') {
+          // then you show it
+          A.append(btn('FLIP YOUR CARD', 'primary pulse', flip, { 'data-timer': 'FLIP YOUR CARD', title: '[SPACE] or click the card' }));
+          row(btn('LOOK AGAIN', 'small', peek, { title: 'Lift the corner again' }));
+          hint('[SPACE]  or click the card');
+        } else if (holding) {
+          row(btn('LOOK AGAIN', 'small', peek, { title: 'Lift the corner again' }));
+          hint('Hold it close. Wait for the turn.');
         } else hint(state.phase === PHASE.INTRO ? 'Listen.' : 'Watch the cards.');
         row(leanBtn());
       }

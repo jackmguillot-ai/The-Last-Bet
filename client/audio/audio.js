@@ -288,6 +288,32 @@ export class AudioEngine {
     n.connect(f).connect(g); this._out(g, 'sfx', pan, 0.2);
     n.start(t, Math.random()); n.stop(t + 0.07);
   }
+  // the corner bending up: a slow papery creak, then a tick as it lets go
+  cardPeek(pan = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const n = this._noise();
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 3;
+    f.frequency.setValueAtTime(1400, t); f.frequency.linearRampToValueAtTime(2600, t + 0.4);
+    const g = ctx.createGain(); this._env(g, t, 0.18, 0.25, 0.06);
+    n.connect(f).connect(g); this._out(g, 'sfx', pan, 0.12);
+    n.start(t, Math.random()); n.stop(t + 0.5);
+  }
+  // a card slapped face up on the felt: a dull thump and a paper snap
+  cardSlap(pan = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.12);
+    const g = ctx.createGain(); this._env(g, t, 0.002, 0.14, 0.35);
+    o.connect(g); this._out(g, 'sfx', pan, 0.5);
+    o.start(t); o.stop(t + 0.2);
+    const n = this._noise();
+    const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800;
+    const g2 = ctx.createGain(); this._env(g2, t, 0.001, 0.06, 0.12);
+    n.connect(f).connect(g2); this._out(g2, 'sfx', pan, 0.3);
+    n.start(t, Math.random()); n.stop(t + 0.1);
+  }
   chips(count = 4, pan = 0) {
     if (!this.ctx) return;
     const ctx = this.ctx;

@@ -330,3 +330,4 @@ input[type=range]::-moz-range-thumb { width: 4px; height: 8px; background: #e8d8
 #cam-name { min-width: 40px; text-align: center; }
 #hud.dying #hud-menu { visibility: hidden; }
 #hud.on-camera #hud-menu { top: auto; right: auto; left: 8px; bottom: 8px; }
+body.over-card, body.over-card #screen { cursor: pointer; }

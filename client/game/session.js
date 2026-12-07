@@ -60,7 +60,8 @@ export class TableSession extends Emitter {
   start() { this.act({ type: 'start' }); }
   addBot() { this.act({ type: 'add_bot' }); }
   removeBot(seat) { this.act({ type: 'remove_bot', seat }); }
-  reveal() { this.act({ type: 'reveal' }); }
+  reveal(index = 0) { this.act({ type: 'reveal', index }); }
+  peek(index = 0) { this.act({ type: 'peek', index }); }
   sit(seat) { this.act({ type: 'sit', seat }); }
   stand() { this.act({ type: 'stand' }); }
   chat(text) { this.act({ type: 'chat', text }); }

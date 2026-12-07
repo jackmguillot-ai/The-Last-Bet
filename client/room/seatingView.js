@@ -10,8 +10,18 @@ import {
 } from '../render/characterArt.js';
 import { shade } from '../render/noise.js';
 
+// Eyelid closure over a blink: shut in ~60ms, hold, reopen over ~180ms.
+function blinkCurve(age) {
+  if (age == null) return 0;
+  if (age < 0.06) return age / 0.06;
+  if (age < 0.09) return 1;
+  const k = Math.min(1, (age - 0.09) / 0.2);
+  return 1 - k * k * (3 - 2 * k);
+}
+
 // How long each synced gesture plays, in seconds.
-const EMOTE_DUR = { nod: 1.1, shake: 1.2, knock: 1.1, laugh: 1.6, glare: 2.0, shrug: 1.3 };
+const PEEK_DUR = 1.9;
+export const EMOTE_DUR = { nod: 1.1, shake: 1.2, knock: 1.1, laugh: 1.6, glare: 2.0, shrug: 1.3 };
 
 export class SeatingView {
   constructor() {
@@ -95,6 +105,7 @@ export class SeatingView {
 
   update(dt, t) {
     this.time = t;
+    this._meLean = (this._meLean || 0) + ((this.me && this.me.lean ? 1 : 0) - (this._meLean || 0)) * Math.min(1, dt * 3.6);
     for (const s of this.slots) {
       if (s.leaving) {
         s.leaving.anim.presence -= dt * 1.5;
@@ -105,9 +116,25 @@ export class SeatingView {
       a.presence = Math.min(1, a.presence + dt * 1.1);
       const eliminated = s.player.status === STATUS.ELIMINATED;
       a.sheet += ((eliminated ? 1 : 0) - a.sheet) * Math.min(1, dt * 2.5);
+      // blinks: fast close, brief hold, slower open; sometimes a double blink
       a.blinkT -= dt;
-      if (a.blinkT <= 0) { a.blink = 0.13; a.blinkT = 2 + Math.random() * 5; }
-      if (a.blink > 0) a.blink -= dt;
+      if (a.blinkT <= 0) {
+        a.blinkAge = 0;
+        a.blinkT = Math.random() < 0.18 ? 0.32 : 1.8 + Math.random() * 4.5;
+      }
+      if (a.blinkAge != null) { a.blinkAge += dt; if (a.blinkAge > 0.3) a.blinkAge = null; }
+      a.blink = a.blinkAge != null ? 1 : 0;
+      // saccades: the eyes jump to a new point and settle; they lead the head
+      a.saccT = (a.saccT ?? Math.random()) - dt;
+      if (a.saccT <= 0) {
+        a.saccT = 0.35 + Math.random() * (Math.random() < 0.3 ? 0.4 : 2.2);
+        a.gazeTarget = { x: (Math.random() * 2 - 1) * 0.35, y: (Math.random() * 2 - 1) * 0.3 };
+      }
+      a.gaze ||= { x: 0, y: 0 }; a.gazeTarget ||= { x: 0, y: 0 };
+      // tremor in the twitchy eye (the Kid), and breathing through the mouth
+      a.twitchT = (a.twitchT ?? 3 + Math.random() * 6) - dt;
+      if (a.twitchT <= 0) { a.twitchT = 2.5 + Math.random() * 7; a.twitchAge = 0; }
+      if (a.twitchAge != null) { a.twitchAge += dt; if (a.twitchAge > 0.6) a.twitchAge = null; }
       // idle habits: more often when money is on the line
       const nervous = s.player.status === STATUS.PLAYING ? 1 : s.player.status === STATUS.READY ? 0.5 : 0.2;
       a.fidgetT -= dt * (0.6 + nervous);
@@ -124,16 +151,32 @@ export class SeatingView {
       if (this.lookAt) target = Math.max(-1, Math.min(1, (this.lookAt.x - s.geom.x) / 90));
       else if (a.fidget && a.fidget.kind === 'look') target = a.fidget.dir;
       if (a.emote && a.emote.kind === 'glare') target = Math.max(-1, Math.min(1, (240 - s.geom.x) / 90)); // stare down the camera
-      a.turn += (target - a.turn) * Math.min(1, dt * (a.fidget && a.fidget.kind === 'look' ? 3 : 2));
+      // eyes get there first; the head follows with a damped spring
+      const lead = Math.max(-1, Math.min(1, (target - a.turn) * 1.4));
+      const gx = a.gazeTarget.x + lead, gy = a.gazeTarget.y + (a.lean > 0.4 ? 0.35 : 0);
+      a.gaze.x += (gx - a.gaze.x) * Math.min(1, dt * 28);
+      a.gaze.y += (gy - a.gaze.y) * Math.min(1, dt * 28);
+      a.turnV = (a.turnV || 0) + ((target - a.turn) * 14 - (a.turnV || 0) * 7.5) * dt;
+      a.turn += a.turnV * dt * (a.fidget && a.fidget.kind === 'look' ? 1.3 : 1);
       a.tapT -= dt;
       if (a.tapT <= 0) { a.tap = Math.random() < 0.15 + nervous * 0.25; a.tapT = 1.5 + Math.random() * 3; }
       // leaning in: the player's own (synced) pose, a nervous habit, or a glare
       const leanTarget = s.player.lean ? 1 : (a.emote && a.emote.kind === 'glare') ? 0.9 : (a.fidget && a.fidget.kind === 'lean') ? 0.55 : 0;
       a.lean += (leanTarget - a.lean) * Math.min(1, dt * 3);
       if (a.emote) { a.emote.t += dt; if (a.emote.t >= (EMOTE_DUR[a.emote.kind] || 1.2)) a.emote = null; }
+      if (a.peekT != null) { a.peekT += dt; if (a.peekT >= PEEK_DUR) a.peekT = null; }
     }
     if (this.meEmote) { this.meEmote.t += dt; if (this.meEmote.t >= (EMOTE_DUR[this.meEmote.kind] || 1.2)) this.meEmote = null; }
   }
+
+  // Someone lifts the corner of their card: their hand goes to it, their
+  // eyes drop to it, they hold the look a beat.
+  peek(playerId) {
+    const s = this.slots.find((x) => x.player && x.player.id === playerId);
+    if (s && s.anim) s.anim.peekT = 0;
+  }
+  // true while you sit at the table with hands to show (drawn by HandView)
+  get fpSeated() { return !!(this.me && this.me.seat != null && this.me.status !== STATUS.ELIMINATED); }
 
   // A synced gesture from the authority (nod, shake, knock, laugh, glare, shrug).
   emote(playerId, kind) {
@@ -143,20 +186,38 @@ export class SeatingView {
   }
 
   _opts(s, a) {
+    const t = this.time, ph = a.phase;
     const o = {
-      t: this.time, phase: a.phase, blink: a.blink > 0, turn: a.turn, sheet: a.sheet > 0.5,
+      t, phase: ph, blink: a.blink > 0, turn: Math.max(-1, Math.min(1, a.turn)), sheet: a.sheet > 0.5,
       tap: a.tap || (a.fidget && a.fidget.kind === 'tap'), lean: a.lean, handFwd: a.lean * 2,
+      blinkK: blinkCurve(a.blinkAge),
+      gaze: a.gaze,
+      // the head is never quite still: slow sway, a little roll toward the look
+      tilt: Math.sin(t * 0.37 + ph) * 0.035 + Math.sin(t * 0.91 + ph * 2) * 0.015 + (a.turn || 0) * 0.03,
+      headDX: Math.sin(t * 0.53 + ph * 1.3) * 0.25,
+      twitch: a.twitchAge != null ? Math.max(0, Math.sin(a.twitchAge * 70)) * 0.55 * (1 - a.twitchAge / 0.6) : 0,
+      mouth: 0,
     };
+    if (a.peekT != null) {
+      const k = a.peekT / PEEK_DUR;
+      const env = Math.sin(Math.min(1, k) * Math.PI);
+      const look = Math.min(1, Math.max(0, (a.peekT - 0.25) / 0.3)) * Math.min(1, Math.max(0, (PEEK_DUR - 0.2 - a.peekT) / 0.3));
+      o.reachR = env;
+      o.gaze = { x: Math.max(-1, Math.min(1, (240 - s.geom.x) / 260)), y: 0.95 * look };
+      o.headDY = (o.headDY || 0) + 1.1 * look;
+      o.tilt += 0.05 * look;
+      o.turn = o.turn * (1 - look * 0.6);
+    }
     const e = a.emote;
     if (e) {
       const k = e.t / (EMOTE_DUR[e.kind] || 1.2);         // 0..1 through the gesture
       const env = Math.sin(Math.min(1, k) * Math.PI);       // ease in and out
       switch (e.kind) {
-        case 'nod': o.headDY = Math.max(0, Math.sin(e.t * Math.PI * 5)) * 1.6 * env; break;
+        case 'nod': o.headDY = Math.max(0, Math.sin(e.t * Math.PI * 5)) * 1.6 * env; o.tilt += Math.sin(e.t * Math.PI * 5) * 0.03 * env; break;
         case 'shake': o.turn = a.turn + Math.sin(e.t * Math.PI * 6) * 0.9 * env; o.headDX = Math.sin(e.t * Math.PI * 6) * 0.5 * env; break;
         case 'knock': o.knock = Math.max(0, Math.sin(e.t * Math.PI * 6)) * 3.5 * env; o.tap = false; break;
-        case 'laugh': o.headDY = -Math.abs(Math.sin(e.t * 16)) * 1.1 * env; o.shoulderDY = -Math.abs(Math.sin(e.t * 16)) * 0.8 * env; o.blink = env > 0.3; break;
-        case 'glare': o.blink = false; break;
+        case 'laugh': o.headDY = -Math.abs(Math.sin(e.t * 16)) * 1.1 * env; o.shoulderDY = -Math.abs(Math.sin(e.t * 16)) * 0.8 * env; o.blinkK = Math.max(o.blinkK, 0.7 * env); o.mouth = (0.55 + 0.45 * Math.abs(Math.sin(e.t * 16))) * env; o.tilt -= 0.12 * env; break;
+        case 'glare': o.blinkK = 0; o.blink = false; o.gaze = { x: Math.max(-1, Math.min(1, (240 - s.geom.x) / 120)), y: 0.15 }; o.tilt += 0.06 * env; break;
         case 'shrug': o.shoulderDY = -2.4 * env; o.handSpread = 4 * env; o.handFwd = (o.handFwd || 0) - 1.5 * env; break;
         default: break;
       }
@@ -194,8 +255,9 @@ export class SeatingView {
   drawBodies(ctx) { this._each(ctx, (c, look, o) => drawCharacterBody(c, look, o)); }
   drawHands(ctx) {
     this._each(ctx, (c, look, o) => drawCharacterHands(c, look, o));
-    // your own forearms only when you're actually sitting down
-    if (this.me && this.me.seat != null && this.me.status !== STATUS.ELIMINATED) this.drawFirstPersonHands(ctx, getCharacter(this.me.characterId).look);
+    // your own forearms only when you're actually sitting down (and the
+    // up-close hands aren't taking care of it)
+    if (this.fpSeated && !this.externalHands) this.drawFirstPersonHands(ctx, getCharacter(this.me.characterId).look);
   }
   drawEmissive(ctx) { this._each(ctx, (c, look, o) => drawCharacterEmissive(c, look, o), false); }
 

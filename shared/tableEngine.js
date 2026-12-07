@@ -179,6 +179,7 @@ export class TableEngine {
         place: p.place,
         roundsSurvived: p.roundsSurvived,
         revealed: !!p.revealed,
+        peeked: !!p.peeked,
         card: p.card ? (p.revealed || p.id === viewerId ? { ...p.card } : { hidden: true }) : null,
       })),
     };
@@ -233,6 +234,7 @@ export class TableEngine {
       roundsSurvived: 0,
       card: null,
       revealed: false,
+      peeked: false,
       kickedUntil: 0,
       graceTimer: null,
       rate: {},
@@ -544,6 +546,7 @@ export class TableEngine {
       case 'emote': return this.emote(id, a.kind);
       case 'pose': return this.pose(id, !!a.lean);
       case 'reveal': return this.action(id, { type: 'reveal' });
+      case 'peek': return this.action(id, { type: 'peek' });
       case 'start': return this.start(id);
       case 'add_bot': return this.addBot(id);
       case 'remove_bot': return this.removeBot(id, a.seat == null ? null : Number(a.seat));
@@ -570,7 +573,7 @@ export class TableEngine {
         wins: clean.wins, gamesPlayed: clean.gamesPlayed, balance: TABLE.STARTING_BALANCE,
         status: sp.seat == null ? STATUS.STANDING : sp.isBot ? STATUS.READY : STATUS.WAITING,
         ready: !!sp.isBot, isBot: !!sp.isBot, connected: !!sp.isBot, lean: false, place: null, roundsSurvived: 0,
-        card: null, revealed: false, kickedUntil: 0, graceTimer: null, rate: {},
+        card: null, revealed: false, peeked: false, kickedUntil: 0, graceTimer: null, rate: {},
       });
     }
     // everyone must say hello again within the grace period
@@ -597,6 +600,7 @@ export class TableEngine {
         p.roundsSurvived = 0;
         p.card = null;
         p.revealed = false;
+        p.peeked = false;
       }
       this._emit({ type: 'phase', phase: this.phase });
       await this._wait(600, token);
@@ -679,6 +683,7 @@ export class TableEngine {
     for (const p of live) {
       p.card = hands.get(p.id);
       p.revealed = false;
+      p.peeked = false;
     }
     this._emit({ type: 'deal', order: live.map((p) => p.seat) });
     await this._sayWait('deal', {}, null, token);
@@ -689,7 +694,12 @@ export class TableEngine {
     this._emit({ type: 'awaiting', action: 'reveal', deadline });
     this._say('reveal', {});
     for (const p of live) {
-      if (p.isBot) this._timer(() => this.action(p.id, { type: 'reveal' }), 1200 + this.rng.next() * 3800);
+      if (p.isBot) {
+        // the house players look before they turn, like anyone would
+        const peekAt = 500 + this.rng.next() * 1500;
+        this._timer(() => this.action(p.id, { type: 'peek' }), peekAt);
+        this._timer(() => this.action(p.id, { type: 'reveal' }), peekAt + 1400 + this.rng.next() * 2600);
+      }
       // nobody waits on a dropped player: their card turns itself
       else if (!p.connected) this._timer(() => this.action(p.id, { type: 'reveal' }), 2000);
     }
@@ -739,7 +749,7 @@ export class TableEngine {
       await this._sayWait('elimination', { name: p.username }, p.seat, token);
     }
 
-    for (const p of this.players) { p.card = null; p.revealed = false; }
+    for (const p of this.players) { p.card = null; p.revealed = false; p.peeked = false; }
     this._emit({ type: 'clear' });
     const remaining = this.alive().length;
     if (broke.length && remaining > 1) await this._sayWait('survivors', { count: remaining }, null, token);
@@ -748,6 +758,7 @@ export class TableEngine {
 
   _reveal(p) {
     p.revealed = true;
+    p.peeked = true;
     this._emit({ type: 'reveal', playerId: p.id, seat: p.seat, card: { ...p.card } });
   }
 
@@ -760,6 +771,14 @@ export class TableEngine {
   action(id, act = {}) {
     const p = this.getPlayer(id);
     if (!p) return;
+    if (act.type === 'peek') {
+      // lift the corner of your own card: everyone sees you look, nobody
+      // else sees what. Any time you hold an unturned card.
+      if (p.status !== STATUS.PLAYING || !p.card || p.revealed || p.peeked) return { error: null };
+      p.peeked = true;
+      this._emit({ type: 'peek', playerId: p.id, seat: p.seat, index: 0 });
+      return { ok: true };
+    }
     if (act.type === 'reveal') {
       if (!this.awaiting || this.awaiting.action !== 'reveal') return { error: null };
       if (p.status !== STATUS.PLAYING || !p.card || p.revealed) return { error: null };
@@ -780,6 +799,7 @@ export class TableEngine {
       p.balance = TABLE.STARTING_BALANCE;
       p.card = null;
       p.revealed = false;
+      p.peeked = false;
       p.place = null;
       p.roundsSurvived = 0;
       p.lean = false;

@@ -2,6 +2,7 @@
 // animated props, seated players, the dealer and table items.
 // It reads a "view model" (seats, dealer animation, table items) and never
 // touches networking or game rules.
+import { EMOTE_DUR } from './seatingView.js';
 import { W, H, DEALER_POS, LAMP } from '../render/layout.js';
 import { paintBackLayer, paintTableLayer, ASHTRAY_EMBER } from '../render/roomPainter.js';
 import {
@@ -37,6 +38,11 @@ export class GamblingRoom {
     if (this.seating) this.seating.update(dt, t);
     if (this.dealer) this.dealer.update(dt, t);
     if (this.tableItems) this.tableItems.update(dt, t);
+    if (this.hand) {
+      this.hand.visible = !!(this.seating && this.seating.fpSeated);
+      if (this.seating) this.seating.externalHands = this.hand.visible;
+      this.hand.update(dt, t);
+    }
   }
 
   draw(L, t, fx) {
@@ -46,19 +52,19 @@ export class GamblingRoom {
     if (this.seating) this.seating.drawChairs(fg, t);
     if (this.dealer) this.dealer.drawBody(fg, t);
     if (this.seating) this.seating.drawBodies(fg, t);
-    fg.drawImage(this.table, 0, 0);
+    fg.drawImage(this.table, 0, 0, W, H);
     if (this.tableItems) this.tableItems.draw(fg, t);
     if (this.dealer) this.dealer.drawArms(fg, t);
     if (this.seating) this.seating.drawHands(fg, t);
     drawLamp(fg, t, fx);
 
     // ---------- albedo = back wall + dynamic wall props + foreground
-    a.drawImage(this.back, 0, 0);
+    a.drawImage(this.back, 0, 0, W, H);
     drawClockHands(a, t, fx);
     drawCameras(a, t, fx);
     drawBarLamp(a);
     drawSconce(a);
-    a.drawImage(L.fg.canvas, 0, 0);
+    a.drawImage(L.fg.canvas, 0, 0, W, H);
 
     // ---------- emissive: wall lights, occluded by the foreground
     drawNeon(em, this.fonts, fx);
@@ -71,7 +77,7 @@ export class GamblingRoom {
     this.rain.drawEmissive(em, t, fx);
     em.save();
     em.globalCompositeOperation = 'destination-out';
-    em.drawImage(L.fg.canvas, 0, 0);
+    em.drawImage(L.fg.canvas, 0, 0, W, H);
     em.restore();
     drawLampEmissive(em, t, fx);
     // the lit cigarette in the ashtray
@@ -82,6 +88,15 @@ export class GamblingRoom {
     if (this.dealer) this.dealer.drawEmissive(em, t);
     if (this.tableItems) this.tableItems.drawEmissive?.(em, t);
     if (this.tableItems) this.tableItems.drawOverlay?.(L.overlay.ctx, t);
+    // your own hands and the cards in them, right in front of you
+    if (this.hand && this.hand.visible && this.seating) {
+      const e = this.seating.meEmote;
+      this.hand.draw(L.overlay.ctx, {
+        emote: e ? { ...e, dur: EMOTE_DUR[e.kind] || 1.2 } : null,
+        lean: this.seating._meLean || 0,
+        light: fx.lamp ?? 1,
+      });
+    }
 
     // ---------- the dealer's looming shadow on the wall
     if (this.dealer) {
@@ -93,7 +108,7 @@ export class GamblingRoom {
       sh.restore();
       sh.save();
       sh.globalCompositeOperation = 'destination-out';
-      sh.drawImage(L.fg.canvas, 0, 0);
+      sh.drawImage(L.fg.canvas, 0, 0, W, H);
       sh.fillRect(0, 168, W, H - 168);
       sh.restore();
     }

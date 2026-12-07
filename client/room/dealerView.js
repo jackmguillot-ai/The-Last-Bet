@@ -93,11 +93,14 @@ export class DealerView {
     const a = this.a;
     a.t = this.time;
     const tg = this._targets();
-    const k = Math.min(1, dt * 7);
+    // hands move on damped springs: they accelerate, decelerate and settle
+    // like a real arm instead of sliding at a constant rate
     for (const side of ['L', 'R']) {
       const h = a.hands[side], T = tg[side];
-      h.x += (T.x - h.x) * k; h.y += (T.y - h.y) * k;
-      h.scale += ((T.scale || 1) - h.scale) * k;
+      h.vx = (h.vx || 0) + ((T.x - h.x) * 95 - (h.vx || 0) * 17) * dt;
+      h.vy = (h.vy || 0) + ((T.y - h.y) * 95 - (h.vy || 0) * 17) * dt;
+      h.x += h.vx * dt; h.y += h.vy * dt;
+      h.scale += ((T.scale || 1) - h.scale) * Math.min(1, dt * 7);
       h.pose = T.pose;
     }
     a.lean += (tg.lean - a.lean) * Math.min(1, dt * 3.5);
@@ -105,14 +108,24 @@ export class DealerView {
     a.bob += (tg.bob - a.bob) * Math.min(1, dt * 10);
     a.grin += (tg.grin - a.grin) * Math.min(1, dt * 3);
     a.look += (tg.look - a.look) * Math.min(1, dt * 4);
-    a.headX = Math.sin(this.time * 0.31) * 0.6;
+    a.headX = Math.sin(this.time * 0.31) * 0.6 + Math.sin(this.time * 0.83 + 1) * 0.25;
+    a.tilt += Math.sin(this.time * 0.57) * 0.0015;
     // mouth
     a.talk += (this._talkTarget - a.talk) * Math.min(1, dt * 25);
     this._talkTarget = Math.max(0, this._talkTarget - dt * 6);
     // blink (slowly, rarely — he doesn't need to)
     this._blinkTimer -= dt;
-    if (this._blinkTimer <= 0) { this._blinkLeft = 0.14; this._blinkTimer = 4 + Math.random() * 6; }
-    if (this._blinkLeft > 0) { this._blinkLeft -= dt; a.blink = true; } else a.blink = false;
+    if (this._blinkTimer <= 0) { this._blinkAge = 0; this._blinkTimer = 4 + Math.random() * 6; }
+    if (this._blinkAge != null) {
+      // slow, deliberate: lids slide down, rest, and peel back up
+      this._blinkAge += dt;
+      const t = this._blinkAge;
+      a.blinkK = t < 0.12 ? t / 0.12 : t < 0.2 ? 1 : Math.max(0, 1 - (t - 0.2) / 0.3);
+      if (t > 0.5) { this._blinkAge = null; a.blinkK = 0; }
+    } else a.blinkK = 0;
+    a.blink = a.blinkK > 0.5;
+    // breathing: slow shoulders, and a head that drifts on its long neck
+    a.breath = Math.sin(this.time * 0.9) * 0.8;
     // eyes
     this._eyeGlowTarget = Math.max(0, this._eyeGlowTarget - dt * 0.35);
     a.eyeGlow += ((tg.lean > 0.5 ? 1 : this._eyeGlowTarget) - a.eyeGlow) * Math.min(1, dt * 3);

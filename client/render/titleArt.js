@@ -2,12 +2,16 @@
 // grid and palette with the room: blood-red distressed serif, dark outline,
 // diamond ornaments and a few drips.
 import { fbm, hash2 } from './noise.js';
+import { SCALE } from './layout.js';
 
+// Painted at render resolution (SCALE x); c.lw / c.lh give its size in layout units.
 export function paintTitle(fontFamily = 'Rye, Georgia, serif') {
   const W = 230, H = 104;
   const c = document.createElement('canvas');
-  c.width = W; c.height = H;
+  c.width = W * SCALE; c.height = H * SCALE;
+  c.lw = W; c.lh = H;
   const ctx = c.getContext('2d');
+  ctx.scale(SCALE, SCALE);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   const cx = W / 2;
@@ -56,14 +60,16 @@ export function paintTitle(fontFamily = 'Rye, Georgia, serif') {
   ctx.fillStyle = '#7a1610'; ctx.fillRect(31, 41, 50, 1); ctx.fillRect(W - 81, 41, 50, 1);
 
   // grunge: erode, speckle, add drips
-  const img = ctx.getImageData(0, 0, W, H);
+  const PW = W * SCALE, PH = H * SCALE;
+  const img = ctx.getImageData(0, 0, PW, PH);
   const d = img.data;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const i = (y * W + x) * 4;
+  for (let Y = 0; Y < PH; Y++) {
+    for (let X = 0; X < PW; X++) {
+      const i = (Y * PW + X) * 4;
       if (!d[i + 3]) continue;
-      const n = fbm(x * 0.13, y * 0.13, 7);
-      const fine = hash2(x, y, 3);
+      const x = X / SCALE, y = Y / SCALE;
+      const n = fbm(x * 0.13, y * 0.13, 7) * 0.85 + fbm(x * 0.5, y * 0.5, 17) * 0.15;
+      const fine = hash2(X, Y, 3);
       if (n > 0.66 && fine > 0.25) { d[i + 3] = 0; continue; }
       if (fine > 0.94 && d[i] > 80) { d[i] *= 0.45; d[i + 1] *= 0.4; d[i + 2] *= 0.4; }
       const k = 0.78 + n * 0.4;
@@ -84,6 +90,7 @@ export function paintTitle(fontFamily = 'Rye, Georgia, serif') {
 export function scaleTitle(src, s) {
   const c = document.createElement('canvas');
   c.width = Math.round(src.width * s); c.height = Math.round(src.height * s);
+  c.lw = Math.round(src.lw * s); c.lh = Math.round(src.lh * s);
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(src, 0, 0, c.width, c.height);

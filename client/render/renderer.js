@@ -7,34 +7,46 @@
 // The post pass lights, blooms, grains, vignettes and quantizes to the
 // palette with ordered dithering, then the canvas is upscaled with crisp
 // nearest-neighbour pixels by CSS.
-import { W, H, LAMP } from './layout.js';
+import { W, H, RW, RH, SCALE, LAMP } from './layout.js';
 import { buildLightMaps, LAMP_PAD, LAMP_W } from './lighting.js';
 import { GAMMA_IDX, LEVELS, LEVEL_VALUE, LUT_R, LUT_G, LUT_B, BAYER4 } from './palette.js';
 import { makeCanvas } from './roomPainter.js';
 import { NEON_LETTER_COUNT } from './roomPainter.js';
+import { createGLPost } from './glPost.js';
 
-const BW = W >> 1, BH = H >> 1; // bloom buffer
+const BW = RW >> 2, BH = RH >> 2; // bloom buffer (quarter res)
 
 export class Renderer {
   constructor(displayCanvas, settings) {
     this.display = displayCanvas;
-    this.display.width = W;
-    this.display.height = H;
+    this.display.width = RW;
+    this.display.height = RH;
     this.dctx = displayCanvas.getContext('2d');
     this.settings = settings;
+    this.maps = buildLightMaps();
+    this.grain = new Float32Array(65536);
+    for (let i = 0; i < this.grain.length; i++) this.grain[i] = (Math.random() - 0.5) * 2;
+    // GPU post pass when available (the 2x frame is ~0.5M pixels); the CPU
+    // loop below is the fallback and the reference for what it computes.
+    const forceCpu = settings.gpu === false || (typeof location !== 'undefined' && /[?&]cpu\b/.test(location.search));
+    this.gl = forceCpu ? null : createGLPost(this.maps, this.grain);
+    // Each layer flags itself "used" when a scene asks for its context, so
+    // the post pass can skip layers that stayed empty.
+    const readBack = !this.gl;
     const mk = () => {
       const c = makeCanvas();
-      return { canvas: c, ctx: c.getContext('2d', { willReadFrequently: true }) };
+      return {
+        canvas: c, _ctx: c.getContext('2d', { willReadFrequently: readBack }), used: false,
+        get ctx() { this.used = true; return this._ctx; },
+      };
     };
     this.layers = { albedo: mk(), fg: mk(), emissive: mk(), smoke: mk(), shadow: mk(), overlay: mk() };
-    this.maps = buildLightMaps();
-    this.out = this.dctx.createImageData(W, H);
+    this.layers.albedo.used = true;
+    this.out = this.gl ? null : this.dctx.createImageData(RW, RH);
     this.bloomR = new Float32Array(BW * BH);
     this.bloomG = new Float32Array(BW * BH);
     this.bloomB = new Float32Array(BW * BH);
     this.tmp = new Float32Array(BW * BH);
-    this.grain = new Float32Array(65536);
-    for (let i = 0; i < this.grain.length; i++) this.grain[i] = (Math.random() - 0.5) * 2;
     this.frameNo = 0;
     this.listeners = {};
     this.fx = {
@@ -158,28 +170,58 @@ export class Renderer {
   }
 
   // ------------------------------------------------------------ frame
+  // Layers are RW x RH; their contexts are scaled so scenes draw in layout
+  // units (W x H). Use blit() to copy one full-frame canvas onto another.
   beginFrame() {
     const L = this.layers;
-    L.emissive.ctx.clearRect(0, 0, W, H);
-    L.smoke.ctx.clearRect(0, 0, W, H);
-    L.shadow.ctx.clearRect(0, 0, W, H);
-    L.overlay.ctx.clearRect(0, 0, W, H);
-    L.fg.ctx.clearRect(0, 0, W, H);
+    for (const k of ['emissive', 'smoke', 'shadow', 'overlay', 'fg', 'albedo']) {
+      const c = L[k]._ctx;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      if (k !== 'albedo' && L[k].used) c.clearRect(0, 0, RW, RH);
+      c.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+      L[k].used = false;
+    }
     return L;
   }
 
+  // Pick the faster post pass on this machine. WebGL can be software
+  // emulated (blocklisted GPUs), where the CPU loop wins. Call once a frame.
+  tune(dt) {
+    const T = this._tune ||= { phase: this.gl ? 'warm' : 'done', n: 0, acc: 0, gpu: 0, gl: this.gl };
+    if (T.phase === 'done') return;
+    if (dt > 0.2) return; // tab was hidden / hitch
+    T.n++;
+    if (T.phase === 'warm') { if (T.n >= 45) { T.phase = 'gpu'; T.n = 0; T.acc = 0; } return; }
+    T.acc += dt;
+    if (T.n < 60) return;
+    const avg = T.acc / T.n;
+    if (T.phase === 'gpu') {
+      T.gpu = avg;
+      if (avg < 1 / 50) { T.phase = 'done'; return; }
+      this.gl = null; this.out = this.dctx.createImageData(RW, RH);
+      T.phase = 'cpu'; T.n = 0; T.acc = 0;
+    } else {
+      if (avg > T.gpu * 0.92) { this.gl = T.gl; this.out = null; }
+      T.phase = 'done';
+    }
+  }
+
+  blit(ctx, canvas) { ctx.drawImage(canvas, 0, 0, W, H); }
+
   endFrame() {
+    if (this.gl) return this._endFrameGL();
     const s = this.settings;
     const L = this.layers;
-    const A = L.albedo.ctx.getImageData(0, 0, W, H).data;
-    const E = L.emissive.ctx.getImageData(0, 0, W, H).data;
-    const S = L.smoke.ctx.getImageData(0, 0, W, H).data;
-    const SH = L.shadow.ctx.getImageData(0, 0, W, H).data;
-    const O = L.overlay.ctx.getImageData(0, 0, W, H).data;
+    const A = L.albedo.ctx.getImageData(0, 0, RW, RH).data;
+    // layers nothing drew into this frame are skipped entirely
+    const E = L.emissive.used ? L.emissive._ctx.getImageData(0, 0, RW, RH).data : null;
+    const S = L.smoke.used ? L.smoke._ctx.getImageData(0, 0, RW, RH).data : null;
+    const SH = L.shadow.used ? L.shadow._ctx.getImageData(0, 0, RW, RH).data : null;
+    const O = L.overlay.used ? L.overlay._ctx.getImageData(0, 0, RW, RH).data : null;
     const out = this.out.data;
     const { lamp, neon, stat, tv, win, vig } = this.maps;
     const fx = this.fx;
-    const bloomOn = s.bloom !== false;
+    const bloomOn = s.bloom !== false && !!E;
     if (bloomOn) this._bloom(E);
     const bR = this.bloomR, bG = this.bloomG, bB = this.bloomB;
 
@@ -190,87 +232,108 @@ export class Renderer {
     const gOff = (Math.random() * 60000) | 0;
     const limited = s.limitedPalette !== false;
     const dither = s.dither === false ? 0 : 1;
-    const haze = 0.07;
-    const bloomK = 1.15;
+    const haze = 0.07 * bright;
+    const bloomK = 1.15 * bright;
     const grain = this.grain;
+    const RW4 = RW * 4;
 
-    for (let y = 0, i = 0; y < H; y++) {
-      const lampRow = y * LAMP_W + LAMP_PAD - sway;
-      const by = (y >> 1) * BW;
-      const brow = (y & 3) << 2;
-      for (let x = 0; x < W; x++, i++) {
-        const p = i << 2;
-        const sh = SH[p + 3] * 0.0033; // 0..0.85
-        const lv = lamp[lampRow + x] * li * (1 - sh);
-        const nv = neon[i] * ni;
-        const tvv = tv[i] * ti;
-        const wv = win[i] * wi;
-        const i3 = i * 3;
+    // Lighting is evaluated once per 2x2 block (maps are layout-res);
+    // albedo, smoke, emissive, overlay, grain and dither stay per pixel.
+    for (let ly = 0, li2 = 0; ly < H; ly++) {
+      const lampRow = ly * LAMP_W + LAMP_PAD - sway;
+      const Y0 = ly * 2;
+      const by = (Y0 >> 2) * BW;
+      for (let lx = 0; lx < W; lx++, li2++) {
+        const X0 = lx * 2;
+        const p00 = (Y0 * RW + X0) << 2;
+        const sh = SH ? SH[p00 + 3] * 0.0033 : 0; // 0..0.85
+        const lv = lamp[lampRow + lx] * li * (1 - sh);
+        const nv = neon[li2] * ni;
+        const tvv = tv[li2] * ti;
+        const wv = win[li2] * wi;
+        const i3 = li2 * 3;
         const lr = stat[i3] + lv + nv + tvv * 0.55 + wv * 0.6;
         const lg = stat[i3 + 1] + lv * 0.7 + nv * 0.14 + tvv * 0.7 + wv * 0.75;
         const lb = stat[i3 + 2] + lv * 0.42 + nv * 0.16 + tvv * 0.95 + wv;
-
-        let r = A[p] * lr, g = A[p + 1] * lg, b = A[p + 2] * lb;
-
-        // lit smoke & haze (scatters whatever light reaches it)
-        const sa = S[p + 3] * 0.0039;
-        if (sa > 0) {
-          r += sa * (lr * 150 + 4); g += sa * (lg * 135 + 3); b += sa * (lb * 130 + 4);
-        }
-        r += lv * haze * 60; g += lv * haze * 40; b += lv * haze * 26;
-
-        // emissive + bloom
-        r += E[p]; g += E[p + 1]; b += E[p + 2];
+        // block constants (already scaled by the global fade)
+        const mr = lr * bright, mg = lg * bright, mb = lb * bright;
+        let ar = lv * haze * 60, ag = lv * haze * 40, ab = lv * haze * 26;
         if (bloomOn) {
-          const bi = by + (x >> 1);
-          r += bR[bi] * bloomK; g += bG[bi] * bloomK; b += bB[bi] * bloomK;
+          const bi = by + (X0 >> 2);
+          ar += bR[bi] * bloomK; ag += bG[bi] * bloomK; ab += bB[bi] * bloomK;
         }
+        const sr = (lr * 150 + 4) * bright, sg = (lg * 135 + 3) * bright, sb = (lb * 130 + 4) * bright;
+        const v = vig[li2];
 
-        // global fade applies to the world, not the overlay art
-        r *= bright; g *= bright; b *= bright;
-
-        // overlay (unlit art)
-        const oa = O[p + 3];
-        if (oa) {
-          const t = oa * 0.0039;
-          r = r * (1 - t) + O[p] * t; g = g * (1 - t) + O[p + 1] * t; b = b * (1 - t) + O[p + 2] * t;
+        for (let k = 0; k < 4; k++) {
+          const dx = k & 1, dy = k >> 1;
+          const p = p00 + (dy ? RW4 : 0) + (dx << 2);
+          let r = A[p] * mr + ar, g = A[p + 1] * mg + ag, b = A[p + 2] * mb + ab;
+          if (S) {
+            const sa = S[p + 3] * 0.0039;
+            if (sa > 0) { r += sa * sr; g += sa * sg; b += sa * sb; }
+          }
+          if (E) { r += E[p] * bright; g += E[p + 1] * bright; b += E[p + 2] * bright; }
+          if (O) {
+            const oa = O[p + 3];
+            if (oa) {
+              const t = oa * 0.0039;
+              r = r * (1 - t) + O[p] * t; g = g * (1 - t) + O[p + 1] * t; b = b * (1 - t) + O[p + 2] * t;
+            }
+          }
+          // soft highlight shoulder: keeps detail in brightly lit faces
+          if (r > 170) r = 170 + (r - 170) / (1 + (r - 170) * 0.0105);
+          if (g > 170) g = 170 + (g - 170) / (1 + (g - 170) * 0.0105);
+          if (b > 170) b = 170 + (b - 170) / (1 + (b - 170) * 0.0105);
+          const gr = grain[((p >> 2) + gOff) & 65535] * grainAmt;
+          r = r * v + gr; g = g * v + gr; b = b * v + gr;
+          // quantize: gamma-spaced LUT + ordered dither
+          const bo = BAYER4[((X0 + dx) & 3) + (((Y0 + dy) & 3) << 2)] * dither;
+          let ri = r <= 0 ? 0 : r >= 255 ? 31 : GAMMA_IDX[r | 0];
+          let gi = g <= 0 ? 0 : g >= 255 ? 31 : GAMMA_IDX[g | 0];
+          let bi2 = b <= 0 ? 0 : b >= 255 ? 31 : GAMMA_IDX[b | 0];
+          ri = (ri + bo + 0.5) | 0; gi = (gi + bo + 0.5) | 0; bi2 = (bi2 + bo + 0.5) | 0;
+          if (ri < 0) ri = 0; else if (ri > 31) ri = 31;
+          if (gi < 0) gi = 0; else if (gi > 31) gi = 31;
+          if (bi2 < 0) bi2 = 0; else if (bi2 > 31) bi2 = 31;
+          if (limited) {
+            const idx = (ri * LEVELS + gi) * LEVELS + bi2;
+            out[p] = LUT_R[idx]; out[p + 1] = LUT_G[idx]; out[p + 2] = LUT_B[idx];
+          } else {
+            out[p] = LEVEL_VALUE[ri]; out[p + 1] = LEVEL_VALUE[gi]; out[p + 2] = LEVEL_VALUE[bi2];
+          }
+          out[p + 3] = 255;
         }
-
-        // soft highlight shoulder: keeps detail in brightly lit faces
-        if (r > 170) r = 170 + (r - 170) / (1 + (r - 170) * 0.0105);
-        if (g > 170) g = 170 + (g - 170) / (1 + (g - 170) * 0.0105);
-        if (b > 170) b = 170 + (b - 170) / (1 + (b - 170) * 0.0105);
-
-        // vignette, global brightness, grain
-        const v = vig[i];
-        const gr = grain[(i + gOff) & 65535] * grainAmt;
-        r = r * v + gr; g = g * v + gr; b = b * v + gr;
-
-        // quantize: gamma-spaced LUT + ordered dither
-        const bo = BAYER4[(x & 3) + brow] * dither;
-        let ri = r <= 0 ? 0 : r >= 255 ? 31 : GAMMA_IDX[r | 0];
-        let gi = g <= 0 ? 0 : g >= 255 ? 31 : GAMMA_IDX[g | 0];
-        let bi2 = b <= 0 ? 0 : b >= 255 ? 31 : GAMMA_IDX[b | 0];
-        ri = (ri + bo + 0.5) | 0; gi = (gi + bo + 0.5) | 0; bi2 = (bi2 + bo + 0.5) | 0;
-        if (ri < 0) ri = 0; else if (ri > 31) ri = 31;
-        if (gi < 0) gi = 0; else if (gi > 31) gi = 31;
-        if (bi2 < 0) bi2 = 0; else if (bi2 > 31) bi2 = 31;
-        if (limited) {
-          const idx = (ri * LEVELS + gi) * LEVELS + bi2;
-          out[p] = LUT_R[idx]; out[p + 1] = LUT_G[idx]; out[p + 2] = LUT_B[idx];
-        } else {
-          out[p] = LEVEL_VALUE[ri]; out[p + 1] = LEVEL_VALUE[gi]; out[p + 2] = LEVEL_VALUE[bi2];
-        }
-        out[p + 3] = 255;
       }
     }
     if (fx.shake > 0.02) {
       // camera shake on eliminations: offset the final blit
-      const sx = Math.round((Math.random() - 0.5) * 5 * fx.shake), sy = Math.round((Math.random() - 0.5) * 4 * fx.shake);
-      this.dctx.fillStyle = '#000'; this.dctx.fillRect(0, 0, W, H);
+      const sx = Math.round((Math.random() - 0.5) * 5 * SCALE * fx.shake), sy = Math.round((Math.random() - 0.5) * 4 * SCALE * fx.shake);
+      this.dctx.fillStyle = '#000'; this.dctx.fillRect(0, 0, RW, RH);
       this.dctx.putImageData(this.out, sx, sy);
     } else {
       this.dctx.putImageData(this.out, 0, 0);
+    }
+    this.frameNo++;
+  }
+
+  _endFrameGL() {
+    const s = this.settings, fx = this.fx, bright = fx.brightness;
+    const img = this.gl.render(this.layers, {
+      bloom: s.bloom !== false,
+      limited: s.limitedPalette !== false,
+      li: fx.lamp, ni: fx.neon, ti: fx.tv * 0.6, wi: 0.05 + fx.lightning * 1.6,
+      bright, grainAmt: (s.grain ?? 0.6) * 14, dither: s.dither === false ? 0 : 1,
+      bloomK: 1.15 * bright, haze: 0.07 * bright,
+      sway: Math.round(fx.lampSway), gOff: (Math.random() * 60000) | 0,
+    });
+    const d = this.dctx;
+    if (fx.shake > 0.02) {
+      const sx = Math.round((Math.random() - 0.5) * 5 * SCALE * fx.shake), sy = Math.round((Math.random() - 0.5) * 4 * SCALE * fx.shake);
+      d.fillStyle = '#000'; d.fillRect(0, 0, RW, RH);
+      d.drawImage(img, sx, sy);
+    } else {
+      d.drawImage(img, 0, 0);
     }
     this.frameNo++;
   }
@@ -280,11 +343,12 @@ export class Renderer {
     const R = this.bloomR, G = this.bloomG, B = this.bloomB;
     for (let y = 0; y < BH; y++) {
       for (let x = 0; x < BW; x++) {
-        const p0 = ((y * 2) * W + x * 2) * 4, p1 = p0 + W * 4;
+        // 4x4 block, sampled on a 2x2 grid (plenty for a blur source)
+        const p0 = ((y * 4) * RW + x * 4) * 4, p1 = p0 + RW * 8;
         const i = y * BW + x;
-        R[i] = (E[p0] + E[p0 + 4] + E[p1] + E[p1 + 4]) * 0.25;
-        G[i] = (E[p0 + 1] + E[p0 + 5] + E[p1 + 1] + E[p1 + 5]) * 0.25;
-        B[i] = (E[p0 + 2] + E[p0 + 6] + E[p1 + 2] + E[p1 + 6]) * 0.25;
+        R[i] = (E[p0] + E[p0 + 8] + E[p1] + E[p1 + 8]) * 0.25;
+        G[i] = (E[p0 + 1] + E[p0 + 9] + E[p1 + 1] + E[p1 + 9]) * 0.25;
+        B[i] = (E[p0 + 2] + E[p0 + 10] + E[p1 + 2] + E[p1 + 10]) * 0.25;
       }
     }
     for (const buf of [R, G, B]) {

@@ -2,6 +2,7 @@
 // animations. Driven by table snapshots + events; knows nothing of rules.
 import { POT_POS, MY_CARD_POS, DEALER_POS, seatTableSpot } from '../render/layout.js';
 import { cardSprite, CARD_SIZES } from '../render/cardArt.js';
+import { drawFoldedCard } from '../render/cardFold.js';
 
 const CHIP_COLORS = [['#7a1414', '#c8b898'], ['#1a1a1c', '#9a2020'], ['#c8b898', '#5a1010'], ['#2a3a5a', '#c8b898']];
 const MY_STACK = { x: 296, y: 244 };
@@ -15,6 +16,22 @@ export class TableItemsView {
     this.cards = new Map(); // seat -> { card, revealed, dealT, flipT, faceUp }
     this.flying = []; // chips sliding (payout/ante)
     this.time = 0;
+    this.hand = null; // HandView: while it holds your card, the felt doesn't show it
+  }
+
+  _mine(seat) { return seat === this.seating.meSeat && this.seating.me && this.seating.me.seat === seat; }
+  _inHand(seat) { return this.hand && this._mine(seat) && this.hand.owns(0); }
+
+  // your card has come down out of your hand, face up
+  landMine(card) {
+    const seat = this.seating.meSeat;
+    const c = this.cards.get(seat) || {};
+    this.cards.set(seat, { ...c, card: card || c.card || null, faceUp: true, dealT: 1, flipT: 1, mine: true, slapT: 0 });
+  }
+  // someone across the table lifts a corner
+  onPeek(seat) {
+    const c = this.cards.get(seat);
+    if (c && !this._mine(seat)) c.peekT = 0;
   }
 
   spot(seat, t) {
@@ -67,7 +84,11 @@ export class TableItemsView {
       this.stacks.set(seat, v + (tg - v) * Math.min(1, dt * 3));
     }
     this.pot += (this.potTarget - this.pot) * Math.min(1, dt * 3);
-    for (const c of this.cards.values()) { c.dealT = Math.min(1, c.dealT + dt * 2.6); c.flipT = Math.min(1, c.flipT + dt * 3.5); }
+    for (const c of this.cards.values()) {
+      c.dealT = Math.min(1, c.dealT + dt * 2.6); c.flipT = Math.min(1, c.flipT + dt * 3.5);
+      if (c.peekT != null) { c.peekT += dt; if (c.peekT > PEEK_T) c.peekT = null; }
+      if (c.slapT != null) { c.slapT += dt; if (c.slapT > 0.25) c.slapT = null; }
+    }
     for (const f of this.flying) f.t += dt * 2.2;
     this.flying = this.flying.filter((f) => f.t < 1);
   }
@@ -101,7 +122,7 @@ export class TableItemsView {
   _cardList() {
     const list = [];
     for (const [seat, c] of this.cards) {
-      if (c.dealT <= 0) continue;
+      if (c.dealT <= 0 || this._inHand(seat)) continue;
       const dest = this.spot(seat, 0.42);
       if (!dest) continue;
       const mine = seat === this.seating.meSeat && this.seating.me;
@@ -113,18 +134,29 @@ export class TableItemsView {
       const showFace = (c.faceUp && c.flipT > 0.5) || (mine && c.card && !c.faceUp);
       // in flight the card starts small in the dealer's hand and grows
       const k = c.dealT >= 1 ? 1 : 0.45 + 0.55 * e;
-      list.push({ seat, x, y, size, flip, k, face: showFace ? c.card : null, lift: Math.sin(e * Math.PI) * 6, mine });
+      // a card just slapped down from your hand squashes, then settles
+      const slap = c.slapT != null ? Math.sin(Math.min(1, c.slapT / 0.25) * Math.PI) * 0.06 : 0;
+      list.push({ seat, x, y, size, flip, k: k * (1 + slap), face: showFace ? c.card : null, lift: Math.sin(e * Math.PI) * 6, mine, peek: c.peekT != null ? peekCurve(c.peekT) : 0 });
     }
     return list;
   }
 
   drawOverlay(ctx) {
-    ctx.imageSmoothingEnabled = false;
     for (const k of this._cardList()) {
       const spr = cardSprite(k.face, k.size);
-      const w = Math.max(1, Math.round(spr.width * k.k * k.flip)), h = Math.round(spr.height * k.k);
-      const x = Math.round(k.x - w / 2), y = Math.round(k.y - h / 2);
-      ctx.drawImage(spr, x, y, w, h);
+      const { w: cw, h: ch } = CARD_SIZES[k.size];
+      // sprites are printed at 2x: at rest they land 1:1 on the render
+      const still = k.k >= 1 && k.flip >= 0.999;
+      ctx.imageSmoothingEnabled = !still; ctx.imageSmoothingQuality = 'high';
+      const w = Math.max(0.5, cw * k.k * k.flip), h = ch * k.k;
+      const x = Math.round((k.x - w / 2) * 2) / 2, y = Math.round((k.y - h / 2) * 2) / 2;
+      if (k.peek > 0 && !k.face) {
+        // they bend the near corner up; you glimpse bare stock, never the face
+        ctx.imageSmoothingEnabled = true;
+        ctx.save(); ctx.translate(x, y);
+        drawFoldedCard(ctx, spr, cardSprite('blank', k.size), w, h, { corner: 'bl', depth: 1 + w * 0.42 * k.peek, theta: k.peek * 2.2 });
+        ctx.restore();
+      } else ctx.drawImage(spr, x, y, w, h);
       // sit the card in the room's light: dimmer and warmer away from the
       // lamp pool, but never so dark that the face stops reading
       const dist = Math.min(1, Math.hypot(k.x - 240, (k.y - 200) * 1.6) / 230);
@@ -135,7 +167,16 @@ export class TableItemsView {
       ctx.fillRect(x, y, w, h);
       ctx.restore();
     }
+    ctx.imageSmoothingEnabled = false;
   }
+}
+
+const PEEK_T = 1.9;
+// matches the peeker's gesture: hand arrives, corner up, a look, corner down
+function peekCurve(t) {
+  const k = (a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)));
+  const e = (v) => v * v * (3 - 2 * v);
+  return e(k(0.35, 0.7)) * (1 - e(k(1.45, 1.8)));
 }
 
 function fgShadow(ctx, x, y, w, h, lift) {

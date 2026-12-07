@@ -108,6 +108,36 @@ await test('snapshot hides other players\' unrevealed cards', async () => {
   assert.ok(snapA.awaiting.left > 0 && snapA.awaiting.left <= TABLE.REVEAL_TIMEOUT_MS, 'deadline sent as time left');
 });
 
+await test('peeking: own card only, once, broadcast without the card, bots peek first', async () => {
+  const { e, c, ofType } = table({ isPrivate: true });
+  e.addPlayer({ id: 'a' }); e.addPlayer({ id: 'b' }); e.sit('a', 0); e.sit('b', 1); e.setReady('b', true);
+  assert.equal(e.handle('a', { type: 'peek' }).error, null, 'nothing to peek at in the lobby');
+  e.start('a');
+  for (let i = 0; i < 200 && !e.awaiting; i++) await c.advance(250);
+  assert.equal(e.snapshotFor('a').players.find((p) => p.id === 'a').peeked, false);
+  assert.ok(e.handle('a', { type: 'peek' }).ok, 'peek allowed while holding a card');
+  assert.equal(e.handle('a', { type: 'peek' }).error, null, 'only once');
+  const pk = ofType('peek');
+  assert.equal(pk.length, 1);
+  assert.equal(pk[0].playerId, 'a');
+  assert.equal(pk[0].card, undefined, 'the event never carries the card');
+  const forB = e.snapshotFor('b').players.find((p) => p.id === 'a');
+  assert.equal(forB.peeked, true, 'others see that you looked');
+  assert.deepEqual(forB.card, { hidden: true }, 'but not what');
+  assert.ok(e.handle('a', { type: 'reveal' }).ok);
+  assert.equal(e.handle('a', { type: 'peek' }).error, null, 'no peeking a turned card');
+  // house players look before they turn
+  const { e: e2, c: c2, events: ev2 } = table({ isPrivate: true, allowBots: true });
+  e2.addPlayer({ id: 'h' }); e2.sit('h', 0);
+  assert.ok(e2.addBot(null).player, 'a house player sits down');
+  e2.setReady('h', true);
+  const bot = e2.players.find((p) => p.isBot);
+  for (let i = 0; i < 400 && !ev2.some((x) => x.type === 'reveal' && x.playerId === bot.id); i++) await c2.advance(250);
+  const iPeek = ev2.findIndex((x) => x.type === 'peek' && x.playerId === bot.id);
+  const iRev = ev2.findIndex((x) => x.type === 'reveal' && x.playerId === bot.id);
+  assert.ok(iPeek >= 0 && iRev > iPeek, 'the bot peeked, then turned');
+});
+
 await test('chat is sanitized, length-capped, rate-limited and kept as history', async () => {
   const { e, c } = table();
   e.addPlayer({ id: 'a', username: 'Ada' });

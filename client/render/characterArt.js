@@ -10,6 +10,9 @@
 //
 // o = { t, breath, blink, turn (-1..1), sheet (bool), lean (0..1), tap }
 import { shade, mix, hexToRgb, rgb } from './noise.js';
+import { headArtFor, drawHead as drawFace } from './faces.js';
+import { torsoSprite, handSprite, drawRelief, TORSO_SH } from './bodies.js';
+import { CHARACTERS } from '../../shared/characters.js';
 
 const TAU = Math.PI * 2;
 const BUILD_W = { slim: 17, normal: 20, broad: 25 };
@@ -90,34 +93,15 @@ export function drawCharacterBody(ctx, look, o = {}) {
   const coat = look.coat.color;
   const trim = look.coat.trim || shade(coat, 0.7);
 
-  // --- torso silhouette
-  ctx.beginPath();
-  ctx.moveTo(-W - 2, 6);
-  ctx.lineTo(-W - 1, sh + 11);
-  ctx.quadraticCurveTo(-W - 1, sh + 1, -W + 7, sh - 1);
-  ctx.lineTo(-5, sh - 4);
-  ctx.lineTo(5, sh - 4);
-  ctx.lineTo(W - 7, sh - 1);
-  ctx.quadraticCurveTo(W + 1, sh + 1, W + 1, sh + 11);
-  ctx.lineTo(W + 2, 6);
-  ctx.closePath();
-  ctx.fillStyle = lin(ctx, 0, sh - 4, 0, 6, [[0, shade(coat, 1.35)], [0.35, coat], [1, shade(coat, 0.45)]]);
-  ctx.fill();
-  // side shading (form)
-  ctx.save(); ctx.clip();
-  ctx.fillStyle = rad(ctx, -3, sh + 4, 2, W + 6, [[0, 'rgba(255,230,200,0.10)'], [0.6, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0.45)']]);
-  ctx.fillRect(-W - 3, sh - 6, 2 * W + 6, 16 - sh);
-  // arm seams
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.fillRect(-W + 4, sh + 5, 1, 12 - sh); ctx.fillRect(W - 5, sh + 5, 1, 12 - sh);
+  // --- torso, arms and neck: a cached relief sprite, squashed/stretched to
+  // follow breathing, leaning and shrugging (its bottom stays on the rim)
+  const id = look.id || guessId(look);
+  const spr = torsoSprite(id, look);
+  const k = (6 - sh) / (6 - TORSO_SH);
+  ctx.save();
+  ctx.translate(hp.x * 0.25, 6); ctx.scale(1 + (k - 1) * 0.3, k); ctx.translate(0, -6);
+  drawRelief(ctx, spr);
   ctx.restore();
-
-  drawGarment(ctx, look, W, sh, hp);
-
-  // --- neck
-  const skin = look.skin;
-  ctx.fillStyle = lin(ctx, 0, sh - 10, 0, sh - 2, [[0, shade(skin, 0.55)], [1, shade(skin, 0.8)]]);
-  ctx.fillRect(hp.x - 4, sh - 11, 8, 8);
   drawNeckwear(ctx, look, sh, hp);
 
   // --- head
@@ -249,116 +233,26 @@ function drawNeckwear(ctx, look, sh, hp) {
 
 function drawHead(ctx, look, o, hp) {
   const { x: hx, y: hy } = hp;
-  const skin = look.skin;
   const f = look.face || {};
   const turn = o.turn || 0;
   const broad = look.build === 'broad';
   const rx = broad ? 9 : 8, ry = 10.2;
+  const art = headArtFor(look.id || look._id || guessId(look), look);
 
-  // hair behind head (long styles)
-  const hair = look.hair || { style: 'none' };
-  if (hair.style === 'long') {
-    ctx.fillStyle = hair.color;
-    ctx.beginPath(); ctx.moveTo(hx - rx - 1, hy - 4); ctx.lineTo(hx - rx - 2, hy + 14); ctx.lineTo(hx + rx + 2, hy + 14); ctx.lineTo(hx + rx + 1, hy - 4); ctx.closePath(); ctx.fill();
-  }
-  if (hair.style === 'bun' || hair.style === 'greybun') {
-    ctx.fillStyle = hair.color;
-    ellipse(ctx, hx - turn * 2, hy - ry - 1.5, 4.5, 3.5); ctx.fill();
-  }
-
-  // ears
-  ctx.fillStyle = shade(skin, 0.7);
-  ellipse(ctx, hx - rx + 0.5 - turn * 0.8, hy + 0.5, 1.6, 2.6); ctx.fill();
-  ellipse(ctx, hx + rx - 0.5 - turn * 0.8, hy + 0.5, 1.6, 2.6); ctx.fill();
-
-  // skull / face
-  ctx.beginPath();
-  ctx.moveTo(hx - rx, hy - 2);
-  ctx.bezierCurveTo(hx - rx, hy - ry - 2, hx + rx, hy - ry - 2, hx + rx, hy - 2);
-  ctx.bezierCurveTo(hx + rx, hy + 5, hx + rx * 0.55, hy + ry, hx, hy + ry);
-  ctx.bezierCurveTo(hx - rx * 0.55, hy + ry, hx - rx, hy + 5, hx - rx, hy - 2);
-  ctx.closePath();
-  ctx.fillStyle = rad(ctx, hx - 2 + turn * 2, hy - 5, 1, ry + 5, [[0, shade(skin, 1.15)], [0.55, skin], [1, shade(skin, 0.55)]]);
-  ctx.fill();
-  ctx.save(); ctx.clip();
-  // under-jaw and cheek shadows (top light)
-  ctx.fillStyle = 'rgba(30,10,8,0.28)';
-  ellipse(ctx, hx - 4.5 + turn, hy + 3.5, 2.5, 3.5); ctx.fill();
-  ellipse(ctx, hx + 4.5 + turn, hy + 3.5, 2.5, 3.5); ctx.fill();
-  ctx.fillStyle = 'rgba(20,6,4,0.35)';
-  ctx.fillRect(hx - rx, hy + ry - 2, rx * 2, 3);
-  if (f.beard === 'stubble') {
-    ctx.fillStyle = 'rgba(30,22,18,0.45)';
-    ctx.beginPath(); ctx.moveTo(hx - rx, hy + 1); ctx.quadraticCurveTo(hx, hy + 2.5, hx + rx, hy + 1); ctx.lineTo(hx + rx, hy + ry); ctx.lineTo(hx - rx, hy + ry); ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    for (let i = 0; i < 18; i++) ctx.fillRect(hx - 6 + ((i * 37) % 12), hy + 3 + ((i * 17) % 6), 0.6, 0.6);
-  }
-  if (f.wrinkles) {
-    ctx.fillStyle = 'rgba(40,20,14,0.35)';
-    ctx.fillRect(hx - 4, hy - 6, 8, 0.5); ctx.fillRect(hx - 3, hy - 7.5, 6, 0.5);
-    ctx.fillRect(hx - 5 + turn, hy + 3, 0.6, 3); ctx.fillRect(hx + 4.4 + turn, hy + 3, 0.6, 3);
-  }
-  if (f.freckles) {
-    ctx.fillStyle = 'rgba(120,60,30,0.6)';
-    for (const [dx, dy] of [[-4, 1], [-3, 2], [-5, 2.5], [3, 1], [4, 2], [5, 1.5], [-1.5, 1.5], [1.5, 1.8]]) ctx.fillRect(hx + dx + turn, hy + dy, 0.6, 0.6);
-  }
+  // the detailed head: cached relief sprite + live eyes, lids and mouth
+  ctx.save();
+  ctx.translate(hx, hy);
+  if (o.tilt) ctx.rotate(o.tilt);
+  drawFace(ctx, art, {
+    turn, t: o.t || 0, sync: !!o.sync,
+    blinkK: o.blinkK != null ? o.blinkK : (o.blink ? 1 : 0),
+    gaze: o.gaze || { x: 0, y: 0 }, mouth: o.mouth || 0, twitch: o.twitch || 0,
+  });
   ctx.restore();
 
-  // eyes
   const ex = 3.2, ey = hy - 1;
   const eyeX = (side) => hx + side * ex + turn * 1.6;
-  const blink = o.blink;
-  for (const side of [-1, 1]) {
-    const cx = eyeX(side);
-    // socket shadow
-    ctx.fillStyle = 'rgba(40,14,10,0.45)';
-    ellipse(ctx, cx, ey - 0.3, 2.4, 1.8); ctx.fill();
-    if (f.shadowEyes) continue;
-    if (f.mask && side === 1) continue;
-    if (blink) {
-      ctx.fillStyle = shade(skin, 0.5); ctx.fillRect(cx - 1.5, ey, 3, 0.7);
-    } else {
-      const white = f.cataract && side === -1 ? '#c8d4d8' : '#b8ad9c';
-      ctx.fillStyle = white; ellipse(ctx, cx, ey, 1.5, 0.9); ctx.fill();
-      if (!(f.cataract && side === -1)) {
-        ctx.fillStyle = '#1a0e0a'; ctx.fillRect(cx - 0.55 + turn * 0.5, ey - 0.7, 1.1, 1.4);
-      } else {
-        ctx.fillStyle = 'rgba(220,235,240,0.9)'; ctx.fillRect(cx - 0.5, ey - 0.5, 1, 1);
-      }
-      if (f.eyeBags) { ctx.fillStyle = 'rgba(60,30,40,0.45)'; ctx.fillRect(cx - 1.5, ey + 1.2, 3, 0.7); }
-    }
-  }
-  // brows
-  const brow = f.brows || 'normal';
-  if (brow !== 'none') {
-    const bc = look.hair && look.hair.style !== 'bald' ? shade(look.hair.color, 0.8) : shade(skin, 0.45);
-    ctx.fillStyle = bc;
-    for (const side of [-1, 1]) {
-      const cx = eyeX(side);
-      const thick = brow === 'heavy' ? 1.3 : brow === 'thin' ? 0.55 : 0.85;
-      ctx.save(); ctx.translate(cx, ey - 2.6);
-      const tilt = brow === 'worried' ? side * 0.35 : brow === 'heavy' ? -side * 0.18 : 0;
-      ctx.rotate(tilt);
-      ctx.fillRect(-1.8, -thick / 2, 3.6, thick);
-      ctx.restore();
-    }
-  }
-  // nose
-  const nx = hx + turn * 2.4;
-  ctx.fillStyle = 'rgba(40,14,10,0.45)';
-  ctx.fillRect(nx + (turn >= 0 ? 0.6 : -1.2), hy - 0.5, 0.7, 3.5);
-  ctx.fillRect(nx - 1.2, hy + 3, 2.4, 0.8);
-  ctx.fillStyle = shade(skin, 1.25);
-  ctx.fillRect(nx - 0.3, hy + 1.6, 0.8, 0.8);
-  // mouth
   const mx = hx + turn * 1.8, my = hy + 5.6;
-  if (f.lipstick) {
-    ctx.fillStyle = f.lipstick; ctx.fillRect(mx - 2, my - 0.5, 4, 1.5);
-    ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(mx - 2, my + 0.2, 4, 0.4);
-  } else {
-    ctx.fillStyle = 'rgba(50,16,12,0.8)'; ctx.fillRect(mx - 2, my, 4, 0.75);
-    ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fillRect(mx - 1.2, my + 1.4, 2.4, 0.6);
-  }
   if (f.mustache) {
     ctx.fillStyle = look.hair ? look.hair.color : '#2a1a10';
     ctx.beginPath();
@@ -368,53 +262,48 @@ function drawHead(ctx, look, o, hp) {
     ctx.quadraticCurveTo(mx + 3, my - 0.4, mx + 4.5, my - 2.6);
     ctx.quadraticCurveTo(mx + 3, my - 2, mx, my - 1.2);
     ctx.fill();
-  }
-  if (f.scar) {
-    ctx.strokeStyle = 'rgba(200,120,110,0.85)'; ctx.lineWidth = 0.6;
-    ctx.beginPath(); ctx.moveTo(eyeX(-1) - 1.5, ey - 4); ctx.lineTo(eyeX(-1) + 1.5, ey + 4); ctx.stroke();
-  }
-  if (f.sweat) {
-    ctx.fillStyle = 'rgba(230,240,255,0.7)';
-    ctx.fillRect(hx + 5.5, hy - 4, 0.8, 1.4); ctx.fillRect(hx - 6, hy - 1, 0.7, 1.2);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(mx - 3, my - 1.9, 2, 0.3);
   }
   if (f.monocle) {
-    ctx.strokeStyle = '#c8a050'; ctx.lineWidth = 0.6;
-    ellipse(ctx, eyeX(1), ey, 2.2, 2.2); ctx.stroke();
+    ctx.strokeStyle = '#c8a050'; ctx.lineWidth = 0.45;
+    ellipse(ctx, eyeX(1), ey, 2.2, 2.1); ctx.stroke();
+    ctx.fillStyle = 'rgba(200,220,230,0.12)'; ellipse(ctx, eyeX(1), ey, 2.1, 2); ctx.fill();
+    ctx.lineWidth = 0.3;
     ctx.beginPath(); ctx.moveTo(eyeX(1) + 1.5, ey + 1.8); ctx.quadraticCurveTo(eyeX(1) + 4, ey + 8, eyeX(1) + 2, sh2(hy)); ctx.stroke();
   }
   if (f.bandage) {
-    ctx.fillStyle = '#d8d0c0';
-    ctx.beginPath(); ctx.moveTo(hx - rx - 0.5, hy - 5.5); ctx.lineTo(hx + rx + 0.5, hy - 7.5); ctx.lineTo(hx + rx + 0.5, hy - 4.5); ctx.lineTo(hx - rx - 0.5, hy - 2.8); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(hx - rx, hy - 4.6, rx * 2, 0.5);
-    ctx.fillStyle = '#8a1410'; ellipse(ctx, hx + 4, hy - 5.8, 1.6, 1.1); ctx.fill();
-  }
-  if (f.mask) {
-    // porcelain half-mask on the right side of the face
-    ctx.beginPath();
-    ctx.moveTo(hx + turn - 0.5, hy - 9.5);
-    ctx.bezierCurveTo(hx + rx + 1, hy - 10, hx + rx + 1.2, hy + 2, hx + rx - 1, hy + 6);
-    ctx.lineTo(hx + turn - 0.5, hy + 8);
-    ctx.closePath();
-    ctx.fillStyle = rad(ctx, hx + 3, hy - 4, 0.5, 10, [[0, '#f4efe6'], [0.7, '#cfc8bc'], [1, '#8a8478']]);
-    ctx.fill();
-    ctx.fillStyle = '#0a0606'; ellipse(ctx, eyeX(1), ey, 1.6, 1.1); ctx.fill();
-    ctx.strokeStyle = 'rgba(40,30,30,0.7)'; ctx.lineWidth = 0.5;
-    ctx.beginPath(); ctx.moveTo(hx + 5, hy - 9); ctx.lineTo(hx + 4, hy - 5); ctx.lineTo(hx + 6, hy - 3); ctx.lineTo(hx + 5, hy + 1); ctx.stroke();
-    ctx.fillStyle = 'rgba(120,10,10,0.8)'; ctx.fillRect(eyeX(1) - 0.3, ey + 1, 0.6, 3); // painted tear
+    // a filthy head bandage, blood seeping through
+    ctx.fillStyle = '#cfc6b2';
+    ctx.beginPath(); ctx.moveTo(hx - rx - 0.5, hy - 6); ctx.lineTo(hx + rx + 0.5, hy - 8.3); ctx.lineTo(hx + rx + 0.5, hy - 5.2); ctx.lineTo(hx - rx - 0.5, hy - 3.2); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(60,40,20,0.25)';
+    for (let i = 0; i < 5; i++) ctx.fillRect(hx - rx + i * 3.4, hy - 6.2 - i * 0.45, 0.4, 2.8);
+    ctx.fillStyle = 'rgba(90,70,40,0.3)'; ctx.fillRect(hx - rx, hy - 4.4, rx * 2, 0.4);
+    ctx.fillStyle = '#6a0c0a'; ellipse(ctx, hx + 4, hy - 6.4, 1.7, 1.1, -0.2); ctx.fill();
+    ctx.fillStyle = '#a0201a'; ellipse(ctx, hx + 3.7, hy - 6.5, 0.9, 0.6); ctx.fill();
   }
 
-  drawHair(ctx, look, hx, hy, rx, ry, turn);
   drawHat(ctx, look, hx, hy, rx, ry, turn);
 
   if (look.accessory === 'toothpick') {
-    ctx.strokeStyle = '#c8b080'; ctx.lineWidth = 0.6;
+    ctx.strokeStyle = '#c8b080'; ctx.lineWidth = 0.5;
     ctx.beginPath(); ctx.moveTo(mx + 1.5, my + 0.3); ctx.lineTo(mx + 5, my + 1.6); ctx.stroke();
   }
   if (look.smokes) {
     const sp = cigarettePoints(look, o, hp);
-    ctx.strokeStyle = '#e8e0d0'; ctx.lineWidth = 0.9;
+    ctx.strokeStyle = '#e8e0d0'; ctx.lineWidth = 0.8;
     ctx.beginPath(); ctx.moveTo(sp.x0, sp.y0); ctx.lineTo(sp.x1, sp.y1); ctx.stroke();
+    ctx.strokeStyle = '#b08a50'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(sp.x0, sp.y0); ctx.lineTo(sp.x0 + (sp.x1 - sp.x0) * 0.25, sp.y0 + (sp.y1 - sp.y0) * 0.25); ctx.stroke();
+    ctx.fillStyle = '#3a3430'; ctx.fillRect(sp.x1 - 0.4, sp.y1 - 0.4, 0.8, 0.8);
   }
+}
+const ID_BY_LOOK = new Map();
+function guessId(look) {
+  if (ID_BY_LOOK.has(look)) return ID_BY_LOOK.get(look);
+  const c = CHARACTERS.find((ch) => ch.look === look);
+  const id = c ? c.id : 'gent';
+  ID_BY_LOOK.set(look, id);
+  return id;
 }
 function sh2(hy) { return hy + 14; }
 
@@ -492,10 +381,18 @@ function drawHat(ctx, look, hx, hy, rx, ry, turn) {
     ctx.fillStyle = shade(c, 1.4);
     ctx.fillRect(hx - 4.5 - turn, hy - ry - 2.5, 9, 4);
     ctx.fillStyle = '#3a0a10'; ctx.fillRect(hx + 2 - turn, hy - ry - 3.5, 3, 2); // little rosette
-    ctx.fillStyle = 'rgba(8,4,8,0.55)';
+    // fine black net: the face shows through it
+    ctx.fillStyle = 'rgba(8,4,8,0.22)';
     ctx.beginPath(); ctx.moveTo(hx - rx - 0.5, hy - ry + 1); ctx.lineTo(hx + rx + 0.5, hy - ry + 1); ctx.lineTo(hx + rx + 0.5, hy + 2); ctx.quadraticCurveTo(hx, hy + 3, hx - rx - 0.5, hy + 2); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    for (let yy = hy - ry + 2; yy < hy + 2; yy += 1.5) ctx.fillRect(hx - rx, yy, 2 * rx, 0.35);
+    ctx.save(); ctx.clip();
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 0.14;
+    for (let k = -14; k <= 14; k += 1.1) {
+      ctx.beginPath(); ctx.moveTo(hx + k, hy - ry); ctx.lineTo(hx + k + 12, hy + 3); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(hx + k, hy - ry); ctx.lineTo(hx + k - 12, hy + 3); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; // a few chenille dots
+    for (const [dx, dy] of [[-4, -6], [3, -4], [-1, -1], [5, 0], [-6, -2]]) ctx.fillRect(hx + dx, hy + dy, 0.5, 0.5);
+    ctx.restore();
   }
 }
 
@@ -522,7 +419,9 @@ export function drawCharacterHands(ctx, look, o = {}) {
   const tap = o.tap ? Math.max(0, Math.sin((o.t || 0) * 14)) * 0.8 : 0;
   for (const side of [-1, 1]) {
     const sx = side * (W - 4), sy = -2;
-    const hx = side * (7 + (o.handSpread || 0)), hy = 9 + (o.handFwd || 0) - (side === 1 ? (o.knock || 0) : 0);
+    // reachR: the right hand (screen left, as they face you) goes to the card
+    const reach = side === -1 ? (o.reachR || 0) : 0;
+    const hx = side * (7 + (o.handSpread || 0)) + reach * 3.5, hy = 9 + (o.handFwd || 0) - (side === 1 ? (o.knock || 0) : 0) + reach * 5;
     // forearm
     ctx.beginPath();
     ctx.moveTo(sx - side * 4, sy); ctx.lineTo(sx + side * 3, sy + 1);
@@ -539,15 +438,14 @@ export function drawCharacterHands(ctx, look, o = {}) {
       for (let i = 0; i < 6; i++) ctx.fillRect(sx + (hx - sx) * (i / 6) - 1, sy + (hy - sy) * (i / 6), 0.6, 0.6);
       ctx.fillStyle = look.shirt; ctx.fillRect(sx - 3, sy - 1, 6, 2);
     }
-    // hand
-    const skin = look.skin;
-    ctx.fillStyle = rad(ctx, hx - 1, hy - 1, 0.3, 4, [[0, shade(skin, 1.2)], [1, shade(skin, 0.7)]]);
-    ellipse(ctx, hx, hy + (side === 1 ? -tap : 0), 3.3, 2.1, side * 0.3); ctx.fill();
-    ctx.fillStyle = 'rgba(40,14,10,0.4)';
-    for (let k = 0; k < 3; k++) ctx.fillRect(hx - side * 1 + side * k * 1.1 - 0.3, hy + 0.6 + (side === 1 ? -tap : 0), 0.5, 1.2);
-    if (look.id === 'widow' || look.face?.lipstick) {
-      ctx.fillStyle = '#c8b060'; ctx.fillRect(hx + side * 0.5, hy - 0.5, 0.8, 0.8); // ring
-    }
+    // hand: detailed relief sprite, fingers toward the felt's centre
+    const hs = handSprite(look.id || guessId(look), look, side);
+    ctx.save();
+    ctx.translate(hx, hy + 1.2 + (side === 1 ? -tap : 0));
+    ctx.rotate(-side * 0.35);
+    ctx.scale(1.08, 0.95);
+    drawRelief(ctx, hs);
+    ctx.restore();
   }
 }
 
