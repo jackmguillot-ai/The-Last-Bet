@@ -41,6 +41,10 @@ async function open(ctx, name, hash = '') {
   await page.waitForFunction(() => window.__lastbet && window.__lastbet.ready, null, { timeout: 180000 });
   await page.keyboard.press('Space');
   await page.waitForFunction(() => window.__lastbet.app.mode === 'menu' && window.__lastbet.network.transport, null, { timeout: 60000 });
+  // let the 3D cast finish loading first: on software GL its shader compiles
+  // and mesh uploads hold the page for seconds at a time
+  await page.waitForFunction(() => window.__lastbet.room.building === 0, null, { timeout: 600000 });
+  await sleep(1500);
   return page;
 }
 const st = (page) => page.evaluate(() => {
@@ -49,9 +53,9 @@ const st = (page) => page.evaluate(() => {
 });
 async function play(page) {
   await page.click('.menu-item[data-action="play"]');
-  await page.waitForFunction(() => window.__lastbet.session.state && window.__lastbet.app.mode === 'table' && !window.__lastbet.app.transitioning, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__lastbet.session.state && window.__lastbet.app.mode === 'table' && !window.__lastbet.app.transitioning, null, { timeout: 60000 });
 }
-async function until(page, fn, arg, timeout = 8000) {
+async function until(page, fn, arg, timeout = 30000) {
   try { await page.waitForFunction(fn, arg, { timeout }); return true; } catch { return false; }
 }
 const meOf = (s) => s && s.players.find((p) => p.id === s.meId);
@@ -61,6 +65,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   // the game is 3D (WebGL): headless Chromium needs its software GL enabled
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const ctx = await browser.newContext();
+  ctx.setDefaultTimeout(120000);
   await route(ctx);
 
   console.log('\n[1] three tabs join the same table through the Arka kit');
@@ -238,6 +243,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
 
   console.log('\n[10] #public: matchmaking rules');
   const ctx2 = await browser.newContext();
+  ctx2.setDefaultTimeout(120000);
   await route(ctx2);
   const P = await open(ctx2, 'P', '#public');
   await sleep(1500);
