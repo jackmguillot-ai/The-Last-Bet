@@ -221,7 +221,7 @@ export class Hand3D {
       m.setFace(P.face ? c.card : null);
       // the underside carries the face (mirrored, as printed on the far side)
       const under = mirrored(cardTexture(c.card || 'blank'));
-      if (m.back.material.map !== under) { m.back.material.map = under; m.back.material.needsUpdate = true; }
+      if (m.back.material.map !== under) { m.back.material.map = m.back.material.emissiveMap = under; m.back.material.needsUpdate = true; }
       // the peek: the near right corner folds up toward you
       const tremble = c.peek && c.peek.t > PEEK.reach + PEEK.lift && c.peek.t < PEEK_END - PEEK.drop ? Math.sin(this.time * 23) * 0.025 + Math.sin(this.time * 7.3) * 0.03 : 0;
       const pk = P.peekK || 0;

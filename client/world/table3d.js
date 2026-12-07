@@ -40,7 +40,14 @@ export class CardMesh {
     this.back = new THREE.Mesh(this.geo, new THREE.MeshStandardMaterial({ map: cardTexture(null), roughness: 0.55, alphaTest: 0.5, side: THREE.BackSide }));
     // the back face is seen from below: mirror its texture so it reads
     this.back.material.map = cardTexture(null);
-    for (const m of [this.front, this.back]) { m.castShadow = true; m.receiveShadow = true; this.group.add(m); }
+    for (const m of [this.front, this.back]) {
+      m.castShadow = true; m.receiveShadow = true; this.group.add(m);
+      // card stock is pale and catches stray light: a touch of self-light
+      // keeps a card's design readable out of the lamp's pool
+      m.material.emissive = new THREE.Color(0xffffff);
+      m.material.emissiveIntensity = 0.16;
+      m.material.emissiveMap = m.material.map;
+    }
     this.card = undefined;
     this.bent = 0;
   }
@@ -48,7 +55,7 @@ export class CardMesh {
   setFace(card) {
     if (card === this.card) return;
     this.card = card;
-    this.front.material.map = cardTexture(card);
+    this.front.material.map = this.front.material.emissiveMap = cardTexture(card);
     this.front.material.needsUpdate = true;
   }
   // bend the corner at local (sx * w/2, sz * h/2) up by angle theta along a
