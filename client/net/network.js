@@ -13,6 +13,7 @@ import { MSG, TABLE } from '../../shared/constants.js';
 import { TableEngine } from '../../shared/tableEngine.js';
 import { createRng, makeId } from '../../shared/rng.js';
 import { ArkaTransport } from './arkaTransport.js';
+import { cleanMoney } from '../../shared/bots.js';
 
 // ---------------------------------------------------------------- local
 export class LocalTransport extends Emitter {
@@ -33,6 +34,10 @@ export class LocalTransport extends Emitter {
     return true;
   }
   _deliver(msg) { this.emit('message', msg); }
+  // offline, the only soul online is you
+  publishMoney({ money, name, characterId }) {
+    this._deliver({ t: MSG.LEADERBOARD, scope: 'offline', entries: [{ id: this.playerId, name: name || 'You', money: cleanMoney(money), characterId, me: true }] });
+  }
   _openTable({ isPrivate, seats }) {
     this._closeTable();
     const engine = new TableEngine({
@@ -104,6 +109,8 @@ export class WsTransport extends Emitter {
       };
     });
   }
+  // the server lists everyone connected to it, richest first
+  publishMoney({ money }) { this.send({ t: MSG.MONEY, money: cleanMoney(money) }); }
   send(msg) {
     // a per-tab key lets a reconnect (or a reload) reclaim the same chair
     if (msg.t === MSG.HELLO) msg = { ...msg, key: tabKey() };
@@ -112,6 +119,7 @@ export class WsTransport extends Emitter {
 }
 
 // ---------------------------------------------------------------- facade
+const ARKA_BOARD = 'money';
 function arkaKit() { return typeof window !== 'undefined' && window.Arka && window.Arka.kit ? window.Arka : null; }
 
 export class Network extends Emitter {
@@ -121,6 +129,8 @@ export class Network extends Emitter {
     this.mode = 'offline';      // 'arka' | 'arka-test' | 'server' | 'offline'
     this.presence = { online: 1 };
     this.notice = '';
+    this.leaderboard = { entries: [], scope: 'offline' }; // online players, richest first
+    this.myMoney = null;        // what we last published: re-sent if the transport changes
   }
   get caps() { return this.transport ? this.transport.caps : { kind: 'offline', inGameRooms: true }; }
   get online() { return this.mode !== 'offline'; }
@@ -161,10 +171,41 @@ export class Network extends Emitter {
     this.transport = t;
     this.mode = mode;
     t.on('message', (msg) => {
+      if (t !== this.transport) return;
       if (msg.t === MSG.PRESENCE) { this.presence = msg; this.emit('presence', msg); }
+      if (msg.t === MSG.LEADERBOARD) { this._setBoard(msg); return; }
       this.emit('message', msg);
     });
+    if (this.myMoney) queueMicrotask(() => this.publishMoney(this.myMoney, true));
     return mode;
+  }
+  _setBoard(msg) {
+    const entries = (msg.entries || []).map((e) => ({ ...e, money: cleanMoney(e.money) }))
+      .sort((a, b) => b.money - a.money || String(a.name).localeCompare(String(b.name)));
+    this.leaderboard = { entries, scope: msg.scope || this.mode };
+    this.emit('leaderboard', this.leaderboard);
+  }
+  // Your money, for the online leaderboard: { money, name, characterId }.
+  publishMoney(entry, force = false) {
+    const prev = this.myMoney;
+    this.myMoney = { ...entry };
+    if (!force && prev && prev.money === entry.money && prev.name === entry.name && prev.characterId === entry.characterId) return;
+    if (this.transport && this.transport.publishMoney) this.transport.publishMoney(this.myMoney);
+  }
+  // ---- Arka's own leaderboard: the richest anyone has ever been here
+  get hasArkaBoard() { const A = arkaKit(); return !!(A && A.leaderboard && (this.mode === 'arka' || this.mode === 'arka-test')); }
+  submitRichest(money) {
+    const A = arkaKit();
+    if (!this.hasArkaBoard) return;
+    const v = cleanMoney(money);
+    if (v <= (this._submitted || 0)) return;
+    this._submitted = v;
+    try { Promise.resolve(A.leaderboard.submit(v, { board: ARKA_BOARD })).catch(() => { this._submitted = 0; }); } catch { this._submitted = 0; }
+  }
+  async richestEver(limit = 10) {
+    const A = arkaKit();
+    if (!this.hasArkaBoard) return null;
+    try { return await A.leaderboard.top({ board: ARKA_BOARD, limit }); } catch { return null; }
   }
   send(t, data = {}) { this.transport && this.transport.send({ t, ...data }); }
   // Arka's own invite window (only on Arka).

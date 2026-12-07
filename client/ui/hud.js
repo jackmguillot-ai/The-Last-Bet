@@ -17,8 +17,8 @@ const MOVE_LABEL = { sb: 'SMALL BLIND', bb: 'BIG BLIND', check: 'CHECK', call: '
 const cardTag = (c, cls = '') => h('span', { class: 'card-tag ' + cls + (/[♥♦]/.test(cardLabel(c)) ? ' red' : '') }, cardLabel(c));
 
 export class TableHUD {
-  constructor({ ui, session, seating, network, onLeave, onSettings }) {
-    Object.assign(this, { ui, session, seating, network, onLeave, onSettings });
+  constructor({ ui, session, seating, network, onLeave, onSettings, onRank }) {
+    Object.assign(this, { ui, session, seating, network, onLeave, onSettings, onRank });
     this.el = $('#hud');
     this.plates = $('#plates');
     this.myPlate = $('#my-plate');
@@ -51,6 +51,8 @@ export class TableHUD {
     this._payLines = [];
 
     $('#hud-menu').addEventListener('click', () => this.togglePause());
+    this.rankBtn = $('#hud-rank');
+    this.rankBtn.addEventListener('click', (e) => { e.stopPropagation(); this.onRank && this.onRank(); });
     this.pause.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pause]');
       if (!b) { if (e.target === this.pause) this.togglePause(false); return; }
@@ -121,6 +123,12 @@ export class TableHUD {
   togglePause(force) {
     const show = force ?? this.pause.classList.contains('hidden');
     this.pause.classList.toggle('hidden', !show);
+  }
+  // the leaderboard button shows where you stand among those online
+  setRank(lb) {
+    const list = (lb && lb.entries) || [];
+    const i = list.findIndex((e) => e.me);
+    this.rankBtn.textContent = i >= 0 && list.length > 1 ? `♛ ${i + 1} OF ${list.length}` : '♛ RANK';
   }
   get paused() { return !this.pause.classList.contains('hidden'); }
   focusChat() { this.chatInput.focus(); }
@@ -423,7 +431,7 @@ export class TableHUD {
       h('div', { class: 'pn' }, me.username + (isHost ? ' ◆ HOST' : '')),
       h('div', { class: 'pb' }, pb + (!pk && me.card && !me.card.hidden && (me.peeked || me.revealed) ? '  ·  ' + cardLabel(me.card) : '')),
       h('div', { class: `ps st-${me.status}` + (pk ? ' hand-st' : '') }, st)),
-      hole.length ? h('div', { class: 'my-cards' + (seat.folded ? ' folded' : '') }, hole.map((c) => cardTag(c, 'big'))) : null);
+      ...(hole.length ? [h('div', { class: 'my-cards' + (seat.folded ? ' folded' : '') }, hole.map((c) => cardTag(c, 'big')))] : []));
     this.myPlate.onclick = (e) => { e.stopPropagation(); this.showCard(me, 60, 200); };
   }
 
@@ -807,14 +815,16 @@ export class TableHUD {
     return false;
   }
 
-  showResults({ won, place, players, rounds, balance }) {
+  showResults({ won, place, players, rounds, balance, stake }) {
     const R = this.results;
     R.innerHTML = '';
     R.append(
       h('div', { class: 'big' + (won ? ' win' : '') }, won ? 'YOU WALK OUT' : 'SETTLED'),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Finish'), h('span', { class: 'value' }, `${ordinal(place || players)} of ${players}`)),
       h('div', { class: 'row' }, h('span', { class: 'label' }, this.state && this.state.game === 'holdem' ? 'Hands survived' : 'Rounds survived'), h('span', { class: 'value' }, String(rounds))),
-      h('div', { class: 'row' }, h('span', { class: 'label' }, 'Leaving with'), h('span', { class: 'value' }, won ? money(balance) : 'nothing')),
+      h('div', { class: 'row' }, h('span', { class: 'label' }, won ? 'You keep' : 'You lost'), h('span', { class: 'value' + (won ? ' money' : ' st-eliminated') }, won ? money(balance) : money(stake || 0))),
+      h('div', { class: 'row' }, h('span', { class: 'label' }, 'Money saved'), h('span', { class: 'value money' }, money(won ? balance : TABLE.STARTING_BALANCE))),
+      h('div', { class: 'small-text muted', style: { textAlign: 'center' } }, won ? 'Saved. It comes with you to the next table.' : `The house stakes you ${money(TABLE.STARTING_BALANCE)} again.`),
       h('div', { class: 'btn-row', style: { justifyContent: 'center', marginTop: '6px' } },
         h('button', { class: 'btn primary', onclick: () => { R.classList.add('hidden'); this._rematchNow(); } }, 'ANOTHER NIGHT'),
         h('button', { class: 'btn danger', onclick: () => { R.classList.add('hidden'); this.onLeave(); } }, 'LEAVE')),

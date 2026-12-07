@@ -9,7 +9,7 @@ import { acceptUpgrade } from './ws.js';
 import { TableEngine } from '../shared/tableEngine.js';
 import { MSG, TABLE, PHASE, VERSION } from '../shared/constants.js';
 import { createRng, makeId, makeTableCode } from '../shared/rng.js';
-import { sanitizeProfile } from '../shared/bots.js';
+import { sanitizeProfile, cleanMoney } from '../shared/bots.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 8080;
@@ -60,7 +60,7 @@ function createTable({ isPrivate, seats }) {
     autoStart: true,          // starts when every seated player is ready
     allowBots: isPrivate,     // only a private host may invite labelled HOUSE players
     onEvent: (e) => broadcast(engine, { t: MSG.EVENT, e }),
-    onState: () => { sendStates(engine); if (!engine.humans().length) destroyTable(engine); },
+    onState: () => { sendStates(engine); scheduleLeaderboard(); if (!engine.humans().length) destroyTable(engine); },
   });
   tables.set(engine.id, engine);
   if (code) codes.set(code, engine.id);
@@ -87,6 +87,27 @@ function sendStates(engine) {
 function sendPresence() {
   const msg = JSON.stringify({ t: MSG.PRESENCE, online: clients.size, tables: tables.size });
   for (const c of clients.values()) c.ws.send(msg);
+}
+
+// ---------------------------------------------------------------- leaderboard
+// Everyone connected right now, richest first. At a table the table's own
+// figure counts (your stack while you play, what you carry otherwise);
+// anywhere else, what your client says it carries.
+let lbTimer = null;
+function scheduleLeaderboard() {
+  if (lbTimer) return;
+  lbTimer = setTimeout(() => { lbTimer = null; sendLeaderboard(); }, 400);
+}
+function moneyOf(client) {
+  const engine = client.tableId && tables.get(client.tableId);
+  const p = engine && engine.getPlayer(client.playerId);
+  if (p) return cleanMoney(p.status === 'playing' ? p.balance : p.bank);
+  return client.money != null ? client.money : client.profile.money;
+}
+function sendLeaderboard() {
+  const list = [...clients.values()].filter((c) => c.hello);
+  const entries = list.map((c) => ({ id: c.id, name: c.profile.username, characterId: c.profile.characterId, money: moneyOf(c) }));
+  for (const c of list) send(c, { t: MSG.LEADERBOARD, scope: 'server', entries: entries.map((e) => ({ ...e, me: e.id === c.id })) });
 }
 
 function joinTable(client, engine) {
@@ -127,6 +148,8 @@ function handle(client, msg) {
   switch (msg.t) {
     case MSG.HELLO: {
       client.profile = sanitizeProfile(msg.profile);
+      client.hello = true;
+      scheduleLeaderboard();
       const key = typeof msg.key === 'string' && /^[\w-]{6,40}$/.test(msg.key) ? msg.key : null;
       if (key && key !== client.playerId) {
         // never let one live connection take over another's identity
@@ -157,6 +180,10 @@ function handle(client, msg) {
       return joinTable(client, t);
     }
     case MSG.LEAVE: return leaveTable(client);
+    case MSG.MONEY: {
+      client.money = cleanMoney(msg.money);
+      return scheduleLeaderboard();
+    }
     case MSG.ACTION: {
       if (!engine) return;
       const res = engine.handle(client.playerId, msg.action || {});
@@ -188,6 +215,7 @@ server.on('upgrade', (req, socket) => {
     if (engine) engine.disconnect(client.playerId);
     clients.delete(client.id);
     sendPresence();
+    scheduleLeaderboard();
   });
 });
 

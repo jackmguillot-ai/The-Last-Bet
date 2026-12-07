@@ -5,7 +5,8 @@ export const TABLE = Object.freeze({
   MIN_SEATS: 2,
   MAX_SEATS: 6,
   QUICKPLAY_SEATS: 6,
-  STARTING_BALANCE: 1000,
+  STARTING_BALANCE: 1000,    // what you start with, and start again with after you die
+  MAX_MONEY: 1e12,           // the most money anyone can carry (sanity cap on saved wallets)
   BASE_ANTE: 100,
   ANTE_STEP: 100,
   REVEAL_TIMEOUT_MS: 12000,
@@ -71,6 +72,7 @@ export const MSG = Object.freeze({
   REMOVE_BOT: 'remove_bot',
   ACTION: 'action',
   REMATCH: 'rematch',
+  MONEY: 'money',            // your money, for the online leaderboard
   // server -> client
   WELCOME: 'welcome',
   JOINED: 'joined',
@@ -78,6 +80,7 @@ export const MSG = Object.freeze({
   STATE: 'state',
   EVENT: 'event',
   ERROR: 'error',
+  LEADERBOARD: 'leaderboard', // online players and their money, richest first
   PRESENCE: 'presence',
 });
 

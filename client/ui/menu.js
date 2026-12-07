@@ -1,8 +1,9 @@
-// MainMenu: PLAY / PRIVATE TABLE / CHARACTER / STATISTICS / SETTINGS
+// MainMenu: PLAY / PRIVATE TABLE / CHARACTER / LEADERBOARD / STATISTICS / SETTINGS
 // shown over the live gambling room.
 import { $, $$ } from './dom.js';
 import { ListNav } from './ui.js';
 import { VERSION } from '../../shared/constants.js';
+import { money as fmt } from './dom.js';
 
 export class MainMenu {
   constructor({ ui, onAction }) {
@@ -30,8 +31,8 @@ export class MainMenu {
     el.title = notice || '';
     el.classList.toggle('online', mode !== 'offline');
   }
-  setPlayer(profile, character, platformName) {
-    $('#menu-player').textContent = `${platformName || profile.username} · ${character.name}`;
+  setPlayer(profile, character, platformName, money) {
+    $('#menu-player').textContent = `${platformName || profile.username} · ${character.name}` + (money != null ? ` · ${fmt(money)}` : '');
   }
   show() { this.el.classList.remove('hidden'); }
   hide() { this.el.classList.add('hidden'); this.nav.clear(); }

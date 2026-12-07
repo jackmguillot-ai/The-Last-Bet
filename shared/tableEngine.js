@@ -13,11 +13,19 @@ import { TABLE, STATUS, PHASE, EMOTE_IDS } from './constants.js';
 import { LINES, fillTemplate, lineDuration } from './dealerLines.js';
 import { createRng, makeId } from './rng.js';
 import { getGame } from './games/registry.js';
-import { pickBotIdentity, sanitizeProfile } from './bots.js';
+import { pickBotIdentity, sanitizeProfile, cleanMoney } from './bots.js';
 import { HoldemNight } from './games/holdemTable.js';
 import { ABORT } from './abort.js';
 
 const inLobby = (phase) => phase === PHASE.LOBBY || phase === PHASE.ENDED;
+const dollars = (n) => '$' + Math.round(n).toLocaleString('en-US');
+
+// MONEY. Everyone carries money from night to night (bank). It starts at
+// TABLE.STARTING_BALANCE. When a night begins, each seated player's bank is
+// put on the table as their stack (stake) and their bank becomes the house's
+// TABLE.STARTING_BALANCE: die, or walk out, and that is what you are left
+// with. The survivor's bank becomes everything in front of them. A night
+// that is called off (the Arka host left) gives everyone their stake back.
 
 export class TableEngine {
   constructor(opts = {}) {
@@ -179,6 +187,8 @@ export class TableEngine {
         username: p.username,
         characterId: p.characterId,
         balance: p.balance,
+        bank: p.bank,
+        stake: p.stake,
         status: p.status,
         isBot: p.isBot,
         ready: p.ready,
@@ -239,7 +249,9 @@ export class TableEngine {
       characterId: clean.characterId,
       wins: clean.wins,
       gamesPlayed: clean.gamesPlayed,
-      balance: TABLE.STARTING_BALANCE,
+      bank: clean.money,
+      stake: null,
+      balance: clean.money,
       status: s == null ? STATUS.STANDING : isBot ? STATUS.READY : STATUS.WAITING,
       ready: isBot,
       isBot,
@@ -587,11 +599,14 @@ export class TableEngine {
     e.gameId = getGame(snap.game) && getGame(snap.game).status === 'ready' ? snap.game : 'holdem';
     e.chat = (snap.chat || []).slice(-TABLE.CHAT_HISTORY);
     e.chatSeq = e.chat.reduce((m, c) => Math.max(m, c.id || 0), 0);
+    const wasRunning = snap.phase && snap.phase !== PHASE.LOBBY && snap.phase !== PHASE.ENDED;
     for (const sp of snap.players || []) {
       const clean = sanitizeProfile(sp);
+      // a night called off: everyone gets back what they put on the table
+      const bank = cleanMoney(wasRunning && sp.stake != null ? sp.stake : sp.bank);
       e.players.push({
         id: sp.id, seat: sp.seat == null ? null : sp.seat, username: clean.username, characterId: clean.characterId,
-        wins: clean.wins, gamesPlayed: clean.gamesPlayed, balance: TABLE.STARTING_BALANCE,
+        wins: clean.wins, gamesPlayed: clean.gamesPlayed, bank, stake: null, balance: bank,
         status: sp.seat == null ? STATUS.STANDING : sp.isBot ? STATUS.READY : STATUS.WAITING,
         ready: !!sp.isBot, isBot: !!sp.isBot, connected: !!sp.isBot, lean: false, place: null, roundsSurvived: 0,
         card: null, revealed: false, peeked: false, kickedUntil: 0, graceTimer: null, rate: {},
@@ -600,7 +615,6 @@ export class TableEngine {
     // everyone must say hello again within the grace period
     for (const p of e.players) if (!p.isBot) p.graceTimer = e._timer(() => { p.graceTimer = null; if (!p.connected) e.removePlayer(p.id, { forfeit: false }); }, Math.min(e.graceMs, 15000));
     e.hostId = snap.hostId && e.getPlayer(snap.hostId) ? snap.hostId : null;
-    const wasRunning = snap.phase && snap.phase !== PHASE.LOBBY && snap.phase !== PHASE.ENDED;
     if (wasRunning) e._timer(() => e._say('ledger', {}), 400);
     return e;
   }
@@ -617,7 +631,10 @@ export class TableEngine {
       this.ante = 0;
       for (const p of this.seated()) {
         p.status = STATUS.PLAYING;
-        p.balance = TABLE.STARTING_BALANCE;
+        // your money goes on the table; the house holds its stake for you
+        p.stake = p.bank;
+        p.balance = p.bank;
+        p.bank = TABLE.STARTING_BALANCE;
         p.ready = false;
         p.place = null;
         p.roundsSurvived = 0;
@@ -633,7 +650,9 @@ export class TableEngine {
 
       for (const key of ['intro']) {
         for (const line of LINES[key]) {
-          const text = fillTemplate(line.text, { amount: TABLE.STARTING_BALANCE });
+          const stakes = this.seated().map((p) => p.stake);
+          const same = stakes.every((v) => v === stakes[0]);
+          const text = fillTemplate(line.text, { amount: same ? dollars(stakes[0] || TABLE.STARTING_BALANCE) : 'what you carried in' });
           const d = lineDuration(text);
           this._emit({ type: 'dealer', key, text, gesture: line.gesture, target: null, duration: d });
           await this._wait(d, token);
@@ -661,6 +680,9 @@ export class TableEngine {
         winner.balance += this.pot + (this.night ? this.night.carry : 0);
         if (this.night) this.night.carry = 0;
         this.pot = 0;
+        // the survivor walks out with everything in front of them
+        winner.bank = cleanMoney(winner.balance);
+        winner.stake = null;
         winner.wins += 1;
         this._emit({ type: 'winner', playerId: winner.id, seat: winner.seat, username: winner.username, amount: winner.balance });
         await this._wait(900, token);
@@ -674,7 +696,7 @@ export class TableEngine {
         rounds: this.round,
         results: this.seated()
           .sort((a, b) => (a.place || 99) - (b.place || 99))
-          .map((p) => ({ playerId: p.id, username: p.username, place: p.place, rounds: p.roundsSurvived, balance: p.balance })),
+          .map((p) => ({ playerId: p.id, username: p.username, place: p.place, rounds: p.roundsSurvived, balance: p.balance, stake: p.stake, bank: p.bank })),
       });
       await this._wait(2500, token);
       await this._sayWait('rematch', {}, null, token);
@@ -829,7 +851,8 @@ export class TableEngine {
     this.pot = 0;
     this.countdownEnd = 0;
     for (const p of this.players) {
-      p.balance = TABLE.STARTING_BALANCE;
+      p.balance = p.bank;
+      p.stake = null;
       p.card = null;
       p.cards = null;
       p.shown = false;

@@ -1,13 +1,19 @@
-// PlayerManager: the local player's profile (username, character) and
-// lifetime statistics. Persisted locally; sent to tables as a profile.
+// PlayerManager: the local player's profile (username, character), money
+// and lifetime statistics. Persisted locally; sent to tables as a profile.
+//
+// MONEY is kept per identity (your Arka name on Arka, this browser
+// otherwise). You start with TABLE.STARTING_BALANCE; whatever a table's
+// authority says you carry out of a night is saved here, and the next table
+// you sit at is told about it. Die and the authority hands you $1000 again.
 import { storage } from '../core/storage.js';
 import { Emitter } from '../core/events.js';
 import { CHARACTER_IDS, getCharacter } from '../../shared/characters.js';
 import { TABLE } from '../../shared/constants.js';
+import { cleanMoney } from '../../shared/bots.js';
 
 const DEFAULT_STATS = {
   gamesPlayed: 0, wins: 0, timesSettled: 0, roundsSurvived: 0, bestFinish: null,
-  totalWinnings: 0, biggestPot: 0, tablesJoined: 0, firstVisit: null, lastVisit: null, history: [],
+  totalWinnings: 0, biggestPot: 0, tablesJoined: 0, firstVisit: null, lastVisit: null, history: [], richest: 0,
 };
 const STRANGER_NAMES = ['Stranger', 'Drifter', 'Nobody', 'Lucky', 'Ashen', 'Mercy', 'Crow'];
 
@@ -23,7 +29,31 @@ export class PlayerManager extends Emitter {
     this.stats = { ...DEFAULT_STATS, ...(storage.get('stats', {}) || {}) };
     if (!this.stats.firstVisit) this.stats.firstVisit = Date.now();
     this.stats.lastVisit = Date.now();
+    this.identity = 'local';
+    this.wallets = storage.get('wallets', null) || {};
     this.save();
+  }
+  // whose wallet: 'arka:<name>' on Arka, 'local' anywhere else
+  setIdentity(id) {
+    const key = String(id || 'local').slice(0, 64);
+    if (key === this.identity) return;
+    this.identity = key;
+    this.emit('money', this.money);
+  }
+  get money() {
+    const v = this.wallets[this.identity];
+    return v == null ? TABLE.STARTING_BALANCE : cleanMoney(v);
+  }
+  // what the table's authority says you carry now (saved at once)
+  setMoney(n) {
+    const v = cleanMoney(n);
+    if (this.wallets[this.identity] === v) return false;
+    this.wallets[this.identity] = v;
+    if (v > (this.stats.richest || 0)) this.stats.richest = v;
+    storage.set('wallets', this.wallets);
+    storage.set('stats', this.stats);
+    this.emit('money', v);
+    return true;
   }
   save() {
     storage.set('profile', this.profile);
@@ -46,7 +76,7 @@ export class PlayerManager extends Emitter {
   }
   // What we send to a table when sitting down.
   tableProfile() {
-    return { username: this.profile.username, characterId: this.profile.characterId, wins: this.stats.wins, gamesPlayed: this.stats.gamesPlayed };
+    return { username: this.profile.username, characterId: this.profile.characterId, wins: this.stats.wins, gamesPlayed: this.stats.gamesPlayed, money: this.money };
   }
 
   recordTableJoined() { this.stats.tablesJoined++; this.save(); }
@@ -62,7 +92,8 @@ export class PlayerManager extends Emitter {
     this.save(); this.emit('stats', s);
   }
   resetStats() {
-    this.stats = { ...DEFAULT_STATS, firstVisit: Date.now(), lastVisit: Date.now(), history: [] };
+    // the ledger burns; the money in your pocket does not
+    this.stats = { ...DEFAULT_STATS, firstVisit: Date.now(), lastVisit: Date.now(), history: [], richest: this.money };
     this.save(); this.emit('stats', this.stats);
   }
 }

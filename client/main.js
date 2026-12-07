@@ -38,6 +38,7 @@ const MENU_LINES = {
   private: [{ text: 'A private table. Bring friends. Or don\'t.', gesture: 'tilt' }],
   character: [{ text: 'Show me who you are tonight.', gesture: 'lean' }],
   stats: [{ text: 'The ledger remembers everything.', gesture: 'tap' }],
+  leaderboard: [{ text: 'Everyone here, by what they carry. Richest first.', gesture: 'present' }, { text: 'Money keeps. People... less so.', gesture: 'tilt' }],
   settings: [{ text: 'Adjust what you like. The room stays the same.', gesture: 'tilt' }],
   idle: [{ text: 'The clock has not moved in years.', gesture: 'tilt' }, { text: 'Rain. Always rain.', gesture: 'idle' }, { text: 'The cameras see you. So do I.', gesture: 'lean' }],
 };
@@ -117,6 +118,7 @@ async function boot() {
     ui, session, seating, network,
     onLeave: () => leaveTable(),
     onSettings: () => panels.open('settings'),
+    onRank: () => { if (panels.current === 'leaderboard') panels.close(); else panels.open('leaderboard'); },
   });
   // ---------------------------------------------------------------- your card
   // Look first (bend the corner up), then show it (turn it onto the felt).
@@ -170,9 +172,24 @@ async function boot() {
     const b = e.target.closest('[data-cam]');
     if (b) { e.stopPropagation(); deathCam.switchCam(Number(b.dataset.cam)); }
   });
-  const refreshPlayer = () => menu.setPlayer(players.profile, players.character, network.platformName);
+  const refreshPlayer = () => menu.setPlayer(players.profile, players.character, network.platformName, players.money);
   refreshPlayer();
-  players.on('profile', refreshPlayer);
+  players.on('profile', () => { refreshPlayer(); publishMoney(); });
+
+  // ---------------------------------------------------------------- money
+  // Your wallet is saved locally (players.money). At a table the authority's
+  // figure is the truth: what you carry (bank) is saved the moment it changes,
+  // and while you play the leaderboard shows the stack in front of you.
+  const liveMoney = () => {
+    const me = session.active ? session.me : null;
+    if (me && me.status === 'playing' && me.balance != null) return me.balance;
+    return players.money;
+  };
+  const publishMoney = () => network.publishMoney({
+    money: liveMoney(), name: network.platformName || players.profile.username, characterId: players.profile.characterId,
+  });
+  players.on('money', (m) => { refreshPlayer(); publishMoney(); network.submitRichest(m); });
+  network.on('leaderboard', (lb) => { panels.refreshLeaderboard(lb); hud.setRank(lb); });
 
   // ---------------------------------------------------------------- transitions
   function fadeTo(target, seconds) {
@@ -210,8 +227,13 @@ async function boot() {
     app.transitioning = false;
     setTimeout(() => app.mode === 'menu' && dealer.say({ ...pick(MENU_LINES.welcome) }), 900);
     network.init().then((mode) => {
+      // whose wallet: on Arka it follows your Arka name, wherever you play
+      const pn = network.platformName;
+      players.setIdentity(pn && (mode === 'arka' || mode === 'arka-test') ? 'arka:' + pn : 'local');
       menu.setNetwork(mode, network.presence, network.notice);
       refreshPlayer();
+      publishMoney();
+      network.submitRichest(players.money);
       network.send('hello', { profile: players.tableProfile() });
       if (network.notice) ui.toast(network.notice, 5000);
       // Reloaded mid-table? Walk straight back in: the authority kept the chair.
@@ -230,7 +252,7 @@ async function boot() {
     clear() { try { sessionStorage.removeItem('lastbet.table'); } catch { /* private mode */ } },
   };
   network.on('presence', (p) => menu.setNetwork(network.mode, p, network.notice));
-  network.on('mode', (m) => { menu.setNetwork(m, network.presence, network.notice); if (network.notice) ui.toast(network.notice, 5000); });
+  network.on('mode', (m) => { menu.setNetwork(m, network.presence, network.notice); if (network.notice) ui.toast(network.notice, 5000); publishMoney(); });
   renderer.fx.brightness = 0;
   $('#splash').addEventListener('click', leaveSplash);
 
@@ -292,6 +314,7 @@ async function boot() {
     if (network.online) rejoin.set(info.isPrivate && network.mode === 'server' ? { kind: 'code', code: info.code } : { kind: 'quick' });
     if (info.isPrivate && info.code && info.code !== 'SOLO' && info.code !== 'LOCAL') ui.toast(`Table code: ${info.code} — share it with those you trust.`, 5000);
   });
+  session.on('left', () => publishMoney());
   session.on('error', (msg) => {
     ui.toast(msg);
     if (app.mode === 'table' && !session.active) leaveTable();
@@ -301,6 +324,10 @@ async function boot() {
     if (deathCam.active && (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN)) deathCam.stop();
     seating.setTable({ seats: state.seats, players: state.players, meId: session.meId });
     items.syncState(state);
+    // the authority says what you carry: save it (die, and it is $1000 again)
+    const meNow = state.players.find((p) => p.id === session.meId);
+    if (meNow && !meNow.isBot && meNow.bank != null) players.setMoney(meNow.bank);
+    publishMoney();
     hud.render(state);
     if (state.phase === PHASE.LOBBY && hud.consumeRematch()) {
       const me = state.players.find((p) => p.id === session.meId);
@@ -438,7 +465,7 @@ async function boot() {
         const me = e.results.find((r) => r.playerId === session.meId);
         if (me) {
           const won = me.place === 1;
-          const result = { won, place: me.place || e.results.length, players: e.results.length, rounds: me.rounds, balance: me.balance };
+          const result = { won, place: me.place || e.results.length, players: e.results.length, rounds: me.rounds, balance: me.balance, stake: me.stake };
           players.recordGame(result);
           setTimeout(() => app.mode === 'table' && hud.showResults(result), 1800);
         }

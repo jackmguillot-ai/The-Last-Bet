@@ -406,3 +406,22 @@ body.over-card, body.over-card #screen { cursor: pointer; }
 .bubble.mv-allin::after { border-top-color: #5a0c08; }
 .bubble.mv-fold { color: #8a7e72; }
 #hud.dying #poker-bar, #hud.dying #hand-result, #hud.on-camera #hand-result { visibility: hidden; }
+
+/* ------------------------------------------------------------ money + leaderboard */
+.value.money, .lb-money { color: #ffd07a; }
+.hud-rank { right: 62px; color: #ffd07a; }
+.lb-list { display: flex; flex-direction: column; gap: 1px; }
+.lb-row { font-size: 11px; border-bottom: 1px dotted #2a0c0a; padding: 0 1px; }
+.lb-row .lb-rank { width: 14px; flex: none; color: #8a3a2a; text-align: right; }
+.lb-row .lb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c8b8a0; }
+.lb-row .lb-tag { margin-left: 4px; font-size: 8px; color: #b02a20; }
+.lb-row .lb-money { flex: none; }
+.lb-row.first .lb-rank { color: #ffd07a; text-shadow: 0 0 4px rgba(255, 190, 80, 0.7); }
+.lb-row.first .lb-name { color: #f0e0c8; }
+.lb-row.me { background: rgba(120, 20, 14, 0.35); }
+.lb-row.me .lb-name { color: #fff0e0; }
+.lb-note { margin-top: 3px; }
+#hud.dying #hud-rank { visibility: hidden; }
+#hud.on-camera #hud-rank { top: auto; right: auto; left: 62px; bottom: 8px; }
+/* panels opened at the table (the ♛ leaderboard) sit above the HUD and chat */
+#panel { z-index: 40; }

@@ -26,7 +26,7 @@ one player holds every chip. Anyone who runs out of chips is settled for good.
   four of a kind, full house, flush, straight, three of a kind, two pair, pair,
   high card, with kickers. Tests check the evaluator against the exact odds.
 - **Blinds** go up every 6 hands ($10/$20, $15/$30, $25/$50, ...). Everyone
-  starts with $1,000.
+  plays the night with the money they carried in (see Money below).
 - **Time.** 25 s to act, then the house checks or folds for you. A player who
   has dropped is checked or folded for at once, and keeps the chair if they
   come back. Between hands, the next hand starts when everyone clicks DEAL ME
@@ -50,6 +50,33 @@ one player holds every chip. Anyone who runs out of chips is settled for good.
 
 No build step and no dependencies. Plain ES modules. (`npm run build:html`
 bundles everything into one file, `dist/the-last-bet.html`.)
+
+## Money and the leaderboard
+
+- **Your money is saved.** A new player starts with $1,000. The money you carry
+  is kept between nights, between visits and across reloads.
+- **A night stakes everything you carry.** Win the night and you keep all the
+  chips at the table. Die and you start again with $1,000. Walking out
+  mid-night counts as dying: you go home with $1,000 and your chips stay in
+  play.
+- **Where it is kept.** The browser saves it (`localStorage`, key
+  `thelastbet:wallets`), one wallet per identity: your Arka name on Arka, or
+  `local` elsewhere. Arka has no per-player save, so a wallet lives in the
+  browser that earned it.
+- **Leaderboard.** LEADERBOARD in the menu, or the ♛ button at the table,
+  lists the players online right now, richest first, with your row marked.
+  - On Arka, each player publishes their money in the room's shared state
+    (`lb:<id>`), and the host clears players who have gone.
+  - On the Node server, the server builds the list from everyone connected.
+    Anyone at a table counts their live chips.
+  - Offline, it shows just you.
+- **Richest ever (Arka).** Each player's best total is also submitted to
+  Arka's global leaderboard (`money`, keeps the best). The panel shows the
+  top ten.
+- **Who decides.** At a table, the authority decides who wins money: the
+  server, or the Arka host. Wallets themselves are kept by each browser, so a
+  determined player could edit their own. Use a server-side account store if
+  that ever matters.
 
 ## Run it
 
@@ -112,7 +139,8 @@ holds your chair for 45 s, and a reload walks you straight back to it.
 mode puts them at one table. Add `#public` to the address for public-table
 rules. `npm test` runs the engine, hold'em rules and hold'em table tests
 (two players, six players, folding, all-ins, side pots, disconnects, hand
-rankings, simultaneous clicks, timeouts).
+rankings, simultaneous clicks, timeouts) and the money tests (stakes, death
+resets to $1,000, walk-outs, carry-over between nights).
 
 ## Layout
 

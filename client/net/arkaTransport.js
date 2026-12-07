@@ -16,6 +16,12 @@
 // picks the next host, which rebuilds the table from the last public
 // snapshot; everyone says hello again and keeps their chair.
 //
+// THE LEADERBOARD (online players and their money) rides on the kit's
+// shared room state: each player keeps one key, "lb:<their Arka id>", with
+// their money; everyone lists the players Arka says are in the room right
+// now, richest first. Names come from Arka's own roster. The host sweeps out
+// the keys of players who have gone.
+//
 // Outside Arka the same kit runs in "local test mode": tabs of the same
 // browser play together through BroadcastChannel, which is how this is
 // tested. The room is then "local"; add #public to the URL to test the
@@ -23,6 +29,7 @@
 import { Emitter } from '../core/events.js';
 import { MSG, TABLE } from '../../shared/constants.js';
 import { TableEngine } from '../../shared/tableEngine.js';
+import { cleanMoney } from '../../shared/bots.js';
 import { createRng, makeId } from '../../shared/rng.js';
 
 const T = {
@@ -63,6 +70,7 @@ export class ArkaTransport extends Emitter {
     this.outEvents = [];
     this.syncTimer = null;
     this.lastSummary = '';
+    this.lbMine = null;         // { m: money, c: characterId } as last published
   }
 
   get room() {
@@ -93,11 +101,12 @@ export class ArkaTransport extends Emitter {
     A.on(T.JOINED, (d, from) => this._fromHost(from) && this._onJoined(d));
     A.on(T.ERR, (d, from) => this._fromHost(from) && this.emit('message', { t: MSG.ERROR, message: String(d && d.message || '') }));
     A.on(T.REKEY, (d, from) => { if (this._fromHost(from)) { this.key = sessionKey(true); this._hello(); } });
-    A.on('leave', (p) => { if (this.engine) this._hostPeerGone(p.id); this._presence(); });
-    A.on('join', () => this._presence());
-    A.on('players', () => this._presence());
-    A.on('host', (h, isMe) => this._onHostChange(isMe));
-    A.on('status', (s) => { if (s === 'online' && (this.member || this.wantMember)) this._hello(); });
+    A.on('leave', (p) => { if (this.engine) this._hostPeerGone(p.id); this._presence(); this._leaderboard(); });
+    A.on('join', () => { this._presence(); this._leaderboard(); });
+    A.on('players', () => { this._presence(); this._leaderboard(); });
+    A.on('host', (h, isMe) => { this._onHostChange(isMe); this._leaderboard(); });
+    A.on('state', () => this._leaderboard());
+    A.on('status', (s) => { if (s === 'online') { this._publishMine(); if (this.member || this.wantMember) this._hello(); } });
 
     // In local test mode a new tab briefly believes it is the host until it
     // hears the other tabs (their heartbeat is once a second), so wait.
@@ -155,7 +164,7 @@ export class ArkaTransport extends Emitter {
     const p = this.profile || {};
     this._toHost(T.HELLO, {
       key: this.key,
-      profile: { characterId: p.characterId, wins: p.wins, gamesPlayed: p.gamesPlayed },
+      profile: { characterId: p.characterId, wins: p.wins, gamesPlayed: p.gamesPlayed, money: p.money },
       seat: this.lastSeat,
     });
   }
@@ -219,6 +228,46 @@ export class ArkaTransport extends Emitter {
       host: (this.pub.players.find((p) => p.id === this.pub.hostId) || {}).username || null,
     } : null;
     this.emit('message', { t: MSG.PRESENCE, online: this.A.players.length, tables: 1, room: r, summary, mode: this.kind });
+  }
+
+  // ---------------------------------------------------------------- leaderboard
+  // what you carry now (the table's figure while you play, your wallet otherwise)
+  publishMoney({ money, characterId }) {
+    this.lbMine = { m: cleanMoney(money), c: characterId || null };
+    this._publishMine();
+    this._leaderboard();
+  }
+  _lbKey(id) { return 'lb:' + id; }
+  _publishMine() {
+    const A = this.A, mine = this.lbMine;
+    if (!mine || !A.online || !A.me) return;
+    const k = this._lbKey(A.me.id), cur = (A.state || {})[k];
+    if (cur && cur.m === mine.m && cur.c === mine.c) return;
+    A.setState({ [k]: { m: mine.m, c: mine.c } });
+  }
+  _leaderboard() {
+    const A = this.A;
+    if (!A.online) return;
+    const st = A.state || {}, meId = A.me && A.me.id;
+    // a full state from the host can arrive without our own key yet: put it back
+    if (this.lbMine && meId && !(st[this._lbKey(meId)] && st[this._lbKey(meId)].m === this.lbMine.m)) {
+      clearTimeout(this._lbRepub);
+      this._lbRepub = setTimeout(() => this._publishMine(), 250);
+    }
+    const entries = [];
+    for (const p of A.players) {
+      const v = p.id === meId && this.lbMine ? this.lbMine : st[this._lbKey(p.id)];
+      if (!v) continue;
+      entries.push({ id: p.id, name: cleanName(p.name), money: cleanMoney(v.m), characterId: v.c || null, me: p.id === meId });
+    }
+    // the host sweeps out anyone who has left the room
+    if (A.isHost) {
+      const here = new Set(A.players.map((p) => this._lbKey(p.id)));
+      const gone = Object.keys(st).filter((k) => k.startsWith('lb:') && !here.has(k));
+      if (gone.length) A.setState(Object.fromEntries(gone.map((k) => [k, null])));
+    }
+    const r = this.room;
+    this.emit('message', { t: MSG.LEADERBOARD, entries, scope: this.kind === 'arka' ? (r.isPublic ? 'Arka public room' : `Arka room ${r.code}`) : 'Arka test room' });
   }
 
   _onHostChange(isMe) {

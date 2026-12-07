@@ -1,4 +1,4 @@
-// Side panels: CHARACTER, STATISTICS, SETTINGS, PRIVATE TABLE.
+// Side panels: CHARACTER, LEADERBOARD, STATISTICS, SETTINGS, PRIVATE TABLE.
 import { $, h, money, ordinal } from './dom.js';
 import { CHARACTERS, getCharacter } from '../../shared/characters.js';
 import { TABLE, STATUS_LABEL } from '../../shared/constants.js';
@@ -24,8 +24,8 @@ export class Panels {
     this.el.classList.remove('hidden');
     document.getElementById('ui-root').classList.add('panel-open');
     this.el.style.animation = 'none'; void this.el.offsetWidth; this.el.style.animation = '';
-    const builders = { character: this._character, stats: this._stats, settings: this._settings, private: this._private };
-    this.title.textContent = { character: 'CHARACTER', stats: 'STATISTICS', settings: 'SETTINGS', private: 'PRIVATE TABLE' }[kind];
+    const builders = { character: this._character, leaderboard: this._leaderboard, stats: this._stats, settings: this._settings, private: this._private };
+    this.title.textContent = { character: 'CHARACTER', leaderboard: 'LEADERBOARD', stats: 'STATISTICS', settings: 'SETTINGS', private: 'PRIVATE TABLE' }[kind];
     builders[kind].call(this);
   }
   close() {
@@ -72,7 +72,8 @@ export class Panels {
       grid,
       h('div', { class: 'char-detail' }, detailPortrait, h('div', {}, nameEl, bioEl)),
       h('div', { class: 'section-label' }, 'PROFILE'),
-      h('div', { class: 'row' }, h('span', { class: 'label' }, 'Starting balance'), h('span', { class: 'value' }, money(TABLE.STARTING_BALANCE))),
+      h('div', { class: 'row' }, h('span', { class: 'label' }, 'Money'), h('span', { class: 'value money' }, money(P.money))),
+      h('div', { class: 'row' }, h('span', { class: 'label' }, 'After you die'), h('span', { class: 'value' }, money(TABLE.STARTING_BALANCE))),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Current status'), h('span', { class: 'value' }, this.getStatus())),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Nights survived'), h('span', { class: 'value' }, String(P.stats.wins))),
     );
@@ -101,6 +102,8 @@ export class Panels {
       row('Survival rate', rate),
       row('Best finish', s.bestFinish ? ordinal(s.bestFinish) : '—'),
       row('Rounds survived', String(s.roundsSurvived)),
+      row('Money now', money(this.players.money)),
+      row('Richest ever', money(Math.max(s.richest || 0, this.players.money))),
       row('Total winnings', money(s.totalWinnings)),
       row('Biggest pot', money(s.biggestPot)),
       row('Tables joined', String(s.tablesJoined)),
@@ -113,6 +116,57 @@ export class Panels {
         if (confirm('Burn the ledger? All statistics will be erased.')) { this.players.resetStats(); this.open('stats'); this.open('stats'); }
       } }, 'BURN THE LEDGER')),
     );
+  }
+
+  // ------------------------------------------------------------ leaderboard
+  // Everyone online right now, richest first (live), and on Arka the
+  // richest anyone has ever been at this game.
+  _leaderboard() {
+    const net = this.network, P = this.players;
+    this._lbHead = h('div', { class: 'section-label' });
+    this._lbList = h('div', { class: 'lb-list' });
+    this._lbNote = h('div', { class: 'small-text muted lb-note' });
+    const ever = net.hasArkaBoard ? h('div', { class: 'lb-list' }, h('div', { class: 'small-text muted' }, 'Asking Arka...')) : null;
+    this._fill(
+      this._lbHead, this._lbList, this._lbNote,
+      h('div', { class: 'section-label' }, 'YOUR MONEY'),
+      h('div', { class: 'row' }, h('span', { class: 'label' }, 'Saved'), h('span', { class: 'value money' }, money(P.money))),
+      h('div', { class: 'small-text muted' }, `Your money is kept from night to night. Survive and you keep the table. Die, or walk out mid-night, and you start again with ${money(TABLE.STARTING_BALANCE)}.`),
+      ever ? h('div', { class: 'section-label' }, 'RICHEST EVER · ARKA') : null,
+      ever,
+    );
+    this.refreshLeaderboard(net.leaderboard);
+    if (ever) {
+      net.richestEver(10).then((r) => {
+        if (this.current !== 'leaderboard') return;
+        ever.innerHTML = '';
+        const top = (r && r.top) || [];
+        if (!top.length) ever.append(h('div', { class: 'small-text muted' }, r ? 'Nobody yet. Be the first.' : 'Arka did not answer.'));
+        for (const t of top) ever.append(this._lbRow(t.rank, t.name, t.score, !!t.me));
+        if (r && r.mine && !top.some((t) => t.me)) ever.append(this._lbRow(r.mine.rank, 'You', r.mine.score, true));
+      });
+    }
+  }
+  _lbRow(rank, name, amount, me, extra) {
+    return h('div', { class: 'row lb-row' + (me ? ' me' : '') + (rank === 1 ? ' first' : '') },
+      h('span', { class: 'lb-rank' }, rank === 1 ? '♛' : String(rank)),
+      h('span', { class: 'lb-name' }, String(name || 'Player') + (me ? ' (you)' : ''), extra ? h('span', { class: 'lb-tag' }, extra) : null),
+      h('span', { class: 'lb-money' }, money(amount)));
+  }
+  // the online list, live: called whenever the leaderboard changes
+  refreshLeaderboard(lb) {
+    if (this.current !== 'leaderboard' || !this._lbList) return;
+    const entries = (lb && lb.entries) || [];
+    const scope = (lb && lb.scope) || this.network.mode;
+    const where = scope === 'offline' ? 'OFFLINE' : scope === 'server' ? 'THIS SERVER' : String(scope).toUpperCase();
+    this._lbHead.textContent = `ONLINE NOW · ${entries.length} · ${where}`;
+    this._lbList.innerHTML = '';
+    if (!entries.length) this._lbList.append(h('div', { class: 'small-text muted' }, 'Counting the room...'));
+    const atTable = new Set(((this.session && this.session.state && this.session.state.players) || []).filter((p) => p.status === 'playing').map((p) => p.username));
+    entries.forEach((e, i) => this._lbList.append(this._lbRow(i + 1, e.name, e.money, e.me, atTable.has(e.name) ? 'AT THE TABLE' : null)));
+    this._lbNote.textContent = scope === 'offline'
+      ? 'Offline: only you are here. Play on Arka to see who is richest.'
+      : 'Only players online right now. Their money moves as they play.';
   }
 
   // ------------------------------------------------------------ settings
