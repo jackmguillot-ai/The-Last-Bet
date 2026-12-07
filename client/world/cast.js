@@ -407,7 +407,8 @@ export class Cast {
     const yawMe = Math.atan2(eyeT.x, eyeT.z), pitchMe = Math.atan2(eyeT.y, Math.hypot(eyeT.x, eyeT.z));
     const look = (a.look || 0);
     const hy = yawMe * 0.5 + look * 0.45 + (a.headX || 0) * 0.03;
-    const hp = pitchMe * 0.5 - lean * 0.4;
+    // the neck counters the bow, so his face stays on you even as he leans in
+    const hp = pitchMe * 0.5 + lean * 0.75;
     m.rot('neck', -hp * 0.4, hy * 0.4, (a.tilt || 0) * 0.4);
     m.rot('head', -hp * 0.6, hy * 0.6, (a.tilt || 0) * 0.8);
     // eyes always find you
