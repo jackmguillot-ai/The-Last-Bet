@@ -1,8 +1,7 @@
 // TableItemsView: chips and cards on the felt, with deal / flip / payout
 // animations. Driven by table snapshots + events; knows nothing of rules.
 import { POT_POS, MY_CARD_POS, DEALER_POS, seatTableSpot } from '../render/layout.js';
-import { drawPixelText, drawSuit } from '../render/pixelFont.js';
-import { RANK_LABEL } from '../../shared/constants.js';
+import { cardSprite, CARD_SIZES } from '../render/cardArt.js';
 
 const CHIP_COLORS = [['#7a1414', '#c8b898'], ['#1a1a1c', '#9a2020'], ['#c8b898', '#5a1010'], ['#2a3a5a', '#c8b898']];
 const MY_STACK = { x: 296, y: 244 };
@@ -88,7 +87,19 @@ export class TableItemsView {
       const x = f.from.x + (f.to.x - f.from.x) * e, y = f.from.y + (f.to.y - f.from.y) * e - Math.sin(e * Math.PI) * 6;
       chip(ctx, x, y, 1, f.color);
     }
-    // cards
+    // card shadows fall on the lit felt; the cards themselves are drawn
+    // crisp on the overlay (drawOverlay) so every pixel of rank/suit reads
+    for (const k of this._cardList()) {
+      const { w, h } = CARD_SIZES[k.size];
+      const sw = Math.max(1, Math.round(w * k.k * k.flip)), sh = Math.round(h * k.k);
+      fgShadow(ctx, k.x, k.y, sw, sh, k.lift);
+    }
+  }
+
+  // Resolves every visible card to a sprite size, screen position, deal
+  // scale and flip squash. Shared by the shadow pass and the overlay pass.
+  _cardList() {
+    const list = [];
     for (const [seat, c] of this.cards) {
       if (c.dealT <= 0) continue;
       const dest = this.spot(seat, 0.42);
@@ -96,13 +107,40 @@ export class TableItemsView {
       const mine = seat === this.seating.meSeat && this.seating.me;
       const e = c.dealT * c.dealT * (3 - 2 * c.dealT);
       const from = { x: DEALER_POS.x + 18, y: DEALER_POS.y + 6 };
-      const x = from.x + (dest.x - from.x) * e, y = from.y + (dest.y - from.y) * e - Math.sin(e * Math.PI) * 10;
-      const sc = mine ? 2.1 : (dest.scale || 1);
+      const x = from.x + (dest.x - from.x) * e, y = from.y + (dest.y - from.y) * e - Math.sin(e * Math.PI) * 12;
+      const size = mine ? 'L' : (dest.scale || 1) >= 1.05 ? 'M' : 'S';
       const flip = c.faceUp ? Math.abs(Math.cos(c.flipT * Math.PI)) : 1;
       const showFace = (c.faceUp && c.flipT > 0.5) || (mine && c.card && !c.faceUp);
-      drawCard(ctx, x, y, sc * (0.4 + 0.6 * e), flip, showFace ? c.card : null, mine && !c.faceUp);
+      // in flight the card starts small in the dealer's hand and grows
+      const k = c.dealT >= 1 ? 1 : 0.45 + 0.55 * e;
+      list.push({ seat, x, y, size, flip, k, face: showFace ? c.card : null, lift: Math.sin(e * Math.PI) * 6, mine });
+    }
+    return list;
+  }
+
+  drawOverlay(ctx) {
+    ctx.imageSmoothingEnabled = false;
+    for (const k of this._cardList()) {
+      const spr = cardSprite(k.face, k.size);
+      const w = Math.max(1, Math.round(spr.width * k.k * k.flip)), h = Math.round(spr.height * k.k);
+      const x = Math.round(k.x - w / 2), y = Math.round(k.y - h / 2);
+      ctx.drawImage(spr, x, y, w, h);
+      // sit the card in the room's light: dimmer and warmer away from the
+      // lamp pool, but never so dark that the face stops reading
+      const dist = Math.min(1, Math.hypot(k.x - 240, (k.y - 200) * 1.6) / 230);
+      const dark = k.mine ? 0.1 : 0.1 + dist * 0.28;
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = `rgba(28,8,5,${dark.toFixed(3)})`;
+      ctx.fillRect(x, y, w, h);
+      ctx.restore();
     }
   }
+}
+
+function fgShadow(ctx, x, y, w, h, lift) {
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(Math.round(x - w / 2 + 1 + lift * 0.3), Math.round(y - h / 2 + 2 + lift), w, h);
 }
 
 function chip(ctx, x, y, s, [base, edge]) {
@@ -137,32 +175,4 @@ function drawChips(ctx, x, y, amount, s, seed) {
 function shadeHex(hex, f) {
   const n = parseInt(hex.slice(1), 16);
   return `rgb(${((n >> 16) & 255) * f | 0},${((n >> 8) & 255) * f | 0},${(n & 255) * f | 0})`;
-}
-
-function drawCard(ctx, x, y, s, flip, card, peek) {
-  const w = 9 * s * flip, h = 6.5 * s;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  ctx.fillRect(-w / 2 + s * 0.6, -h / 2 + s * 0.8, w, h);
-  if (card) {
-    ctx.fillStyle = '#d8ccb0'; ctx.fillRect(-w / 2, -h / 2, w, h);
-    ctx.fillStyle = 'rgba(120,90,50,0.35)'; ctx.fillRect(-w / 2, h / 2 - s * 0.8, w, s * 0.8);
-    if (flip > 0.6) {
-      const red = card.suit === 'hearts' || card.suit === 'diamonds';
-      const col = red ? '#9a1212' : '#141010';
-      const label = RANK_LABEL[card.rank] || String(card.rank);
-      const ps = Math.max(1, Math.round(s * 0.45));
-      const tw = label.length * 4 * ps - ps;
-      drawPixelText(ctx, label, Math.round(-w / 2 + ps), Math.round(-h / 2 + ps), col, ps);
-      drawSuit(ctx, card.suit, Math.round(w / 2 - 5 * ps - ps), Math.round(h / 2 - 5 * ps - ps * 0.5), col, ps);
-      void tw;
-    }
-  } else {
-    ctx.fillStyle = '#c8b898'; ctx.fillRect(-w / 2, -h / 2, w, h);
-    ctx.fillStyle = '#5a0e12'; ctx.fillRect(-w / 2 + s * 0.6, -h / 2 + s * 0.6, w - s * 1.2, h - s * 1.2);
-    ctx.fillStyle = '#7a1c1e';
-    for (let i = 0; i < 3; i++) ctx.fillRect(-w / 2 + s * (1.4 + i * 2.4) * flip, -s * 0.6, s * 1.2 * flip, s * 1.2);
-  }
-  ctx.restore();
 }

@@ -81,6 +81,7 @@ export class GamblingRoom {
     if (this.seating) this.seating.drawEmissive(em, t);
     if (this.dealer) this.dealer.drawEmissive(em, t);
     if (this.tableItems) this.tableItems.drawEmissive?.(em, t);
+    if (this.tableItems) this.tableItems.drawOverlay?.(L.overlay.ctx, t);
 
     // ---------- the dealer's looming shadow on the wall
     if (this.dealer) {

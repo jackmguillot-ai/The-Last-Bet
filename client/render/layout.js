@@ -30,7 +30,9 @@ export const CAMERAS = [
 
 export const DEALER_POS = { x: 240, y: 175, scale: 1.0 };
 export const POT_POS = { x: 240, y: 206 };
-export const MY_CARD_POS = { x: 240, y: 234 };
+// your own card sits on the open felt right of the pot, clear of the
+// other seats and the dealer subtitle box
+export const MY_CARD_POS = { x: 271, y: 218 };
 
 export function tablePoint(angleDeg, inset = 0) {
   const a = (angleDeg * Math.PI) / 180;

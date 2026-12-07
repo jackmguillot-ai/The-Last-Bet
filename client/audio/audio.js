@@ -374,23 +374,34 @@ export class AudioEngine {
     o.connect(g); this._out(g, 'sfx', 0, 0.25); o.start(t); o.stop(t + 0.18);
   }
   // The dealer's voice: low, garbled, formant-filtered blips.
+  // The House "speaks" in soft clicks, one per letter, like dialogue in
+  // classic adventure games: a short woody tick (pitch-dropping triangle)
+  // plus a tiny filtered-noise transient for the mechanical edge. Pitch
+  // drifts a little with each letter so lines have a cadence, not a drone.
   voice(seed = Math.random()) {
     if (!this.ctx) return;
     const ctx = this.ctx, t = ctx.currentTime;
-    const o = ctx.createOscillator(); o.type = 'sawtooth';
-    const base = 72 + seed * 26;
-    o.frequency.setValueAtTime(base, t); o.frequency.linearRampToValueAtTime(base * (0.85 + seed * 0.25), t + 0.09);
-    const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 420 + seed * 500; f1.Q.value = 5;
-    const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 1100 + seed * 900; f2.Q.value = 7;
-    const shaper = ctx.createWaveShaper();
-    const curve = new Float32Array(256);
-    for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(x * 3); }
-    shaper.curve = curve;
-    const g = ctx.createGain(); this._env(g, t, 0.006, 0.32, 0.1);
-    const mix = ctx.createGain();
-    o.connect(shaper); shaper.connect(f1).connect(mix); shaper.connect(f2).connect(mix);
-    mix.connect(g); this._out(g, 'voice', 0, 0.35);
-    o.start(t); o.stop(t + 0.13);
+    if (this._lastClick && t - this._lastClick < 0.034) return; // never buzz on fast text
+    this._lastClick = t;
+    const f = 560 + seed * 150 + (Math.random() - 0.5) * 24;
+
+    // tonal tick
+    const o = ctx.createOscillator(); o.type = 'triangle';
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.exponentialRampToValueAtTime(f * 0.62, t + 0.028);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400; lp.Q.value = 0.7;
+    const g = ctx.createGain(); this._env(g, t, 0.0015, 0.13, 0.04);
+    o.connect(lp).connect(g);
+    this._out(g, 'voice', 0, 0.12);
+    o.start(t); o.stop(t + 0.06);
+
+    // click transient
+    const n = ctx.createBufferSource(); n.buffer = this.noise;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2600 + seed * 900; bp.Q.value = 1.6;
+    const ng = ctx.createGain(); this._env(ng, t, 0.0008, 0.07, 0.012);
+    n.connect(bp).connect(ng);
+    this._out(ng, 'voice', 0, 0.06);
+    n.start(t, Math.random() * 1.5); n.stop(t + 0.025);
   }
 }
 

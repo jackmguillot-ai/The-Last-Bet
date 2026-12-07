@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Card sheet</title>
+<style>body{margin:0;background:#2a1012}canvas{image-rendering:pixelated;width:100%}</style></head>
+<body><canvas id="c" width="480" height="270"></canvas>
+<script type="module">
+import { cardSprite } from '../render/cardArt.js';
+const ctx = document.getElementById('c').getContext('2d');
+ctx.fillStyle = '#4a0c14'; ctx.fillRect(0, 0, 480, 270);
+const suits = ['spades', 'hearts', 'clubs', 'diamonds'];
+const ranks = [14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2];
+// L row: a selection
+[[14,'spades'],[13,'hearts'],[12,'clubs'],[11,'diamonds'],[10,'hearts'],[7,'spades'],[3,'diamonds'],[9,'clubs']].forEach(([r,s],i)=>ctx.drawImage(cardSprite({rank:r,suit:s},'L'),6+i*28,4));
+ctx.drawImage(cardSprite(null,'L'),6+8*28,4);
+// M row
+ranks.forEach((r,i)=>ctx.drawImage(cardSprite({rank:r,suit:suits[i%4]},'M'),6+i*20,44));
+ctx.drawImage(cardSprite(null,'M'),6+13*20,44);
+// S rows
+suits.forEach((s,j)=>ranks.forEach((r,i)=>ctx.drawImage(cardSprite({rank:r,suit:s},'S'),6+i*16,74+j*21)));
+ctx.drawImage(cardSprite(null,'S'),6+13*16,74);
+window.ready = true;
+</script></body></html>
