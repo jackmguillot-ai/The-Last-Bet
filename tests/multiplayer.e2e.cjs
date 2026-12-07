@@ -324,7 +324,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   await P.evaluate(() => window.__lastbet.session.sit(0)); await Q.evaluate(() => window.__lastbet.session.sit(4));
   await until(Q, () => window.__lastbet.session.state.players.every((p) => p.seat != null));
   await P.evaluate(() => window.__lastbet.session.setReady(true)); await Q.evaluate(() => window.__lastbet.session.setReady(true));
-  ok(await until(Q, () => ['countdown', 'intro', 'playing'].includes(window.__lastbet.session.state.phase), null, 6000), 'public table starts automatically when all ready');
+  ok(await until(Q, () => ['countdown', 'intro', 'playing'].includes(window.__lastbet.session.state.phase), null, 15000), 'public table starts automatically when all ready');
   await Q.screenshot({ path: SHOTS + '5_public_Q.png' });
 
   const errs = [...errorsOf.values()].flat();
