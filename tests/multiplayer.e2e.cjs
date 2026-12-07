@@ -38,9 +38,9 @@ async function open(ctx, name, hash = '') {
   page.on('console', (m) => { if (m.type() === 'error' && !/ws|WebSocket|ERR_FAILED|404/.test(m.text())) errorsOf.get(page).push(name + ' console: ' + m.text()); });
   page._name = name;
   await page.goto(ORIGIN + '/index.html' + hash);
-  await page.waitForFunction(() => window.__lastbet && window.__lastbet.ready);
+  await page.waitForFunction(() => window.__lastbet && window.__lastbet.ready, null, { timeout: 180000 });
   await page.keyboard.press('Space');
-  await page.waitForFunction(() => window.__lastbet.app.mode === 'menu' && window.__lastbet.network.transport, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__lastbet.app.mode === 'menu' && window.__lastbet.network.transport, null, { timeout: 60000 });
   return page;
 }
 const st = (page) => page.evaluate(() => {
@@ -58,7 +58,8 @@ const meOf = (s) => s && s.players.find((p) => p.id === s.meId);
 const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().join('|');
 
 (async () => {
-  const browser = await chromium.launch();
+  // the game is 3D (WebGL): headless Chromium needs its software GL enabled
+  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const ctx = await browser.newContext();
   await route(ctx);
 
@@ -199,7 +200,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   console.log('\n[7] reload reconnects to the same chair');
   const cSeat = meOf(sc).seat;
   await C.reload();
-  await C.waitForFunction(() => window.__lastbet && window.__lastbet.ready);
+  await C.waitForFunction(() => window.__lastbet && window.__lastbet.ready, null, { timeout: 180000 });
   await C.keyboard.press('Space');
   ok(await until(C, () => window.__lastbet.app.mode === 'table' && window.__lastbet.session.state && !window.__lastbet.app.transitioning, null, 20000), 'C walks straight back to the table after reload');
   sc = await st(C);
