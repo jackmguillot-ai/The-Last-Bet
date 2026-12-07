@@ -13,7 +13,6 @@ import { SCALE } from './render/layout.js';
 import { SeatingView } from './room/seatingView.js';
 import { DealerView } from './room/dealerView.js';
 import { TableItemsView } from './room/tableItems.js';
-import { getCharacter } from '../shared/characters.js';
 import { DeathCam } from './render/deathCam.js';
 import { settings } from './core/settings.js';
 import { PlayerManager } from './players/playerManager.js';
@@ -61,14 +60,15 @@ async function boot() {
   const deathCam = new DeathCam({ audio, settings });
   const room = new Room3D(renderer, { seating, dealerView, items, deathCam });
   const hand = room.hand;
-  items.hand = hand;
   setPortraitService(new Portraits(renderer.r, room.builder));
-  hand.onLand = (index, card) => items.landMine(card);
-  hand.onSound = (kind) => {
-    if (kind === 'deal') audio.cardDeal(0.15);
-    else if (kind === 'peek') audio.cardPeek(0.15);
-    else if (kind === 'flip') audio.cardFlip(0.15);
-    else if (kind === 'slap') { audio.cardSlap(0.1); renderer.fx.shake = Math.max(renderer.fx.shake, 0.3); }
+  // every card on the felt makes its own sounds, from where it is
+  items.onCard = (kind, seat) => {
+    const mine = seating.fpSeated && seat === seating.meSeat;
+    const pan = mine ? 0.12 : seatPan(seat);
+    if (kind === 'deal') audio.cardDeal(pan);
+    else if (kind === 'peek') audio.cardPeek(pan * (mine ? 1 : 0.8));
+    else if (kind === 'flip') audio.cardFlip(pan);
+    else if (kind === 'slap') { audio.cardSlap(pan); if (mine) renderer.fx.shake = Math.max(renderer.fx.shake, 0.3); }
   };
   const title = paintTitle(FONTS.title);
   const titleSmall = scaleTitle(title, 0.72);
@@ -114,48 +114,29 @@ async function boot() {
   });
   // ---------------------------------------------------------------- your card
   // Look first (bend the corner up), then show it (turn it onto the felt).
+  // Your card lies face down on the felt in front of you, like everyone's.
   const doPeek = () => {
     const me = session.me;
-    if (!me || !me.card || me.revealed || me.status !== STATUS.PLAYING) return;
-    hand.peek(0);
+    if (!me || !me.card || me.revealed || me.status !== STATUS.PLAYING || me.seat == null) return;
+    items.peek(me.seat, 0);
     if (!me.peeked) session.peek(0);
   };
   const doFlip = () => {
     const me = session.me;
-    if (!me || !me.card || me.revealed || me.status !== STATUS.PLAYING) return;
+    if (!me || !me.card || me.revealed || me.status !== STATUS.PLAYING || me.seat == null) return;
     if (!me.peeked) { doPeek(); return; }
     if (hud.awaiting !== 'reveal') { doPeek(); return; }
-    hand.flip(0);
+    items.flip(me.seat, 0);
     session.reveal(0);
   };
   hud.onPeek = doPeek;
   hud.onFlip = doFlip;
-  let holdTimer = null;
-  const syncHand = (state) => {
-    const me = state.players.find((p) => p.id === session.meId);
-    if (me) hand.setOwner(me.characterId, getCharacter(me.characterId).look);
-    const holding = !!(me && me.seat != null && me.card && me.status === STATUS.PLAYING && state.phase === PHASE.PLAYING);
-    if (!holding) { if (!me || !me.card) hand.clear(); return; }
-    if (hand.owns(0)) {
-      hand.setCard(0, me.card);
-      if (me.revealed) hand.flip(0);
-      return;
-    }
-    if (me.revealed) return; // already on the felt
-    // a card we never saw dealt (joined late, reconnected): give the deal
-    // event a moment to arrive first, then just put it in the hand
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => {
-      const m = session.me;
-      if (m && m.card && !m.revealed && m.status === STATUS.PLAYING && !hand.owns(0)) hand.hold(0, m.card.hidden ? null : m.card);
-    }, 350);
-  };
-  // click the card in your hand to do the obvious thing
+  // click the card on the felt to do the obvious thing
   const toLayout = (e) => {
     const r = renderer.dctx ? renderer.dctx.canvas.getBoundingClientRect() : $('#screen').getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * 480, y: ((e.clientY - r.top) / r.height) * 270 };
   };
-  const onCard = (e) => app.mode === 'table' && hand.visible && !hud.paused && !e.target.closest('button, input, a, .plate, .my-plate, .panel, .profile-card, #results') && hand.hit(toLayout(e).x, toLayout(e).y) >= 0;
+  const onCard = (e) => app.mode === 'table' && seating.fpSeated && !hud.paused && !e.target.closest('button, input, a, .plate, .my-plate, .panel, .profile-card, #results') && hand.hit(toLayout(e).x, toLayout(e).y) >= 0;
   window.addEventListener('pointerdown', (e) => {
     if (!onCard(e)) return;
     const me = session.me;
@@ -264,11 +245,12 @@ async function boot() {
     app.mode = 'table';
     room.setMode('table');
     seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
-    items.onClear(); hand.clear();
+    items.onClear();
     join();
     await new Promise((r) => setTimeout(r, 250));
     await lightsOn();
     hud.show();
+    ui.toast('Arrow keys: look around the table.', 3500);
     app.transitioning = false;
   }
 
@@ -284,7 +266,7 @@ async function boot() {
     dealer.clear();
     audio.setTension(0);
     seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
-    items.onClear(); hand.clear();
+    items.onClear();
     app.mode = 'menu';
     room.setMode('menu');
     menu.show();
@@ -305,8 +287,7 @@ async function boot() {
     // the night is over and the table reset: leave the cameras, come back to the room
     if (deathCam.active && (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN)) deathCam.stop();
     seating.setTable({ seats: state.seats, players: state.players, meId: session.meId });
-    items.syncState(state, session.meId);
-    syncHand(state);
+    items.syncState(state);
     hud.render(state);
     if (state.phase === PHASE.LOBBY && hud.consumeRematch()) {
       const me = state.players.find((p) => p.id === session.meId);
@@ -315,7 +296,7 @@ async function boot() {
   });
   const seatPan = (seat) => {
     const p = seat != null ? seating.seatScreenPoint(seat, 'body') : null;
-    return p ? (p.x - 240) / 240 : 0;
+    return p ? Math.max(-1, Math.min(1, (p.x - 240) / 240)) : 0;
   };
   session.on('event', (e) => {
     switch (e.type) {
@@ -353,27 +334,24 @@ async function boot() {
         break;
       case 'ante': items.onAnte(e.antes); audio.chips(6); break;
       case 'deal': {
-        items.onDeal(e.order);
-        const mine = seating.fpSeated ? e.order.indexOf(seating.meSeat) : -1;
-        if (mine >= 0) hand.deal(0, mine * 0.18);
-        e.order.forEach((seat, i) => i !== mine && setTimeout(() => audio.cardDeal(seatPan(seat)), i * 180));
+        // the cards make their own sounds as they leave his hand
+        items.onDeal(e.order, e.count || 1);
         break;
       }
       case 'peek':
         if (e.playerId !== session.meId) {
           seating.peek(e.playerId);
-          items.onPeek(e.seat);
-          setTimeout(() => audio.cardPeek(seatPan(e.seat) * 0.8), 350);
+          items.peek(e.seat, e.index || 0);
         }
         break;
-      case 'clear': hand.clear(); break;
+      case 'clear': items.onClear(); break;
       case 'awaiting':
         hud.setAwaiting(e.action);
         audio.setTension(e.action === 'reveal' ? 0.7 : 0);
         break;
       case 'reveal':
-        if (e.playerId === session.meId && hand.owns(0)) { hand.setCard(0, e.card); hand.flip(0); } // the hand plays its own sounds
-        else audio.cardFlip(seatPan(e.seat));
+        // the owner turns it over onto the felt (it plays its own sounds)
+        if (e.seat != null) items.flip(e.seat, e.index || 0);
         break;
       case 'payout':
         items.onPayout(e.seat); audio.chips(10, seatPan(e.seat));
@@ -413,11 +391,19 @@ async function boot() {
   });
 
   // ---------------------------------------------------------------- input
+  // the arrow keys turn your head at the table (held: room3d eases it)
+  const LOOK_KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+  const releaseLook = () => { for (const k in room.lookKeys) room.lookKeys[k] = false; };
+  window.addEventListener('keyup', (e) => { const k = LOOK_KEYS[e.key]; if (k) room.lookKeys[k] = false; });
+  window.addEventListener('blur', releaseLook);
   window.addEventListener('keydown', (e) => {
-    if (e.target && e.target.tagName === 'INPUT') return;
+    if (e.target && e.target.tagName === 'INPUT') { releaseLook(); return; }
     if (app.mode === 'splash') { e.preventDefault(); leaveSplash(); return; }
     if (app.mode === 'table' && deathCam.inCamera && !hud.paused && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault(); deathCam.switchCam(e.key === 'ArrowLeft' ? -1 : 1); return;
+    }
+    if (app.mode === 'table' && LOOK_KEYS[e.key] && !deathCam.inCamera && !hud.paused && !panels.isOpen && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault(); room.lookKeys[LOOK_KEYS[e.key]] = true; return;
     }
     if (app.mode === 'table' && !hud.paused && !panels.isOpen && session.active && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === 'Enter' || e.key === 't' || e.key === 'T') { e.preventDefault(); hud.focusChat(); return; }
@@ -462,7 +448,6 @@ async function boot() {
     dealer.update(dt);
     deathCam.update(dt);
     hud.tick();
-    if (hand.holding) { const m = session.me; if (m && m.card && !m.card.hidden) hand.setCard(0, m.card); }
     if (!dealer.cur && seating.lookAt) seating.lookAt = null;
 
     // menu idle chatter

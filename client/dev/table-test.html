@@ -1,0 +1,32 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#000}canvas{display:block;width:1280px;height:720px;image-rendering:pixelated}</style></head><body>
+<canvas id="screen"></canvas>
+<script type="module">
+// The table, frame by frame: everyone seated, cards dealt, peeked and shown
+// on demand. ?seat=N puts you in chair N; ?seats=N sets the table size.
+// window.frame(n) steps n frames of 1/30 s and renders.
+import { World3D } from '../world/world3d.js';
+import { Room3D } from '../world/room3d.js';
+import { SeatingView } from '../room/seatingView.js';
+import { DealerView } from '../room/dealerView.js';
+import { TableItemsView } from '../room/tableItems.js';
+const q = new URLSearchParams(location.search);
+const w = new World3D(document.getElementById('screen'), { bloom: true, limitedPalette: true, dither: true, grain: 0.6, flicker: 0 });
+const seating = new SeatingView(), dealerView = new DealerView(), items = new TableItemsView(seating);
+const room = new Room3D(w, { seating, dealerView, items, deathCam: null });
+const seats = +(q.get('seats') || 6), me = +(q.get('seat') || 0);
+const ids = ['widow', 'butcher', 'gent', 'drifter', 'debtor', 'saint', 'kid', 'debtor'];
+const players = Array.from({ length: seats }, (_, i) => ({ id: 'p' + i, seat: i, characterId: ids[i], status: 'playing', username: ids[i], balance: 1000, card: { rank: 2 + ((i * 5) % 13), suit: '♠♥♦♣'[i % 4] } }));
+const state = { seats, players, pot: 600 };
+seating.setTable({ seats, players, meId: 'p' + me });
+room.setMode('table');
+let t = 0;
+const step = (n) => { for (let i = 0; i < n; i++) { t += 1 / 30; w.update(1 / 30, t); room.update(1 / 30, t); } };
+window.room = room; window.items = items; window.world = w; window.state = state;
+while (room.building) { room.builder.pump(50); await new Promise((r) => setTimeout(r, 20)); step(1); }
+step(30);
+window.deal = () => { items.onDeal(players.map((p) => p.seat)); items.syncState(state); };
+window.reveal = (s) => { state.players[s].revealed = true; items.syncState(state); };
+window.frame = (n = 1) => { step(n); w.render(); };
+w.render();
+window.done = true;
+</script></body></html>

@@ -1,19 +1,23 @@
 // Table3D: what lies on the felt, in 3D. Chip stacks in front of every
-// seat and in the pot, chips sliding to the pot and back, cards dealt from
-// the dealer's hand in a spinning arc, turned over when revealed, and the
-// near corner bent up when someone across the table looks at theirs. The
-// state is TableItemsView's; this only puts it in the room.
+// seat and in the pot, chips sliding to the pot and back, and every seat's
+// cards: dealt from the dealer's hand in a spinning arc, lying face down in
+// front of their owner, a corner bent up when they peek, turned over the far
+// edge onto the felt when they show. The state is TableItemsView's and the
+// shapes are world/cardMotion.js's; this only puts them in the room, and
+// tells the cast where each owner's hand has to be (action()).
 import * as THREE from '../vendor/three/three.module.js';
-import { TABLE, SLOT_ANG, feltPoint } from './layout3d.js';
+import { TABLE, SLOT_ANG, seatFrame, cardFrame } from './layout3d.js';
+import { CARD_W, CARD_H, handSlots, peekShape, flipShape, dealShape } from './cardMotion.js';
 import { cardSprite } from '../render/cardArt.js';
 import { lathe } from './geom.js';
 
 const TT = TABLE.top;
-export const CARD_W = 0.063, CARD_H = 0.088;
+export { CARD_W, CARD_H };
 const CHIP_R = 0.02, CHIP_H = 0.0036;
 const CHIP_COLS = [0x7a1414, 0x1a1a1c, 0xc8b898, 0x2a3a5a];
 const MAX_CHIPS = 400;
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
 const texCache = new Map();
 export function cardTexture(card) {
@@ -27,45 +31,63 @@ export function cardTexture(card) {
   }
   return t;
 }
+// the same art mirrored left to right: what is printed on a card's underside
+// reads correctly once the card is turned over
+const mirrorCache = new Map();
+export function cardUnderTexture(card) {
+  const tex = cardTexture(card || 'blank');
+  let m = mirrorCache.get(tex);
+  if (!m) { m = tex.clone(); m.wrapS = THREE.RepeatWrapping; m.repeat.x = -1; m.offset.x = 1; m.needsUpdate = true; mirrorCache.set(tex, m); }
+  return m;
+}
 
-// A card: front and back faces on a finely divided plane, so a corner can
-// be bent up. Local frame: x across, z along (toward the holder: +z), y up.
+// A card: two faces on one finely divided plane, so a corner can bend. The
+// top (seen from above while it lies face down) carries the back design; the
+// underside carries the face, mirrored, as printed on the far side of the
+// stock. So nothing swaps when it turns over: the underside simply comes up.
+//   group  placed on the felt, turned square to its owner (+z toward them)
+//   pivot  the far edge (local z = -h/2): a flip turns the card about it
+//   body   the card itself, centred on the pivot's +z side
 export class CardMesh {
   constructor() {
     this.group = new THREE.Group();
+    this.pivot = new THREE.Group();
+    this.body = new THREE.Group();
+    this.pivot.position.z = -CARD_H / 2;
+    this.body.position.z = CARD_H / 2;
+    this.group.add(this.pivot); this.pivot.add(this.body);
     this.geo = new THREE.PlaneGeometry(CARD_W, CARD_H, 8, 11);
     this.geo.rotateX(-Math.PI / 2);
     this.base = this.geo.attributes.position.array.slice();
-    this.front = new THREE.Mesh(this.geo, new THREE.MeshStandardMaterial({ map: cardTexture(null), roughness: 0.55, alphaTest: 0.5, side: THREE.FrontSide }));
-    this.back = new THREE.Mesh(this.geo, new THREE.MeshStandardMaterial({ map: cardTexture(null), roughness: 0.55, alphaTest: 0.5, side: THREE.BackSide }));
-    // the back face is seen from below: mirror its texture so it reads
-    this.back.material.map = cardTexture(null);
-    for (const m of [this.front, this.back]) {
-      m.castShadow = true; m.receiveShadow = true; this.group.add(m);
+    const mat = (map, side) => new THREE.MeshStandardMaterial({
+      map, roughness: 0.55, alphaTest: 0.5, side,
       // card stock is pale and catches stray light: a touch of self-light
-      // keeps a card's design readable out of the lamp's pool
-      m.material.emissive = new THREE.Color(0xffffff);
-      m.material.emissiveIntensity = 0.16;
-      m.material.emissiveMap = m.material.map;
-    }
+      // keeps a card readable out of the lamp's pool
+      emissive: new THREE.Color(0xffffff), emissiveIntensity: 0.16, emissiveMap: map,
+    });
+    this.top = new THREE.Mesh(this.geo, mat(cardTexture(null), THREE.FrontSide));
+    this.under = new THREE.Mesh(this.geo, mat(cardUnderTexture(null), THREE.BackSide));
+    for (const m of [this.top, this.under]) { m.castShadow = true; m.receiveShadow = true; this.body.add(m); }
     this.card = undefined;
     this.bent = 0;
+    this.corner = V();
   }
-  // which face is up: the front shows `card` (null = the back design)
-  setFace(card) {
+  // what is printed on the underside (null: not known to you, a blank face)
+  setCard(card) {
     if (card === this.card) return;
     this.card = card;
-    this.front.material.map = this.front.material.emissiveMap = cardTexture(card);
-    this.front.material.needsUpdate = true;
+    const t = cardUnderTexture(card);
+    this.under.material.map = this.under.material.emissiveMap = t;
+    this.under.material.needsUpdate = true;
   }
   // bend the corner at local (sx * w/2, sz * h/2) up by angle theta along a
   // fold `depth` metres in from it
-  bend(theta, depth, sx = -1, sz = 1) {
+  bend(theta, depth, sx = 1, sz = 1) {
     const p = this.geo.attributes.position.array, b = this.base;
     if (theta <= 0.001 && this.bent <= 0.001) return;
     this.bent = theta;
     const cx = sx * CARD_W / 2, cz = sz * CARD_H / 2;
-    // fold line normal (from corner inward), unit
+    // the fold runs across the corner, a little steeper than 45 degrees
     let nx = -sx * 0.62, nz = -sz * 0.78; const nl = Math.hypot(nx, nz); nx /= nl; nz /= nl;
     const c = Math.cos(theta), s = Math.sin(theta);
     for (let i = 0; i < p.length; i += 3) {
@@ -73,14 +95,30 @@ export class CardMesh {
       const d = (x - cx) * nx + (z - cz) * nz; // distance in from the corner
       const k = depth - d;                      // how far past the fold
       if (k > 0) {
-        // rotate the flap about the fold line
-        p[i] = x + nx * k * (1 - c); p[i + 1] = k * s; p[i + 2] = z + nz * k * (1 - c);
+        // rotate the flap about the fold line (it curls a touch as it goes)
+        const kk = k * (1 + k * 4 * s);
+        p[i] = x + nx * kk * (1 - c); p[i + 1] = kk * s; p[i + 2] = z + nz * kk * (1 - c);
       } else { p[i] = x; p[i + 1] = 0; p[i + 2] = z; }
     }
     this.geo.attributes.position.needsUpdate = true;
     this.geo.computeVertexNormals();
+    this.geo.computeBoundingSphere();
   }
+  // the bent corner's tip, in world space
+  cornerWorld(out = V()) {
+    const g = this.geo.attributes.position;
+    const i = g.count - 1; // (+w/2, +h/2): the last vertex of the last row
+    return out.set(g.getX(i), g.getY(i), g.getZ(i)).applyMatrix4(this.under.matrixWorld);
+  }
+  // a point given in the body's own frame, in world space
+  bodyWorld(x, y, z, out = V()) { return out.set(x, y, z).applyMatrix4(this.body.matrixWorld); }
 }
+
+// where an owner's right hand goes for each move, in the card's own frame:
+// for a peek the hand lies beside the card on the right (so the owner can
+// see under the corner it lifts); for a flip it is behind the near edge
+const WRIST_PEEK = [0.075, 0.03, 0.02];
+const WRIST_FLIP = [0.022, 0.04, 0.06];
 
 export class Table3D {
   constructor(world, items, seating, cast) {
@@ -97,7 +135,9 @@ export class Table3D {
     this.chips.frustumCulled = false;
     this.chips.count = 0;
     this.group.add(this.chips);
-    this.cards = new Map(); // seat -> CardMesh
+    this.meshes = new Map();   // 'seat:index' -> CardMesh
+    this.actions = new Map();  // seat -> what the owner's hand is doing (see action())
+    this.dealing = null;       // the card in the air, if any: { seat, k }
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(1, 1, 1); this._p = new THREE.Vector3(); this._c = new THREE.Color();
     this._e = new THREE.Euler();
   }
@@ -113,22 +153,15 @@ export class Table3D {
     return t;
   }
 
-  // the slot key of an absolute seat (ME for yours), or null if not shown
-  keyOf(seat) {
-    const S = this.seating;
-    if (seat === S.meSeat && S.me) return 'ME';
-    const s = S.slots.find((x) => x.seat === seat);
-    return s ? s.key : null;
-  }
-  // where a seat's chips sit, and its card
-  chipSpot(key) {
-    if (key === 'ME') return { x: 0.3, z: TABLE.rz - 0.16 };
-    const p = feltPoint(SLOT_ANG[key], 0.12);
-    return p;
-  }
-  cardSpot(key) {
-    if (key === 'ME') return { x: 0.1, z: TABLE.rz - 0.3 };
-    return feltPoint(SLOT_ANG[key], 0.3);
+  // the angle of an absolute seat's chair, or null if the table has no such seat
+  angleOf(seat) { const a = SLOT_ANG['S' + seat]; return a == null ? null : a; }
+  // where a seat's chips sit: on the felt, to the owner's left of their cards
+  chipSpot(seat) {
+    const a = this.angleOf(seat);
+    if (a == null) return null;
+    const f = seatFrame(a);
+    const inset = 0.12 + TABLE.rail + 0.1;
+    return { x: f.x - f.nx * inset - f.nz * 0.17, z: f.z - f.nz * inset + f.nx * 0.17 };
   }
   potSpot() { return { x: 0, z: -0.12 }; }
 
@@ -164,17 +197,14 @@ export class Table3D {
     const it = this.items;
     let n = 0;
     for (const [seat, bal] of it.stacks) {
-      const key = this.keyOf(seat);
-      if (!key) continue;
-      const p = this.chipSpot(key);
-      n = this._stack(n, p.x, p.z, bal, seat);
+      const p = this.chipSpot(seat);
+      if (p) n = this._stack(n, p.x, p.z, bal, seat);
     }
     if (it.pot > 1) { const p = this.potSpot(); n = this._stack(n, p.x, p.z, it.pot, 7); }
     for (const f of it.flying) {
       if (f.t < 0 || n >= MAX_CHIPS) continue;
-      const fromKey = f.fromSeat != null ? this.keyOf(f.fromSeat) : null, toKey = f.toSeat != null ? this.keyOf(f.toSeat) : null;
-      const from = fromKey ? this.chipSpot(fromKey) : this.potSpot();
-      const to = toKey ? this.chipSpot(toKey) : this.potSpot();
+      const from = (f.fromSeat != null && this.chipSpot(f.fromSeat)) || this.potSpot();
+      const to = (f.toSeat != null && this.chipSpot(f.toSeat)) || this.potSpot();
       const e = ease(f.t);
       const x = from.x + (to.x - from.x) * e + (f.jx || 0) * 0.04 * Math.sin(e * Math.PI);
       const z = from.z + (to.z - from.z) * e;
@@ -187,47 +217,124 @@ export class Table3D {
     if (this.chips.instanceColor) this.chips.instanceColor.needsUpdate = true;
   }
 
+  // ---------------------------------------------------------------- cards
+  _mesh(id) {
+    let cm = this.meshes.get(id);
+    if (!cm) { cm = new CardMesh(); this.meshes.set(id, cm); this.group.add(cm.group); }
+    return cm;
+  }
+
+  // where card i of a hand of n rests: position on the felt and its turn
+  restPose(seat, i, n) {
+    const a = this.angleOf(seat);
+    if (a == null) return null;
+    const cf = cardFrame(a), sl = handSlots(n)[i];
+    // card frame axes: right = (nz, -nx), toward the owner = (nx, nz)
+    const x = cf.x + cf.nz * sl.x + cf.nx * sl.z, z = cf.z - cf.nx * sl.x + cf.nz * sl.z;
+    return { x, z, ry: cf.ry + sl.ry, y: TT + 0.0007 + i * 0.0004 };
+  }
+
   _updateCards(dt, t) {
     const it = this.items, seen = new Set();
-    const from = this.cast.dealerHand(new THREE.Vector3());
-    for (const [seat, c] of it.cards) {
-      if (c.dealT <= 0 || it._inHand(seat)) continue;
-      const key = this.keyOf(seat);
-      if (!key) continue;
-      seen.add(seat);
-      let cm = this.cards.get(seat);
-      if (!cm) { cm = new CardMesh(); this.cards.set(seat, cm); this.group.add(cm.group); }
-      const dest = this.cardSpot(key);
-      const f = this.cast.seatOf(key);
-      const e = ease(c.dealT);
-      // dealt: from his hand, spinning flat through the air, landing square to the seat
-      const x = from.x + (dest.x - from.x) * e, z = from.z + (dest.z - from.z) * e;
-      const y = from.y + (TT + 0.0008 - from.y) * e + Math.sin(e * Math.PI) * 0.12;
-      const spin = (1 - e) * Math.PI * 3;
-      const mine = key === 'ME';
-      // face up once revealed (the turn about its long side), or yours, landed
-      const up = c.faceUp ? ease(Math.min(1, c.flipT)) : 0;
-      const flipAng = c.faceUp ? up * Math.PI : 0;
-      const showFront = c.faceUp ? up > 0.5 : false;
-      cm.setFace(showFront || (mine && c.card && !c.faceUp && false) ? c.card : null);
-      // while face down, the "front" shows the back design; once it has turned
-      // past edge-on, the front shows the face and the card lies rolled 180°
-      cm.group.position.set(x, y + Math.sin(flipAng) * CARD_W * 0.5, z);
-      cm.group.rotation.set(0, 0, 0);
-      cm.group.rotateY(f.ry + spin);
-      cm.group.rotateZ(c.faceUp ? (showFront ? flipAng - Math.PI : flipAng) : 0);
-      // a card just slapped down squashes, then settles
-      const slap = c.slapT != null ? Math.sin(Math.min(1, c.slapT / 0.25) * Math.PI) * 0.06 : 0;
-      cm.group.scale.set(1 + slap, 1, 1 + slap);
-      // someone across the table bends the near corner up to look
-      const pk = c.peekT != null ? peekCurve(c.peekT) : 0;
-      cm.bend(pk * 1.9, 0.012 + pk * 0.03, -1, 1);
+    const from = this.cast.dealerHand(V());
+    this.actions.clear();
+    this.dealing = null;
+    for (const [seat, hand] of it.hands) {
+      const n = hand.length;
+      hand.forEach((c, i) => {
+        const rest = this.restPose(seat, i, n);
+        if (!rest || c.dealT <= 0) return;
+        const id = seat + ':' + i;
+        seen.add(id);
+        const cm = this._mesh(id);
+        cm.setCard(c.card);
+        cm.group.visible = true;
+        cm.group.scale.set(1, 1, 1);
+        cm.pivot.rotation.set(0, 0, 0);
+        cm.pivot.position.y = 0;
+        let theta = 0, depth = 0.01;
+        if (c.dealT < 1) {
+          // in the air: from his hand, spinning flat, landing square to the seat
+          const d = dealShape(c.dealT);
+          cm.group.position.set(from.x + (rest.x - from.x) * d.e, from.y + (rest.y - from.y) * d.e + d.arc, from.z + (rest.z - from.z) * d.e);
+          cm.group.rotation.set(0, rest.ry + d.spin, 0);
+          // still tilted from the flick until it settles on the nap
+          cm.group.rotateX((1 - d.e) * 0.25);
+          if (!this.dealing || c.dealT > this.dealing.k) this.dealing = { seat, k: c.dealT, to: V(rest.x, rest.y, rest.z) };
+        } else {
+          cm.group.position.set(rest.x, rest.y, rest.z);
+          cm.group.rotation.set(0, rest.ry, 0);
+          if (c.faceUp) cm.pivot.rotation.x = -Math.PI;
+        }
+        if (c.peekT != null) {
+          const P = peekShape(c.peekT);
+          theta = P.theta; depth = P.depth;
+          if (!this.actions.has(seat)) this.actions.set(seat, { kind: 'peek', cm, P, w: P.reach, index: i });
+        }
+        if (c.flipT != null) {
+          const F = flipShape(c.flipT);
+          cm.pivot.rotation.x = -F.phi;
+          cm.pivot.position.y = F.hop;
+          cm.group.scale.set(1 + F.slap, 1, 1 + F.slap);
+          this.actions.set(seat, { kind: 'flip', cm, F, w: F.reach, index: i });
+        }
+        cm.bend(theta, depth, 1, 1);
+      });
     }
-    for (const [seat, cm] of this.cards) if (!seen.has(seat)) { this.group.remove(cm.group); this.cards.delete(seat); }
+    for (const [id, cm] of this.meshes) if (!seen.has(id)) { this.group.remove(cm.group); this.meshes.delete(id); }
+    this.group.updateMatrixWorld(true);
+  }
+
+  // What a seat's right hand is doing with its cards this frame, or null:
+  // { kind: 'peek' | 'flip', w: how far it has come (0..1), wrist: where the
+  //   wrist goes (world), look: the card (world), curl, thumb }
+  action(seat) {
+    const a = this.actions.get(seat);
+    if (!a || a.w <= 0.001) return null;
+    const cm = a.cm;
+    if (a.kind === 'peek') {
+      // the thumb rides the corner up; the fingers lie across the card
+      const tip = cm.cornerWorld(V());
+      const off = V(...WRIST_PEEK).applyQuaternion(cm.group.getWorldQuaternion(this._q));
+      const hold = a.P.lifting;
+      return {
+        kind: 'peek', w: a.w, wrist: tip.add(off), look: cm.bodyWorld(0, 0, 0),
+        curl: [0.35 + hold * 0.25, 0.45 + hold * 0.3, 0.6 + hold * 0.35, 0.7 + hold * 0.35], thumb: 0.15 + hold * 0.5,
+      };
+    }
+    // flip: the fingers take the near edge and ride it over until it falls away
+    const F = a.F;
+    const edge = cm.bodyWorld(CARD_W * 0.25, 0, CARD_H / 2);
+    // let go: the hand stays about where it released the edge, then draws back
+    if (F.holding) cm.release = null;
+    else if (!cm.release) cm.release = edge.clone();
+    const at = F.holding ? edge : cm.release;
+    const off = V(...WRIST_FLIP).applyQuaternion(cm.group.getWorldQuaternion(this._q));
+    return {
+      kind: 'flip', w: a.w, wrist: at.clone().add(off), look: cm.group.getWorldPosition(V()),
+      curl: F.holding ? [0.55, 0.65, 0.75, 0.85] : [0.2, 0.25, 0.3, 0.35], thumb: F.holding ? 0.6 : 0.2,
+    };
+  }
+
+  // which of a seat's cards is under a layout point (480x270), or -1
+  hit(seat, x, y) {
+    const hand = this.items.cardsOf(seat);
+    for (let i = hand.length - 1; i >= 0; i--) {
+      const cm = this.meshes.get(seat + ':' + i);
+      if (!cm || hand[i].dealT < 1) continue;
+      const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => this.world.project(cm.bodyWorld(sx * CARD_W * 0.6, 0, sz * CARD_H * 0.6)));
+      if (pts.some((p) => p.behind)) continue;
+      if (inPoly(pts, x, y)) return i;
+    }
+    return -1;
   }
 }
 
-function peekCurve(t) {
-  const k = (a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)));
-  return ease(k(0.35, 0.7)) * (1 - ease(k(1.45, 1.8)));
+function inPoly(pts, x, y) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i], b = pts[j];
+    if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
 }

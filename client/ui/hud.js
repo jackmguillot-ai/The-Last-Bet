@@ -176,7 +176,32 @@ export class TableHUD {
       if (btn.textContent !== txt) btn.textContent = txt;
     }
   }
-  tick() { if (this.visible && this.state) this._renderPhase(); }
+  tick() {
+    if (!this.visible || !this.state) return;
+    this._renderPhase();
+    this._placePlates();
+  }
+
+  // Nameplates ride the heads: your view turns (arrow keys, parallax), so
+  // every frame they are put back over their chairs, and hidden while a
+  // chair is behind you or off the edge of the screen.
+  _placePlates() {
+    if (!this.seating.pointFor) return;
+    let any = false;
+    for (const el of this.plates.children) {
+      if (el.dataset.fixed) continue;
+      const seat = Number(el.dataset.seat);
+      if (!Number.isFinite(seat)) continue;
+      const p = this.seating.pointFor('S' + seat, 'plate');
+      const off = p.behind || p.x < -40 || p.x > 520 || p.y > 300;
+      el.style.visibility = off ? 'hidden' : '';
+      if (off) continue;
+      el.style.left = `${Math.round(p.x)}px`;
+      el.style.top = `${Math.round(Math.max(30, p.y))}px`;
+      any = true;
+    }
+    if (any) this._separatePlates();
+  }
 
   // ---- lobby info block (top-left): host, counts, game, standing, tools
   _renderInfo() {
@@ -256,39 +281,52 @@ export class TableHUD {
   }
 
   // ---- nameplates and open chairs
+  // The plates are rebuilt only when what they say changes (state arrives
+  // often; a plate swapped out from under the pointer would eat the click).
+  // Where they sit is _placePlates()'s job, every frame.
   _renderPlates(state, me) {
-    this.plates.innerHTML = '';
+    const nodes = [];
     const lobby = LOBBY_PHASES.has(state.phase);
     const mySeated = me && me.seat != null;
     const anchors = this.seating.nameplateAnchors();
     // standing viewer at a full table: the chair "under the camera" is someone else's
     if (me && me.seat == null) {
       const under = state.players.find((p) => p.seat === this.seating.meSeat);
-      if (under) anchors.push({ seat: under.seat, player: under, x: 240, y: 246, scale: 1 });
-      else if (this.seating.meSeat < state.seats) anchors.push({ seat: this.seating.meSeat, player: null, x: 240, y: 232, scale: 1, here: true });
+      if (under) anchors.push({ seat: under.seat, player: under, x: 240, y: 246, scale: 1, fixed: true });
+      else if (this.seating.meSeat < state.seats) anchors.push({ seat: this.seating.meSeat, player: null, x: 240, y: 232, scale: 1, here: true, fixed: true });
     }
     for (const a of anchors) {
       const p = a.player;
       const style = { left: `${Math.round(a.x)}px`, top: `${Math.round(Math.max(30, a.y))}px` };
+      const fixed = a.fixed ? '1' : undefined;
       if (!p) {
         if (!lobby || !me) continue;
-        this.plates.append(h('button', {
-          class: 'plate empty take', style, 'data-seat': a.seat,
+        nodes.push(h('button', {
+          class: 'plate empty take', style, 'data-seat': a.seat, 'data-fixed': fixed,
           onclick: (e) => { e.stopPropagation(); this.session.sit(a.seat); },
         }, h('div', { class: 'pn' }, a.here ? 'TAKE THIS SEAT' : mySeated ? 'MOVE HERE' : 'TAKE SEAT'), h('div', { class: 'ps' }, `CHAIR ${a.seat + 1}`)));
         continue;
       }
       const cls = ['plate', p.status === STATUS.ELIMINATED && 'eliminated', p.status === STATUS.WINNER && 'winner', !p.connected && 'away', p.ready && lobby && 'is-ready'].filter(Boolean).join(' ');
       const statusText = !p.connected ? 'AWAY' : (STATUS_LABEL[p.status] || p.status);
-      const plate = h('div', { class: cls, style, 'data-player': p.id, onclick: (e) => { e.stopPropagation(); this.showCard(p, a.x, a.y); } },
+      const plate = h('div', { class: cls, style, 'data-player': p.id, 'data-seat': a.seat, 'data-fixed': fixed, onclick: (e) => {
+        e.stopPropagation();
+        const cur = (this.state && this.state.players.find((x) => x.id === p.id)) || p;
+        this.showCard(cur, parseFloat(plate.style.left) || a.x, parseFloat(plate.style.top) || a.y);
+      } },
         h('div', { class: 'pn' }, p.username),
         h('div', { class: 'pb' }, money(p.balance)),
         h('div', { class: `ps st-${p.connected ? p.status : 'disconnected'}` }, (p.ready && lobby ? '✓ ' : '') + statusText),
         p.id === state.hostId && state.isPrivate ? h('span', { class: 'tag' }, 'HOST') : p.isBot ? h('span', { class: 'tag house' }, 'HOUSE') : null,
         p.card && p.revealed ? h('span', { class: 'card-tag' + (/[♥♦]/.test(cardLabel(p.card)) ? ' red' : '') }, cardLabel(p.card)) : null,
       );
-      this.plates.append(plate);
+      nodes.push(plate);
     }
+    const key = nodes.map((n) => n.outerHTML.replace(/ style="[^"]*"/g, '')).join('');
+    if (key === this._platesKey && this.plates.children.length === nodes.length) return;
+    this._platesKey = key;
+    this.plates.replaceChildren(...nodes);
+    this._placePlates();
     this._separatePlates();
   }
 
@@ -351,13 +389,40 @@ export class TableHUD {
 
   // Keep nameplates on screen and nudge apart any that overlap (wide tables
   // put neighbouring seats' plates close together). Positions are in virtual px.
+  _plateObstacles() {
+    const host = (this.plates.parentElement || this.plates).getBoundingClientRect();
+    const k = host.width / 480 || 1;
+    const out = [];
+    for (const el of [this.info, document.querySelector('#hud .hud-top-left')]) {
+      if (!el || el.offsetParent === null) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      out.push({ x0: (r.left - host.left) / k, y0: (r.top - host.top) / k, x1: (r.right - host.left) / k, y1: (r.bottom - host.top) / k });
+    }
+    return out;
+  }
   _separatePlates() {
-    const items = [...this.plates.children].map((el) => {
-      const w = el.offsetWidth, hgt = el.offsetHeight;
+    const items = [...this.plates.children].filter((el) => el.style.visibility !== 'hidden').map((el) => {
+      // sizes are measured once per plate (this runs every frame)
+      if (!el._w) { el._w = el.offsetWidth; el._h = el.offsetHeight; }
+      const w = el._w, hgt = el._h;
       return { el, w, h: hgt, x: parseFloat(el.style.left) - w / 2, y: parseFloat(el.style.top) - hgt };
     });
-    // keep clear of the top edge, and of the chat box and emote row (top right)
-    const clamp = (r) => { r.x = Math.max(3, Math.min(477 - r.w, r.x)); r.y = Math.max(r.x + r.w > 338 ? 56 : 26, r.y); };
+    // keep clear of the top edge, the chat box and emote row (top right) and
+    // the table's info block (top left): a plate over one slides out from
+    // under it, whichever way is shortest
+    const obstacles = this._plateObstacles();
+    const clamp = (r) => {
+      r.x = Math.max(3, Math.min(477 - r.w, r.x)); r.y = Math.max(r.x + r.w > 338 ? 56 : 26, r.y);
+      for (const o of obstacles) {
+        if (r.x >= o.x1 || r.x + r.w <= o.x0 || r.y >= o.y1 || r.y + r.h <= o.y0) continue;
+        const down = o.y1 + 2 - r.y, right = o.x1 + 2 - r.x, left = r.x + r.w - (o.x0 - 2);
+        if (down <= right && down <= left) r.y += down;
+        else if (right <= left && o.x1 + 2 + r.w <= 477) r.x += right;
+        else if (o.x0 - 2 - r.w >= 3) r.x -= left;
+        else r.y += down;
+      }
+    };
     items.forEach(clamp);
     for (let pass = 0; pass < 6; pass++) {
       let moved = false;

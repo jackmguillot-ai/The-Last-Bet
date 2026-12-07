@@ -46,6 +46,7 @@ export class World3D {
     this.hurt = 0;
     this.frameNo = 0;
     this._v = new THREE.Vector3();
+    this.turn = { yaw: 0, pitch: 0 };  // looking around from where the rig points (arrow keys)
     this.fixed = false;   // no head bob / parallax (security cameras)
     this.cctv = false;
     // a camera at the rig's destination, for stable UI anchors
@@ -85,6 +86,7 @@ export class World3D {
     // a slow breath in the shoulders
     if (!this.fixed) c.position.y += Math.sin(t * 1.6) * 0.003;
     const look = this.cam.look.clone().addScaledVector(right, this.par.x * 0.32).add(new THREE.Vector3(0, -this.par.y * 0.22, 0));
+    if (!this.fixed) turnLook(c.position, look, this.turn);
     c.lookAt(look);
     if (this.fx.shake > 0.02) {
       c.rotation.z += (Math.random() - 0.5) * 0.02 * this.fx.shake;
@@ -110,7 +112,11 @@ export class World3D {
   // world point -> layout units, through the camera's destination pose
   projectRef(p) {
     const c = this.refCam;
-    c.position.copy(this.view.pos); c.lookAt(this.view.look);
+    c.position.copy(this.view.pos);
+    const look = this._lk || (this._lk = new THREE.Vector3());
+    look.copy(this.view.look);
+    if (!this.fixed) turnLook(c.position, look, this.turn);
+    c.lookAt(look);
     if (c.fov !== this.view.fov) { c.fov = this.view.fov; c.updateProjectionMatrix(); }
     c.updateMatrixWorld();
     const v = this._v.set(p[0] ?? p.x, p[1] ?? p.y, p[2] ?? p.z).project(c);
@@ -122,4 +128,16 @@ export class World3D {
     const v = this._v.set(p[0] ?? p.x, p[1] ?? p.y, p[2] ?? p.z).project(this.camera);
     return { x: (v.x + 1) / 2 * LW, y: (1 - v.y) / 2 * LH, behind: v.z > 1 };
   }
+}
+
+// turn a look-at point about the eye: yaw about the vertical (+ is to the
+// left), pitch up and down (+ is up), keeping its distance
+function turnLook(eye, look, turn) {
+  if (!turn.yaw && !turn.pitch) return look;
+  const dx = look.x - eye.x, dy = look.y - eye.y, dz = look.z - eye.z;
+  const d = Math.hypot(dx, dy, dz) || 1;
+  const h = Math.atan2(dx, dz) + turn.yaw;
+  const e = Math.max(-1.35, Math.min(1.35, Math.asin(Math.max(-1, Math.min(1, dy / d))) + turn.pitch));
+  look.set(eye.x + Math.sin(h) * Math.cos(e) * d, eye.y + Math.sin(e) * d, eye.z + Math.cos(h) * Math.cos(e) * d);
+  return look;
 }

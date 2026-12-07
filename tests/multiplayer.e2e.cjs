@@ -34,7 +34,7 @@ async function open(ctx, name, hash = '') {
   const page = await ctx.newPage();
   await page.setViewportSize({ width: 960, height: 540 });
   errorsOf.set(page, []);
-  page.on('pageerror', (e) => errorsOf.get(page).push(name + ': ' + e.message));
+  page.on('pageerror', (e) => { errorsOf.get(page).push(name + ': ' + e.message); console.log(`  ! ${name} page error: ${e.message}`, (e.stack || '').split('\n').slice(1, 4).join(' | ')); });
   page.on('console', (m) => { if (m.type() === 'error' && !/ws|WebSocket|ERR_FAILED|404/.test(m.text())) errorsOf.get(page).push(name + ' console: ' + m.text()); });
   page._name = name;
   await page.goto(ORIGIN + '/index.html' + hash);

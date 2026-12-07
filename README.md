@@ -55,8 +55,8 @@ cards. For a fully trusted referee, use the Node server.
 
 **Lobby.** Everyone arrives standing and picks a chair (click an open chair).
 The lobby shows the room code, host, counts, ready marks, the game, and who is
-standing. You can stand up, ready up, LEAN IN [L], chat [ENTER], and use six
-gestures [1–6]. Characters also fidget on their own: they drum their fingers,
+standing. You can stand up, ready up, LEAN IN [L], chat [ENTER], use six gestures
+[1–6], and look around the table with the arrow keys. Characters also fidget on their own: they drum their fingers,
 look around and lean in. Public tables start themselves when every seated
 player is ready. Private hosts get HOST TOOLS: number of chairs, game choice
 (locked games shown), clearly labelled HOUSE players, asking someone to
@@ -98,7 +98,11 @@ client/
     builder.js, buildWorker sculpting runs in a worker pool
     characterModel.js       skinned model: skeleton, IK arms, hands, face
     cast.js                 seats everyone, poses them, the dealer
-    table3d.js, hand3d.js   cards and chips; your first-person hands
+    layout3d.js             the room in metres; chairs spread evenly round
+                            the table, the dealer at the far end
+    cardMotion.js           card moves (deal, peek, flip) as plain maths,
+                            for any number of cards a hand
+    table3d.js, hand3d.js   cards and chips on the felt; your own body
     room3d.js, portraits.js camera modes, CCTV views, UI anchors; portraits
   render/                   palette, card faces, title art, death cam
   room/                     table state: seating, dealer view (gestures),
@@ -138,14 +142,26 @@ tests/engine.test.mjs       engine tests on a virtual clock
   and eyes track the dealer, a peeked card or you; hands move on springs and
   IK (tap, knock, reach, spread); smokers take drags. The dealer gestures
   from `room/dealerView.js` with two-bone IK arms and glowing eyes.
-- **Your hands** (`world/hand3d.js`): your own model, seen from its eyes,
-  holds the card in the left hand. PEEK bends the near corner up with your
-  right thumb; FLIP turns it face up onto the felt.
+- **Cards on the felt.** Every card lies face down in front of its owner
+  (`world/table3d.js`). PEEK: the owner's hand comes to it and the thumb
+  lifts the near corner, bending it up to read the index underneath. SHOW:
+  the hand takes the near edge, lifts it and turns the card over its far
+  edge toward the dealer; it lands face up and stays. Every player does
+  this, bots and other people as well as you. The moves are plain maths in
+  `world/cardMotion.js`, and the per-card clocks in `room/tableItems.js`
+  take a hand of any size (`p.cards` or `p.card`), so hold'em, baccarat or
+  draw only need their own deal order and reveal rules.
+- **Your seat is your view.** The camera sits in your own chair, wherever it
+  is at the table (in multiplayer everyone sees from their own seat). The
+  arrow keys turn your head, far enough to see everyone at the table but
+  never round behind you; the pointer still moves your view a little. Your
+  eyes drop to your card on their own while you work it.
 - **Portraits** (`world/portraits.js`) are photographs of the same models,
   quantized to the palette.
 - **The dead watch through the cameras.** CCTV views are real cameras in the
   room (`CCTV` in `world/room3d.js`); `render/deathCam.js` adds the lens,
-  scanlines and tape noise.
+  scanlines and tape noise. Before that, the blood: one solid red curtain
+  with a soft, rounded front pours down the screen.
 
 ## Where things go next
 

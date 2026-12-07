@@ -1,6 +1,7 @@
 // DeathCam: what you see when the house settles you.
 //   1. BLOOD    a gun-barrel style wash: blood pours down from the top edge in
-//               uneven, dripping curtains until it covers the screen.
+//               one solid curtain with a soft, rounded front until it
+//               covers the screen.
 //   2. FLICKER  the picture stutters: blood, black, static, torn frames.
 //   3. CAMERA   you're out of your body and on the security system: a green
 //               night-vision feed of the live table (wide fisheye, scanlines,
@@ -12,6 +13,7 @@
 import { W, H, RW, RH, SCALE } from './layout.js';
 
 const BLOOD_T = 2.7;     // the wash
+const BLOOD = '#a8000b'; // one colour, deep and wet
 const FLICKER_T = 1.3;   // the stutter
 const FADE_OUT_T = 0.5;
 
@@ -50,7 +52,7 @@ export class DeathCam {
     this.fade = 0;
     this.closing = false;
     this.cam = 1;
-    this.drips = makeDrips();
+    this.drips = makeCurtain();
     this.emit('stage', 'blood');
   }
   stop(immediate = false) {
@@ -121,70 +123,59 @@ export class DeathCam {
   _blood(ctx, t) {
     const D = this.drips;
     const k = Math.min(1, t / BLOOD_T);
-    // the room dims and reddens underneath, more gently than the blood itself
-    ctx.save();
-    ctx.globalCompositeOperation = 'multiply';
-    const m = Math.min(1, k * 1.3);
-    ctx.fillStyle = `rgb(${Math.round(255 - 60 * m)}, ${Math.round(255 - 190 * m)}, ${Math.round(255 - 195 * m)})`;
+    // the room dims underneath as it comes
+    ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.55, k * 0.7)})`;
     ctx.fillRect(0, 0, W, H);
-    ctx.restore();
 
-    // the sheet: a smooth, scalloped curtain, plus rivulets running ahead
-    const edge = new Float32Array(D.cols);
-    for (let i = 0; i < D.cols; i++) edge[i] = this._front(i, t);
-    for (const r of D.rivers) {
-      const tt = Math.max(0, t - r.start);
-      const extra = Math.min(r.max, r.speed * tt + 0.5 * 60 * tt * tt);
-      for (let j = -r.w; j <= r.w; j++) {
-        const c = r.col + j;
-        if (c < 0 || c >= D.cols) continue;
-        const prof = Math.sqrt(Math.max(0, 1 - (j / (r.w + 0.6)) ** 2)); // rounded rivulet
-        edge[c] = Math.max(edge[c], this._front(r.col, t) + extra * prof);
-      }
+    // One solid colour: a single curtain pouring from the top edge, its
+    // front in slow, soft, rounded lobes. It is painted into a mask first so
+    // its rim (dark outside, glossy inside) follows the one edge.
+    const M = (this._mask ||= layer()), G = (this._gloss ||= layer());
+    const m = M.ctx;
+    m.setTransform(1, 0, 0, 1, 0, 0); m.clearRect(0, 0, RW, RH);
+    m.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    m.fillStyle = BLOOD;
+    const n = D.cols, step = W / (n - 1);
+    const fy = (i) => this._front(i, t);
+    m.beginPath();
+    m.moveTo(-2, -2);
+    m.lineTo(-2, fy(0));
+    // a smooth front: quadratic through the midpoints of the samples
+    for (let i = 0; i < n - 1; i++) {
+      const x0 = i * step, x1 = (i + 1) * step;
+      m.quadraticCurveTo(x0, fy(i), (x0 + x1) / 2, (fy(i) + fy(i + 1)) / 2);
     }
-    const body = ctx.createLinearGradient(0, 0, 0, H);
-    body.addColorStop(0, '#300000');
-    body.addColorStop(0.55, '#5a0202');
-    body.addColorStop(1, '#740404');
-    ctx.fillStyle = body;
-    ctx.beginPath();
-    ctx.moveTo(0, -1);
-    for (let i = 0; i < D.cols; i++) { ctx.lineTo(i * 2, edge[i]); ctx.lineTo(i * 2 + 2, edge[i]); }
-    ctx.lineTo(W, -1);
-    ctx.closePath();
-    ctx.fill();
-    // wet, lit leading edge: bright band, highlight line and a soft shadow below
-    for (let i = 0; i < D.cols; i++) {
-      const y = edge[i];
-      if (y <= 0 || y > H + 6) continue;
-      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(i * 2, y, 2, 1);
-      ctx.fillStyle = '#9c0a08'; ctx.fillRect(i * 2, y - 5, 2, 5);
-      ctx.fillStyle = '#c41a12'; ctx.fillRect(i * 2, y - 2, 2, 2);
-      if ((i + D.gloss[i]) % 3 === 0) { ctx.fillStyle = '#ff6a4a'; ctx.fillRect(i * 2, y - 2, 1, 1); }
-    }
-    // drops hanging at the tips of the rivulets
-    for (const r of D.rivers) {
-      const y = edge[r.col];
-      if (y <= 4 || y > H + 8) continue;
-      const rad = r.w + 1.1;
-      ctx.fillStyle = '#a00c0a';
-      ctx.beginPath(); ctx.ellipse(r.col * 2 + 1, y - rad * 0.5, rad, rad * 1.3, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#d42a1c'; ctx.fillRect(r.col * 2, y - rad * 1.2, 1, 2);
-      ctx.fillStyle = 'rgba(255,170,140,0.8)'; ctx.fillRect(r.col * 2 - 1, y - rad * 1.1, 1, 1);
-    }
-    // glossy runs inside the sheet
-    ctx.fillStyle = 'rgba(190, 30, 22, 0.16)';
-    for (const st of D.streaks) {
-      const bottom = Math.min(edge[st.col] - 8, st.y0 + st.len);
-      if (bottom > st.y0 + 4) ctx.fillRect(st.col * 2, st.y0, 1, bottom - st.y0);
-    }
+    m.lineTo(W + 2, fy(n - 1));
+    m.lineTo(W + 2, -2);
+    m.closePath();
+    m.fill();
+    // the blood, with a soft dark rim just outside its edge (wet on the glass)
+    ctx.save();
+    ctx.shadowColor = 'rgba(16, 0, 0, 0.9)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 1.5;
+    ctx.drawImage(M.c, 0, 0, W, H);
+    ctx.restore();
+    // the glossy rim: a lighter band riding just inside the lower edge
+    const gl = G.ctx;
+    gl.setTransform(1, 0, 0, 1, 0, 0);
+    gl.globalCompositeOperation = 'source-over';
+    gl.clearRect(0, 0, RW, RH);
+    gl.drawImage(M.c, 0, 0);
+    gl.globalCompositeOperation = 'source-in';
+    gl.fillStyle = '#ff5a48'; gl.fillRect(0, 0, RW, RH);
+    gl.globalCompositeOperation = 'destination-out';
+    gl.drawImage(M.c, 0, -Math.round(2.2 * SCALE));
+    ctx.save();
+    ctx.globalAlpha = 0.32;
+    ctx.drawImage(G.c, 0, 0, W, H);
+    ctx.restore();
     // once it covers everything, it keeps going darker
-    if (k > 0.78) {
-      ctx.fillStyle = `rgba(14, 0, 0, ${Math.min(0.75, (k - 0.78) * 3)})`;
+    if (k > 0.8) {
+      ctx.fillStyle = `rgba(20, 0, 0, ${Math.min(0.7, (k - 0.8) * 3.2)})`;
       ctx.fillRect(0, 0, W, H);
     }
   }
-
   // ---------------------------------------------------------------- 2. flicker
   _flicker(ctx, t, calm) {
     const k = t / FLICKER_T;
@@ -208,11 +199,8 @@ export class DeathCam {
     if (hash(slice * 3.1 + 9) > 0.93) { ctx.fillStyle = 'rgba(255,240,230,0.35)'; ctx.fillRect(0, 0, W, H); }
   }
   _bloodStill(ctx, level) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.fillStyle = '#ff3226'; ctx.fillRect(0, 0, W, H);
-    ctx.restore();
-    ctx.fillStyle = `rgba(42, 0, 0, ${0.88 * level})`;
+    ctx.fillStyle = BLOOD; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = `rgba(20, 0, 0, ${0.6 * (1 - level)})`;
     ctx.fillRect(0, 0, W, H);
   }
   _tear(ctx, seed) {
@@ -356,31 +344,25 @@ function buildMap(cam) {
   return map;
 }
 
-function makeDrips() {
-  const cols = W / 2;
+// an offscreen canvas the size of the display
+function layer() {
+  const c = document.createElement('canvas'); c.width = RW; c.height = RH;
+  return { c, ctx: c.getContext('2d') };
+}
+
+function makeCurtain() {
+  const cols = 61;  // samples of the front across the screen
   // the curtain's delay varies smoothly across the screen (a few slow waves),
   // so it arrives in rounded lobes instead of a straight line
   const p1 = Math.random() * 6, p2 = Math.random() * 6, p3 = Math.random() * 6;
   const delay = new Float32Array(cols), speed = new Float32Array(cols);
   for (let i = 0; i < cols; i++) {
-    const w = Math.sin(i * 0.045 + p1) * 0.5 + Math.sin(i * 0.11 + p2) * 0.28 + Math.sin(i * 0.27 + p3) * 0.1;
-    delay[i] = 0.35 + w * 0.32;
-    speed[i] = 34 + Math.sin(i * 0.07 + p2) * 6;
+    const u = i * 8;
+    const w = Math.sin(u * 0.02 + p1) * 0.55 + Math.sin(u * 0.047 + p2) * 0.3 + Math.sin(u * 0.09 + p3) * 0.15;
+    delay[i] = 0.3 + w * 0.2;
+    speed[i] = 34 + Math.sin(u * 0.035 + p2) * 6;
   }
-  // rivulets that run ahead of the sheet, each ending in a drop
-  const rivers = [];
-  for (let k = 0; k < 26; k++) {
-    rivers.push({
-      col: 2 + Math.floor(Math.random() * (cols - 4)),
-      w: Math.random() < 0.3 ? 1 : 0,
-      start: 0.15 + Math.random() * 1.1,
-      speed: 25 + Math.random() * 55,
-      max: 18 + Math.random() * 70,
-    });
-  }
-  const gloss = Array.from({ length: cols }, () => Math.floor(Math.random() * 3));
-  const streaks = Array.from({ length: 22 }, () => ({ col: Math.floor(Math.random() * cols), y0: Math.random() * 160, len: 14 + Math.random() * 40 }));
-  return { cols, delay, speed, accel: 95, rivers, gloss, streaks };
+  return { cols, delay, speed, accel: 95 };
 }
 
 function hash(n) { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }

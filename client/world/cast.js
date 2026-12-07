@@ -8,7 +8,7 @@ import * as THREE from '../vendor/three/three.module.js';
 import { CharacterModel } from './characterModel.js';
 import { geometryFrom, sculptMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
-import { TABLE, SLOT_ANG, DEALER_Z, seatFrame, feltPoint } from './layout3d.js';
+import { TABLE, SLOT_ANG, DEALER_Z, seatFrame } from './layout3d.js';
 import { DOOR } from './bar.js';
 import { getCharacter } from '../../shared/characters.js';
 import { STATUS } from '../../shared/constants.js';
@@ -32,6 +32,14 @@ function springV(s, target, dt, k = 120, d = 18) {
   _v.copy(target).sub(s.p).multiplyScalar(k).addScaledVector(s.v, -d);
   s.v.addScaledVector(_v, dt);
   s.p.addScaledVector(s.v, dt);
+  return s.p;
+}
+
+// follow a target closely (a hand holding something that moves)
+function pinV(s, target, dt) {
+  if (!s.v) { s.v = V(); s.p = target.clone(); }
+  s.p.lerp(target, Math.min(1, dt * 22));
+  s.v.set(0, 0, 0);
   return s.p;
 }
 
@@ -97,7 +105,7 @@ export class Cast {
   }
 
   // ------------------------------------------------------------------ seats
-  // the 3D frame of a slot key (ME, NL, ML, FL, FR, MR, NR)
+  // the 3D frame of a slot key ('S3' for seat 3, ME for yours)
   seatOf(key) { return seatFrame(SLOT_ANG[key]); }
   // world position of a seated head (for anchors and pointing)
   headWorld(key, out = V()) {
@@ -105,17 +113,19 @@ export class Cast {
     return out.set(f.x - f.nx * 0.03, 1.28, f.z - f.nz * 0.03);
   }
 
+  // a chair per seat, put where the layout says this frame (the layout
+  // changes with the seat count and with which chair is yours)
   _chair(key) {
     if (!this.chairGeo) return null;
     let c = this.chairs.get(key);
     if (!c) {
       c = new THREE.Mesh(this.chairGeo, this.chairMat);
       c.castShadow = true; c.receiveShadow = true;
-      const f = this.seatOf(key);
-      c.position.set(f.x, 0, f.z); c.rotation.y = f.ry;
       this.group.add(c);
       this.chairs.set(key, c);
     }
+    const f = this.seatOf(key);
+    c.position.set(f.x, 0, f.z); c.rotation.y = f.ry;
     return c;
   }
 
@@ -164,8 +174,8 @@ export class Cast {
     this.time = t;
     const S = this.seating;
     const used = new Set();
-    // the chairs at this table: yours and every visible slot
-    const keys = ['ME', ...S.slots.map((s) => s.key)];
+    // a chair at every seat of this table (yours is one of them)
+    const keys = Object.keys(SLOT_ANG).filter((k) => k !== 'ME');
     for (const k of keys) { const c = this._chair(k); if (c) c.visible = true; }
     for (const [k, c] of this.chairs) if (!keys.includes(k)) c.visible = false;
 
@@ -245,7 +255,9 @@ export class Cast {
     let target;
     const dealerHead = V(0, 1.68, DEALER_Z + 0.1);
     if (a.emote && a.emote.kind === 'glare') target = this.camEye.clone();
-    else if (a.peekT != null) { const fp = this._cardSpot(slot); target = V(fp.x, TABLE.top, fp.z); }
+    const act = this.table ? this.table.action(slot.seat) : null;
+    if (act) target = act.look.clone();
+    else if (a.peekT != null) { const rp = this.table && this.table.restPose(slot.seat, 0, 1); target = rp ? V(rp.x, TABLE.top, rp.z) : dealerHead; }
     else target = dealerHead;
     const tm = this._toModel(m, target).sub(head);
     let yaw = Math.atan2(tm.x, tm.z), pitch = Math.atan2(tm.y, Math.hypot(tm.x, tm.z));
@@ -284,13 +296,10 @@ export class Cast {
       tR.y += 0.008;
     }
     if (o.knock) { tR.y += o.knock * 0.014; tR.z -= 0.03; curlR = [1.4, 1.5, 1.5, 1.4]; thumbR = 0.9; }
-    if (o.reachR) {
-      // to their card, the thumb under the near corner
-      const fp = this._cardSpot(slot);
-      const cm = this._toModel(m, V(fp.x, TABLE.top + 0.02, fp.z));
-      tR = tR.lerp(cm, ease(o.reachR));
-      tR.y += Math.sin(Math.min(1, o.reachR) * Math.PI) * 0.03;
-      curlR = [0.3, 0.4, 0.5, 0.55]; thumbR = 0.3;
+    // working a card on the felt (peek, flip): the table says where the hand goes
+    if (act) {
+      const h = this.cardHand(m, act, tR);
+      tR = h.target; curlR = h.curl; thumbR = h.thumb;
     }
     // smokers bring it to their lips now and then
     if (rec.cig) {
@@ -308,7 +317,7 @@ export class Cast {
       curlL = [0.25, 0.3, 0.9, 1.0]; thumbL = 0.4;
     }
     st.L ||= {}; st.R ||= {};
-    const pL = springV(st.L, tL, dt, 160, 22), pR = springV(st.R, tR, dt, 160, 22);
+    const pL = springV(st.L, tL, dt, 160, 22), pR = act && act.w > 0.98 ? pinV(st.R, tR, dt) : springV(st.R, tR, dt, 160, 22);
     m.reach('L', pL, V(0.7, -1, -0.4).normalize());
     m.reach('R', pR, V(-0.7, -1, -0.4).normalize());
     if (spread > 0.05) { m.rot('handL', 0, 0, -spread * 1.2); m.rot('handR', 0, 0, spread * 1.2); }
@@ -321,9 +330,17 @@ export class Cast {
     }
   }
 
-  _cardSpot(slot) {
-    const p = feltPoint(SLOT_ANG[slot.key], 0.3);
-    return { x: p.x, z: p.z };
+  // The hand that works a card: from where it rests (model space) toward the
+  // wrist point the table gives, arcing up off the felt on the way, the
+  // fingers set for the move. Shared by everyone at the table, you included.
+  cardHand(m, act, rest) {
+    const w = ease(act.w);
+    const at = this._toModel(m, act.wrist);
+    const target = rest.clone().lerp(at, w);
+    target.y += Math.sin(w * Math.PI) * 0.035;
+    const k = w;
+    const lerpA = (a, b) => a.map((v, i) => v + (b[i] - v) * k);
+    return { target, curl: lerpA([0.15, 0.2, 0.22, 0.25], act.curl), thumb: 0.1 + (act.thumb - 0.1) * k, w };
   }
 
   _sheet(key, slotKey, k, pres) {
@@ -397,6 +414,18 @@ export class Cast {
         if (Math.sin(t * 0.5) > 0.6) poseR = 'drum';
       }
     }
+    // dealing: the right hand goes out toward the chair the card flies to,
+    // flicking it off the top of the deck in the left
+    const deal = this.table && this.table.dealing;
+    if (deal && g !== 'point' && g !== 'door') {
+      const d = toM(deal.to);
+      const out = V(d.x, 0, d.z).normalize();
+      const flick = Math.sin(Math.min(1, deal.k * 2.2) * Math.PI);
+      R = V(-0.08 + out.x * 0.22, tableY + 0.1 + flick * 0.04, rimZ + 0.22 + Math.max(0, out.z) * 0.12);
+      L = V(0.12, tableY + 0.08, rimZ + 0.16);
+      poseR = 'flat'; poseL = 'hold';
+      lean += 0.15;
+    }
     m.rot('spine', lean * 0.6 + breath * 0.004, 0, 0);
     m.rot('chest', lean * 0.5 + breath * 0.006, 0, 0);
     const bob = (a.bob || 0) * 0.02;
@@ -422,6 +451,7 @@ export class Cast {
     const handPose = (side, pose) => {
       if (pose === 'point') m.fingers(side, [0, 1.5, 1.6, 1.6], 0.7, 0);
       else if (pose === 'open') { m.fingers(side, [0.05, 0.05, 0.08, 0.1], -0.1, 1); m.rot('hand' + side, 0, 0, side === 'L' ? -0.9 : 0.9); }
+      else if (pose === 'hold') { m.fingers(side, [0.55, 0.6, 0.7, 0.8], 0.5, 0.2); m.rot('hand' + side, 0, 0, side === 'L' ? -0.6 : 0.6); }
       else if (pose === 'drum') m.fingers(side, [0, 1, 2, 3].map((i) => 0.1 + Math.max(0, Math.sin(t * 12 - i * 0.8)) * 0.5), 0.1, 0.25);
       else m.fingers(side, [0.12, 0.15, 0.18, 0.2], 0.05, 0.3);
     };

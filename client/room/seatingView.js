@@ -1,8 +1,10 @@
 // SeatingView: places players into chairs around the table and animates them.
-// Input is a plain table description (seat count + players); absolute seat
-// numbers are rotated so the local player always sits at the bottom
-// (first-person), and opponents fill the visible slots left -> right.
-import { SLOT_LAYOUTS, slotGeometry } from '../render/layout.js';
+// Input is a plain table description (seat count + players). Chairs keep
+// their real places around the table (world/layout3d.js spreads them
+// evenly, the dealer at the far end); your view is from your own chair,
+// and every other chair is a slot keyed by its seat number ('S3').
+import { setSeatLayout } from '../world/layout3d.js';
+import { PEEK_T } from '../world/cardMotion.js';
 import { getCharacter } from '../../shared/characters.js';
 import { STATUS, TABLE } from '../../shared/constants.js';
 
@@ -15,8 +17,8 @@ function blinkCurve(age) {
   return 1 - k * k * (3 - 2 * k);
 }
 
-// How long each synced gesture plays, in seconds.
-const PEEK_DUR = 1.9;
+// How long each synced gesture plays, in seconds (a peek is the card's own).
+const PEEK_DUR = PEEK_T;
 export const EMOTE_DUR = { nod: 1.1, shake: 1.2, knock: 1.1, laugh: 1.6, glare: 2.0, shrug: 1.3 };
 
 export class SeatingView {
@@ -47,12 +49,14 @@ export class SeatingView {
     }
     this.meSeat = anchor < 0 ? 0 : anchor;
     this.seatCount = n;
-    const layout = SLOT_LAYOUTS[n - 1];
+    setSeatLayout(n, this.meSeat);
     const prev = new Map(this.slots.map((s) => [s.seat, s]));
-    this.slots = layout.map((key, i) => {
-      const seat = (this.meSeat + 1 + i) % n;
+    const others = [];
+    for (let i = 1; i < n; i++) others.push((this.meSeat + i) % n);
+    this.slots = others.map((seat) => {
+      const key = 'S' + seat;
       const player = players.find((p) => p.seat === seat) || null;
-      const geom = this.geomFor ? this.geomFor(key) : slotGeometry(key);
+      const geom = this.geomFor ? this.geomFor(key) : { key, x: 240, y: 120, scale: 1, facing: 0, rim: { x: 240, y: 150 }, headY: 90 };
       let anim = null;
       if (player) {
         anim = this.anims.get(player.id);

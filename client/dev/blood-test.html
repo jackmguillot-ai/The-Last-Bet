@@ -1,0 +1,14 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#000}canvas{display:block;width:1280px;height:720px;image-rendering:pixelated}</style></head><body>
+<canvas id="c" width="640" height="360"></canvas>
+<script type="module">
+// The death cam's blood pour at a given time: ?t=1.2 (seconds)
+import { DeathCam } from '../render/deathCam.js';
+const q = new URLSearchParams(location.search);
+const c = document.getElementById('c'), ctx = c.getContext('2d');
+const g = ctx.createLinearGradient(0, 0, 0, 360); g.addColorStop(0, '#1a1210'); g.addColorStop(1, '#3a1a14');
+const dc = new DeathCam({});
+dc.start();
+window.draw = (t) => { ctx.fillStyle = g; ctx.fillRect(0, 0, 640, 360); ctx.fillStyle = '#6a2018'; ctx.beginPath(); ctx.ellipse(320, 300, 280, 90, 0, 0, 7); ctx.fill(); dc.t = t; dc.stage = 'blood'; dc.render(ctx); };
+window.draw(+(q.get('t') || 1));
+window.done = true;
+</script></body></html>
