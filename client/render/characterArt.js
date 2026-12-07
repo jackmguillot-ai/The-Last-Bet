@@ -31,7 +31,8 @@ function rad(ctx, x, y, r0, r1, stops, x1 = x, y1 = y) {
 export function headPos(look, o) {
   const breath = Math.sin((o.t || 0) * 1.6 + (o.phase || 0)) * 0.6;
   const lean = o.lean || 0;
-  return { x: (o.turn || 0) * 1.2, y: -57 + breath * 0.5 + lean * 4, breath };
+  // headDX/headDY: gesture offsets (nod, laugh); shoulderDY: shrug
+  return { x: (o.turn || 0) * 1.2 + (o.headDX || 0), y: -57 + breath * 0.5 + lean * 4 + (o.headDY || 0) + (o.shoulderDY || 0) * 0.8, breath };
 }
 
 // ---------------------------------------------------------------- chair
@@ -85,7 +86,7 @@ export function drawCharacterBody(ctx, look, o = {}) {
   if (o.sheet) return drawSheet(ctx, look, o);
   const W = BUILD_W[look.build] || 20;
   const hp = headPos(look, o);
-  const sh = -40 + hp.breath * 0.6 + (o.lean || 0) * 3;
+  const sh = -40 + hp.breath * 0.6 + (o.lean || 0) * 3 + (o.shoulderDY || 0);
   const coat = look.coat.color;
   const trim = look.coat.trim || shade(coat, 0.7);
 
@@ -521,7 +522,7 @@ export function drawCharacterHands(ctx, look, o = {}) {
   const tap = o.tap ? Math.max(0, Math.sin((o.t || 0) * 14)) * 0.8 : 0;
   for (const side of [-1, 1]) {
     const sx = side * (W - 4), sy = -2;
-    const hx = side * (7 + (o.handSpread || 0)), hy = 9 + (o.handFwd || 0);
+    const hx = side * (7 + (o.handSpread || 0)), hy = 9 + (o.handFwd || 0) - (side === 1 ? (o.knock || 0) : 0);
     // forearm
     ctx.beginPath();
     ctx.moveTo(sx - side * 4, sy); ctx.lineTo(sx + side * 3, sy + 1);

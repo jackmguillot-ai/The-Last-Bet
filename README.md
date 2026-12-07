@@ -1,10 +1,12 @@
-# THE LAST BET — Stage 1 foundation
+# THE LAST BET — Stage 2: online tables
 
 A browser game set in an underground gambling club that should have closed
-decades ago. This stage builds the world, the menus, the players, the dealer
-and the plumbing. The real games and real multiplayer come later.
+decades ago. Stage 1 built the world, menus, players and dealer. Stage 2 adds
+online play: 2–6 real players share a table, choose chairs, talk, gesture and
+ready up. The real gambling games come in later stages.
 
-No build step and no dependencies. Plain ES modules.
+No build step and no dependencies. Plain ES modules. (`npm run build:html`
+bundles everything into one file, `dist/the-last-bet.html`.)
 
 ## Run it
 
@@ -15,9 +17,57 @@ npm start
 Then open http://localhost:8080. This serves the game and a WebSocket
 endpoint at `/ws`.
 
-Any static file server works too, for example `python3 -m http.server`. Without
-the Node server the game falls back to an in-browser table automatically
-(OFFLINE mode, house players only).
+Any static file server works too, for example `python3 -m http.server`.
+
+## Multiplayer
+
+The game picks the first of these that works:
+
+| Mode | When | Who decides outcomes |
+|---|---|---|
+| **ARKA** | hosted on Arka Games (`/player.html`) | the room's Arka host browser |
+| **ONLINE** | served by `npm start` (WebSocket at `/ws`) | the Node server |
+| **ARKA TEST MODE** | anywhere else with the Arka kit loaded | the first tab |
+| **OFFLINE** | no network at all | this browser; chairs filled by HOUSE players |
+
+The Arka kit loads from `<script src="https://arkagames.fun/sdk/arka-multiplayer.js">`
+in `<head>`, before the game. Only its documented API is used:
+`Arka.on/off`, `Arka.send`, `Arka.sendTo`, `Arka.players`, `Arka.me`,
+`Arka.host`, `Arka.isHost`, `Arka.room`, `Arka.status`, `Arka.mode` and
+`Arka.prompt.invite()`.
+
+**Rooms on Arka.** Public matchmaking, private rooms, room codes, joining by
+code and invites all live in Arka's own room menu. The kit has no call to
+create or join a room from inside a game. The game shows the room you are in
+(`Arka.room`), uses it as the table code, and offers INVITE FRIENDS. With our
+own server, the game itself makes 4-letter private codes and runs quick-play.
+
+**Authority.** Clients only send *intents* (sit, stand, ready, chat, emote,
+lean, reveal, and host tools). `shared/tableEngine.js` validates every one,
+then decides cards, payouts and eliminations. It runs on the Node server, or,
+on Arka, in the Arka host's browser (as Arka's docs advise). That host
+broadcasts state with every hidden card masked. Each player's own card goes
+only to them (`Arka.sendTo`). Guests accept state only from `Arka.host`, so a
+guest cannot forge balances or act for someone else. When the host leaves, the
+next player Arka names takes over: chairs, balances and chat survive, and a
+night in progress is called off, because nobody else ever held the hidden
+cards. For a fully trusted referee, use the Node server.
+
+**Lobby.** Everyone arrives standing and picks a chair (click an open chair).
+The lobby shows the room code, host, counts, ready marks, the game, and who is
+standing. You can stand up, ready up, LEAN IN [L], chat [ENTER], and use six
+gestures [1–6]. Characters also fidget on their own: they drum their fingers,
+look around and lean in. Public tables start themselves when every seated
+player is ready. Private hosts get HOST TOOLS: number of chairs, game choice
+(locked games shown), clearly labelled HOUSE players, asking someone to
+stand, and BEGIN NOW.
+
+**Reconnect.** A per-tab key in `sessionStorage` survives a reload. The table
+holds your chair for 45 s, and a reload walks you straight back to it.
+
+**Testing.** Open the game in several tabs of one browser: the Arka kit's test
+mode puts them at one table. Add `#public` to the address for public-table
+rules. `node tests/engine.test.mjs` runs the engine tests.
 
 ## Layout
 
@@ -47,13 +97,15 @@ client/
   dealer/dealerController   typewriter speech, voice blips, jaw movement
   audio/audio.js            fully synthesized Web Audio: music, rain,
                             room tone, SFX, dealer voice
-  net/network.js            transports: LocalTransport (in-browser engine)
-                            and WsTransport (server), same protocol
+  net/network.js            picks a transport: Arka, WsTransport (server),
+                            LocalTransport (offline); same protocol
+  net/arkaTransport.js      Arka kit transport, host-authoritative engine
   game/session.js           client-side mirror of the table you sit at
   ui/                       menu, panels, HUD, dialogue, portraits
   dev/                      room-test.html / art-test.html for art work
 
 server/                     zero-dependency Node HTTP + WebSocket server
+tests/engine.test.mjs       engine tests on a virtual clock
 ```
 
 ## Where things go next
@@ -62,11 +114,8 @@ server/                     zero-dependency Node HTTP + WebSocket server
   as `highCard.js` (`anteFor`, `deal`, `resolve`, or whatever the game needs).
   Flip its status to `ready` in `registry.js`. Then call it from
   `TableEngine._runGame`. Dealer lines for it go in `dealerLines.js`.
-- **Real multiplayer.** The client only ever talks through
-  `network.send(MSG.*)` and listens for `state` / `event` messages. Point
-  `Network.init` at a real server (or keep `server/server.js`, which already
-  runs `TableEngine` authoritatively per room, with quick-play and 4-letter
-  private codes). `snapshotFor(viewerId)` already hides other players'
-  unrevealed cards.
+- **New intents.** Add a case to `TableEngine.handle()`. Every transport
+  forwards actions there unchanged, so a new intent works online, on Arka and
+  offline at once.
 - **New characters.** Add an entry with a `look` object to
   `shared/characters.js`. The art is procedural, so no image files are needed.

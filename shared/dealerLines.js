@@ -17,6 +17,29 @@ export const LINES = {
     { text: '{name} has left the table.', gesture: 'idle' },
     { text: 'The chair is cold already.', gesture: 'tilt' },
   ],
+  seated: [
+    { text: '{name} takes a chair.', gesture: 'point' },
+    { text: 'Sit, {name}. Get comfortable. It will not last.', gesture: 'point' },
+    { text: 'That chair has had worse company, {name}.', gesture: 'tilt' },
+  ],
+  stood: [
+    { text: '{name} stands. Second thoughts?', gesture: 'tilt' },
+    { text: 'Standing, {name}? The floor does not pay.', gesture: 'idle' },
+  ],
+  unseated: [
+    { text: '{name} has been asked to stand.', gesture: 'point' },
+  ],
+  dropped: [
+    { text: '{name} has gone quiet. The chair will wait. Briefly.', gesture: 'tilt' },
+    { text: 'We lost {name} to the dark. For now.', gesture: 'idle' },
+  ],
+  returned: [
+    { text: '{name} returns. The chair kept warm.', gesture: 'point' },
+    { text: 'Back so soon, {name}? Good.', gesture: 'tilt' },
+  ],
+  ledger: [
+    { text: 'The lights failed. The night starts over.', gesture: 'present' },
+  ],
   forfeit: [
     { text: '{name} tried to leave. No one leaves the table.', gesture: 'lean' },
     { text: '{name} walked away. The debt walks with them.', gesture: 'lean' },

@@ -5,7 +5,9 @@
   "private": true,
   "scripts": {
     "start": "node server/server.js",
-    "build:html": "node tools/build-html.mjs"
+    "build:html": "node tools/build-html.mjs",
+    "test": "node tests/engine.test.mjs",
+    "test:e2e": "node tests/multiplayer.e2e.cjs"
   },
   "engines": {
     "node": ">=18"

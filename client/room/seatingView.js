@@ -10,6 +10,9 @@ import {
 } from '../render/characterArt.js';
 import { shade } from '../render/noise.js';
 
+// How long each synced gesture plays, in seconds.
+const EMOTE_DUR = { nod: 1.1, shake: 1.2, knock: 1.1, laugh: 1.6, glare: 2.0, shrug: 1.3 };
+
 export class SeatingView {
   constructor() {
     this.seatCount = TABLE.QUICKPLAY_SEATS;
@@ -28,7 +31,15 @@ export class SeatingView {
     const players = table.players || [];
     const me = players.find((p) => p.id === table.meId) || null;
     this.me = me;
-    this.meSeat = me ? me.seat : 0;
+    // The camera sits in your chair. Standing, it hovers over the first open
+    // chair (the one you'd most likely take), so the room still makes sense.
+    this.standing = !!me && me.seat == null;
+    let anchor = me && me.seat != null ? me.seat : -1;
+    if (anchor < 0) {
+      if (this.standing && this.meSeat < n && !players.some((p) => p.seat === this.meSeat)) anchor = this.meSeat; // keep the view steady
+      else for (let s = 0; s < n && anchor < 0; s++) if (!players.some((p) => p.seat === s)) anchor = s;
+    }
+    this.meSeat = anchor < 0 ? 0 : anchor;
     this.seatCount = n;
     const layout = SLOT_LAYOUTS[n - 1];
     const prev = new Map(this.slots.map((s) => [s.seat, s]));
@@ -40,7 +51,12 @@ export class SeatingView {
       if (player) {
         anim = this.anims.get(player.id);
         if (!anim) {
-          anim = { presence: 0, phase: Math.random() * 10, blinkT: 1 + Math.random() * 4, blink: 0, turn: -geom.facing * 0.6, tap: false, tapT: 0, sheet: 0 };
+          anim = {
+            presence: 0, phase: Math.random() * 10, blinkT: 1 + Math.random() * 4, blink: 0, turn: -geom.facing * 0.6,
+            tap: false, tapT: 0, sheet: 0, lean: 0,
+            fidget: null, fidgetT: 2 + Math.random() * 5, // idle habit: look around / lean in / drum fingers
+            emote: null,                                    // synced gesture: { kind, t }
+          };
           this.anims.set(player.id, anim);
         }
       }
@@ -92,17 +108,60 @@ export class SeatingView {
       a.blinkT -= dt;
       if (a.blinkT <= 0) { a.blink = 0.13; a.blinkT = 2 + Math.random() * 5; }
       if (a.blink > 0) a.blink -= dt;
-      // glance toward whoever is speaking, else toward the dealer
+      // idle habits: more often when money is on the line
+      const nervous = s.player.status === STATUS.PLAYING ? 1 : s.player.status === STATUS.READY ? 0.5 : 0.2;
+      a.fidgetT -= dt * (0.6 + nervous);
+      if (a.fidget) { a.fidget.t -= dt; if (a.fidget.t <= 0) a.fidget = null; }
+      if (!a.fidget && a.fidgetT <= 0) {
+        a.fidgetT = 3 + Math.random() * 6;
+        const r = Math.random();
+        if (r < 0.4) a.fidget = { kind: 'look', t: 1.2 + Math.random() * 1.4, dir: (Math.random() * 2 - 1) * 1.1 };
+        else if (r < 0.65) a.fidget = { kind: 'lean', t: 1.6 + Math.random() * 2.2 };
+        else a.fidget = { kind: 'tap', t: 1.5 + Math.random() * 2 };
+      }
+      // glance toward whoever is speaking, else toward the dealer (or wherever a habit takes them)
       let target = -s.geom.facing * 0.7;
       if (this.lookAt) target = Math.max(-1, Math.min(1, (this.lookAt.x - s.geom.x) / 90));
-      a.turn += (target - a.turn) * Math.min(1, dt * 2);
+      else if (a.fidget && a.fidget.kind === 'look') target = a.fidget.dir;
+      if (a.emote && a.emote.kind === 'glare') target = Math.max(-1, Math.min(1, (240 - s.geom.x) / 90)); // stare down the camera
+      a.turn += (target - a.turn) * Math.min(1, dt * (a.fidget && a.fidget.kind === 'look' ? 3 : 2));
       a.tapT -= dt;
-      if (a.tapT <= 0) { a.tap = Math.random() < 0.3; a.tapT = 1.5 + Math.random() * 3; }
+      if (a.tapT <= 0) { a.tap = Math.random() < 0.15 + nervous * 0.25; a.tapT = 1.5 + Math.random() * 3; }
+      // leaning in: the player's own (synced) pose, a nervous habit, or a glare
+      const leanTarget = s.player.lean ? 1 : (a.emote && a.emote.kind === 'glare') ? 0.9 : (a.fidget && a.fidget.kind === 'lean') ? 0.55 : 0;
+      a.lean += (leanTarget - a.lean) * Math.min(1, dt * 3);
+      if (a.emote) { a.emote.t += dt; if (a.emote.t >= (EMOTE_DUR[a.emote.kind] || 1.2)) a.emote = null; }
     }
+    if (this.meEmote) { this.meEmote.t += dt; if (this.meEmote.t >= (EMOTE_DUR[this.meEmote.kind] || 1.2)) this.meEmote = null; }
+  }
+
+  // A synced gesture from the authority (nod, shake, knock, laugh, glare, shrug).
+  emote(playerId, kind) {
+    if (this.me && this.me.id === playerId) { this.meEmote = { kind, t: 0 }; return; }
+    const s = this.slots.find((x) => x.player && x.player.id === playerId);
+    if (s && s.anim) s.anim.emote = { kind, t: 0 };
   }
 
   _opts(s, a) {
-    return { t: this.time, phase: a.phase, blink: a.blink > 0, turn: a.turn, tap: a.tap, sheet: a.sheet > 0.5 };
+    const o = {
+      t: this.time, phase: a.phase, blink: a.blink > 0, turn: a.turn, sheet: a.sheet > 0.5,
+      tap: a.tap || (a.fidget && a.fidget.kind === 'tap'), lean: a.lean, handFwd: a.lean * 2,
+    };
+    const e = a.emote;
+    if (e) {
+      const k = e.t / (EMOTE_DUR[e.kind] || 1.2);         // 0..1 through the gesture
+      const env = Math.sin(Math.min(1, k) * Math.PI);       // ease in and out
+      switch (e.kind) {
+        case 'nod': o.headDY = Math.max(0, Math.sin(e.t * Math.PI * 5)) * 1.6 * env; break;
+        case 'shake': o.turn = a.turn + Math.sin(e.t * Math.PI * 6) * 0.9 * env; o.headDX = Math.sin(e.t * Math.PI * 6) * 0.5 * env; break;
+        case 'knock': o.knock = Math.max(0, Math.sin(e.t * Math.PI * 6)) * 3.5 * env; o.tap = false; break;
+        case 'laugh': o.headDY = -Math.abs(Math.sin(e.t * 16)) * 1.1 * env; o.shoulderDY = -Math.abs(Math.sin(e.t * 16)) * 0.8 * env; o.blink = env > 0.3; break;
+        case 'glare': o.blink = false; break;
+        case 'shrug': o.shoulderDY = -2.4 * env; o.handSpread = 4 * env; o.handFwd = (o.handFwd || 0) - 1.5 * env; break;
+        default: break;
+      }
+    }
+    return o;
   }
   _each(ctx, fn, includeLeaving = true) {
     // far slots first so nearer characters overlap them
@@ -135,7 +194,8 @@ export class SeatingView {
   drawBodies(ctx) { this._each(ctx, (c, look, o) => drawCharacterBody(c, look, o)); }
   drawHands(ctx) {
     this._each(ctx, (c, look, o) => drawCharacterHands(c, look, o));
-    if (this.me) this.drawFirstPersonHands(ctx, getCharacter(this.me.characterId).look);
+    // your own forearms only when you're actually sitting down
+    if (this.me && this.me.seat != null && this.me.status !== STATUS.ELIMINATED) this.drawFirstPersonHands(ctx, getCharacter(this.me.characterId).look);
   }
   drawEmissive(ctx) { this._each(ctx, (c, look, o) => drawCharacterEmissive(c, look, o), false); }
 
@@ -157,10 +217,19 @@ export class SeatingView {
     const cuff = bare ? null : (look.coat.style === 'shirt' ? shade(look.shirt, 0.85) : (look.shirt || '#c8bfae'));
     const skin = look.skin;
     const breathe = Math.sin(this.time * 1.6) * 0.5;
+    // your own gestures show in your hands: knock on the felt, shrug them apart, lean in
+    const e = this.meEmote;
+    const env = e ? Math.sin(Math.min(1, e.t / (EMOTE_DUR[e.kind] || 1.2)) * Math.PI) : 0;
+    const lean = this.me && this.me.lean ? 1 : 0;
+    this._meLean = (this._meLean || 0) + (lean - (this._meLean || 0)) * 0.12;
     for (const side of [-1, 1]) {
       ctx.save();
       // wrist position; the hand points inward/up the table
-      const wx = 240 + side * 52, wy = 262 + breathe;
+      let dx = 0, dy = -this._meLean * 6;
+      if (e && e.kind === 'knock' && side === 1) dy -= Math.max(0, Math.sin(e.t * Math.PI * 6)) * 7 * env;
+      if (e && e.kind === 'shrug') { dx = side * 10 * env; dy -= 4 * env; }
+      if (e && e.kind === 'laugh') dy -= Math.abs(Math.sin(e.t * 16)) * 1.5 * env;
+      const wx = 240 + side * 52 + dx, wy = 262 + breathe + dy;
       ctx.translate(wx, wy);
       ctx.scale(side, 1); // mirror the right hand
       // forearm from below the frame

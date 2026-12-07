@@ -1,5 +1,5 @@
 // Shared constants used by both the browser client and the Node server.
-export const VERSION = '0.1.0-foundation';
+export const VERSION = '0.2.0-multiplayer';
 
 export const TABLE = Object.freeze({
   MIN_SEATS: 2,
@@ -10,10 +10,26 @@ export const TABLE = Object.freeze({
   ANTE_STEP: 100,
   REVEAL_TIMEOUT_MS: 12000,
   LOBBY_COUNTDOWN_MS: 3500,
+  RECONNECT_GRACE_MS: 45000,  // a dropped player's chair is held this long
+  MAX_MEMBERS: 12,            // everyone in the room, seated or standing
+  CHAT_MAX: 120,              // characters per message
+  CHAT_HISTORY: 30,
 });
+
+// Emotes a player can make at the table (synced to everyone).
+export const EMOTES = Object.freeze([
+  { id: 'nod', label: 'NOD', icon: '▲' },
+  { id: 'shake', label: 'SHAKE HEAD', icon: '✕' },
+  { id: 'knock', label: 'KNOCK', icon: '♦' },
+  { id: 'laugh', label: 'LAUGH', icon: '☻' },
+  { id: 'glare', label: 'GLARE', icon: '◉' },
+  { id: 'shrug', label: 'SHRUG', icon: '?' },
+]);
+export const EMOTE_IDS = EMOTES.map((e) => e.id);
 
 // Player status at the table.
 export const STATUS = Object.freeze({
+  STANDING: 'standing',      // in the room, not seated
   WAITING: 'waiting',        // seated, not ready
   READY: 'ready',            // seated, ready for the game
   PLAYING: 'playing',        // alive in a running game
@@ -23,6 +39,7 @@ export const STATUS = Object.freeze({
 });
 
 export const STATUS_LABEL = Object.freeze({
+  standing: 'STANDING',
   waiting: 'WAITING',
   ready: 'READY',
   playing: 'ALIVE',

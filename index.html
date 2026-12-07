@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>THE LAST BET</title>
   <meta name="description" content="An underground gambling club where the last one breathing walks out.">
+  <!-- Arka Games multiplayer kit: must load before the game code. -->
+  <script src="https://arkagames.fun/sdk/arka-multiplayer.js"></script>
   <link rel="stylesheet" href="css/style.css">
   <link rel="preload" href="assets/fonts/Rye.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/VT323.woff2" as="font" type="font/woff2" crossorigin>
@@ -49,6 +51,15 @@
         <div class="hud-top-left"><div id="hud-table"></div><div id="hud-phase"></div></div>
         <button id="hud-menu" class="btn small hud-top-right" aria-label="Pause">≡ MENU</button>
         <div id="plates"></div>
+        <div id="bubbles" aria-live="polite"></div>
+        <div id="lobby-info" class="lobby-info hidden"></div>
+        <div id="chat" class="chat">
+          <div id="chat-log" class="chat-log" role="log" aria-label="Table chat"></div>
+          <div class="chat-row">
+            <input id="chat-input" type="text" maxlength="120" placeholder="Say something... [ENTER]" spellcheck="false" autocomplete="off" aria-label="Chat message">
+          </div>
+          <div id="emote-bar" class="emote-bar" aria-label="Gestures"></div>
+        </div>
         <div id="my-plate" class="my-plate"></div>
         <div id="hud-actions" class="hud-actions"></div>
         <div id="results" class="results hidden"></div>

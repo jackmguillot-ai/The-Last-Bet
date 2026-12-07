@@ -49,14 +49,24 @@ export class TableSession extends Emitter {
     }
   }
 
-  // intents
+  // intents — everything at the table goes through one ACTION message and
+  // is validated by the authority (server, Arka host, or offline engine).
   quickPlay() { this.net.send(MSG.QUICKPLAY, { profile: this.players.tableProfile() }); }
   createPrivate(seats) { this.net.send(MSG.CREATE_PRIVATE, { seats, profile: this.players.tableProfile() }); }
   joinPrivate(code) { this.net.send(MSG.JOIN_PRIVATE, { code, profile: this.players.tableProfile() }); }
   leave() { this.net.send(MSG.LEAVE); }
-  setReady(r) { this.net.send(MSG.READY, { ready: r }); }
-  start() { this.net.send(MSG.START); }
-  addBot() { this.net.send(MSG.ADD_BOT); }
-  removeBot(seat) { this.net.send(MSG.REMOVE_BOT, { seat }); }
-  reveal() { this.net.send(MSG.ACTION, { action: { type: 'reveal' } }); }
+  act(action) { this.net.send(MSG.ACTION, { action }); }
+  setReady(r) { this.act({ type: 'ready', ready: !!r }); }
+  start() { this.act({ type: 'start' }); }
+  addBot() { this.act({ type: 'add_bot' }); }
+  removeBot(seat) { this.act({ type: 'remove_bot', seat }); }
+  reveal() { this.act({ type: 'reveal' }); }
+  sit(seat) { this.act({ type: 'sit', seat }); }
+  stand() { this.act({ type: 'stand' }); }
+  chat(text) { this.act({ type: 'chat', text }); }
+  emote(kind) { this.act({ type: 'emote', kind }); }
+  lean(on) { this.act({ type: 'pose', lean: !!on }); }
+  unseat(target) { this.act({ type: 'unseat', target }); }
+  setSeats(seats) { this.act({ type: 'seats', seats }); }
+  selectGame(game) { this.act({ type: 'game', game }); }
 }

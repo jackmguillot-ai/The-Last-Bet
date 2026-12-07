@@ -347,6 +347,42 @@ export class AudioEngine {
   }
 
   // ------------------------------------------------------------ UI
+  // Knuckles on felt-covered wood: two dull, low knocks.
+  knock(pan = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    for (let i = 0; i < 2; i++) {
+      const t = ctx.currentTime + i * 0.17;
+      const o = ctx.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(170, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.08);
+      const g = ctx.createGain(); this._env(g, t, 0.001, 0.5, 0.1);
+      o.connect(g); this._out(g, 'sfx', pan, 0.4); o.start(t); o.stop(t + 0.14);
+      const n = this._noise();
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+      const ng = ctx.createGain(); this._env(ng, t, 0.001, 0.3, 0.035);
+      n.connect(f).connect(ng); this._out(ng, 'sfx', pan, 0.3); n.start(t, Math.random()); n.stop(t + 0.05);
+    }
+  }
+  // A quiet paper-tick when someone at the table says something.
+  chatBlip(pan = 0, mine = false) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'triangle';
+    const f = mine ? 640 : 820;
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.7, t + 0.05);
+    const g = ctx.createGain(); this._env(g, t, 0.002, 0.08, 0.07);
+    o.connect(g); this._out(g, 'sfx', pan, 0.18); o.start(t); o.stop(t + 0.09);
+  }
+  // Ready: a single chip set down.
+  readyTick(pan = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    for (const mult of [1, 1.51]) {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = 2100 * mult;
+      const g = ctx.createGain(); this._env(g, t, 0.001, 0.06 / mult, 0.08);
+      o.connect(g); this._out(g, 'sfx', pan, 0.2); o.start(t); o.stop(t + 0.12);
+    }
+  }
   hover() {
     if (!this.ctx) return;
     const ctx = this.ctx, t = ctx.currentTime;

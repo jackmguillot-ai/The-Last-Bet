@@ -22,7 +22,7 @@ import { Panels } from './ui/panels.js';
 import { TableHUD } from './ui/hud.js';
 import { DialogueBox } from './ui/dialogue.js';
 import { $ } from './ui/dom.js';
-import { PHASE, STATUS, TABLE } from '../shared/constants.js';
+import { PHASE, STATUS, TABLE, EMOTES } from '../shared/constants.js';
 import { lineDuration } from '../shared/dealerLines.js';
 
 const FONTS = { title: 'Rye, Georgia, serif' };
@@ -90,14 +90,15 @@ async function boot() {
     onPrivateJoin: (code) => enterTable(() => session.joinPrivate(code)),
     getStatus: () => (session.active ? (session.me ? (STATUS_TEXT[session.me.status] || 'Seated') : 'Seated') : 'In the lobby, dry for now'),
   });
-  const STATUS_TEXT = { waiting: 'Seated, waiting', ready: 'Seated, ready', playing: 'Alive', eliminated: 'Settled', winner: 'Survivor' };
+  const STATUS_TEXT = { standing: 'Standing, choosing a chair', waiting: 'Seated, waiting', ready: 'Seated, ready', playing: 'Alive', eliminated: 'Settled', winner: 'Survivor' };
   const hud = new TableHUD({
-    ui, session, seating,
+    ui, session, seating, network,
     onLeave: () => leaveTable(),
     onSettings: () => panels.open('settings'),
   });
-  menu.setPlayer(players.profile, players.character);
-  players.on('profile', () => menu.setPlayer(players.profile, players.character));
+  const refreshPlayer = () => menu.setPlayer(players.profile, players.character, network.platformName);
+  refreshPlayer();
+  players.on('profile', refreshPlayer);
 
   // ---------------------------------------------------------------- transitions
   function fadeTo(target, seconds) {
@@ -134,12 +135,27 @@ async function boot() {
     app.transitioning = false;
     setTimeout(() => app.mode === 'menu' && dealer.say({ ...pick(MENU_LINES.welcome) }), 900);
     network.init().then((mode) => {
-      menu.setNetwork(mode, network.presence);
+      menu.setNetwork(mode, network.presence, network.notice);
+      refreshPlayer();
       network.send('hello', { profile: players.tableProfile() });
+      if (network.notice) ui.toast(network.notice, 5000);
+      // Reloaded mid-table? Walk straight back in: the authority kept the chair.
+      const back = rejoin.get();
+      if (back && network.online && app.mode === 'menu') {
+        ui.toast('Back to your table...', 2500);
+        if (back.kind === 'code' && back.code) enterTable(() => session.joinPrivate(back.code));
+        else enterTable(() => session.quickPlay());
+      } else rejoin.clear();
     });
   }
-  network.on('presence', (p) => menu.setNetwork(network.mode, p));
-  network.on('mode', (m) => menu.setNetwork(m, network.presence));
+  // sessionStorage survives a reload of this tab only: exactly what reconnect needs
+  const rejoin = {
+    get() { try { return JSON.parse(sessionStorage.getItem('lastbet.table') || 'null'); } catch { return null; } },
+    set(v) { try { sessionStorage.setItem('lastbet.table', JSON.stringify(v)); } catch { /* private mode */ } },
+    clear() { try { sessionStorage.removeItem('lastbet.table'); } catch { /* private mode */ } },
+  };
+  network.on('presence', (p) => menu.setNetwork(network.mode, p, network.notice));
+  network.on('mode', (m) => { menu.setNetwork(m, network.presence, network.notice); if (network.notice) ui.toast(network.notice, 5000); });
   renderer.fx.brightness = 0;
   $('#splash').addEventListener('click', leaveSplash);
 
@@ -149,6 +165,8 @@ async function boot() {
     if (action === 'play') {
       panels.close();
       dealer.say(pick(MENU_LINES.play));
+      const room = network.caps.room;
+      if (room && !room.isPublic && network.mode === 'arka') ui.toast(`Joining the table in Arka room ${room.code}.`, 3500);
       return enterTable(() => session.quickPlay());
     }
     menu.setActive(panels.current === action ? null : action);
@@ -175,6 +193,7 @@ async function boot() {
   async function leaveTable() {
     if (app.transitioning) return;
     app.transitioning = true;
+    rejoin.clear();
     session.leave();
     panels.close();
     await fadeTo(0, 0.4);
@@ -191,7 +210,8 @@ async function boot() {
 
   // ---------------------------------------------------------------- session → world
   session.on('joined', (info) => {
-    if (info.isPrivate && info.code && info.code !== 'SOLO') ui.toast(`Table code: ${info.code} — share it with those you trust.`, 5000);
+    if (network.online) rejoin.set(info.isPrivate && network.mode === 'server' ? { kind: 'code', code: info.code } : { kind: 'quick' });
+    if (info.isPrivate && info.code && info.code !== 'SOLO' && info.code !== 'LOCAL') ui.toast(`Table code: ${info.code} — share it with those you trust.`, 5000);
   });
   session.on('error', (msg) => {
     ui.toast(msg);
@@ -203,7 +223,7 @@ async function boot() {
     hud.render(state);
     if (state.phase === PHASE.LOBBY && hud.consumeRematch()) {
       const me = state.players.find((p) => p.id === session.meId);
-      if (me && !me.ready && !(state.isPrivate && state.hostId === me.id)) session.setReady(true);
+      if (me && me.seat != null && !me.ready) session.setReady(true);
     }
   });
   const seatPan = (seat) => {
@@ -218,8 +238,29 @@ async function boot() {
         seating.lookAt = { x: 240, y: 100 };
         break;
       }
-      case 'player_joined': audio.chairScrape(seatPan(e.seat)); break;
-      case 'player_left': audio.chairScrape(seatPan(e.seat)); break;
+      case 'player_joined':
+        if (e.playerId !== session.meId && !e.reconnected) audio.chairScrape(seatPan(e.seat));
+        break;
+      case 'player_left': if (e.seat != null) audio.chairScrape(seatPan(e.seat)); break;
+      case 'seat':
+        audio.chairScrape(seatPan(e.seat != null ? e.seat : e.from));
+        if (e.kicked && e.playerId === session.meId) ui.toast('The host asked you to stand.', 3500);
+        break;
+      case 'chat':
+        hud.showSpeech(e.message);
+        audio.chatBlip(seatPan(e.seat), e.message.playerId === session.meId);
+        break;
+      case 'emote':
+        seating.emote(e.playerId, e.kind);
+        hud.showEmote(e);
+        if (e.kind === 'knock') setTimeout(() => audio.knock(seatPan(e.seat)), 120);
+        break;
+      case 'ready': if (e.ready) audio.readyTick(); break;
+      case 'host':
+        if (e.playerId === session.meId && session.state && session.state.isPrivate) ui.toast('You hold the table now. Host tools are yours.', 4000);
+        break;
+      case 'seats': ui.toast(`The table now has ${e.seats} chairs.`, 2500); break;
+      case 'game': ui.toast(`Tonight's game: ${e.name}.`, 2500); break;
       case 'phase':
         if (e.phase === PHASE.INTRO) audio.stinger();
         break;
@@ -266,6 +307,12 @@ async function boot() {
   window.addEventListener('keydown', (e) => {
     if (e.target && e.target.tagName === 'INPUT') return;
     if (app.mode === 'splash') { e.preventDefault(); leaveSplash(); return; }
+    if (app.mode === 'table' && !hud.paused && !panels.isOpen && session.active && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === 'Enter' || e.key === 't' || e.key === 'T') { e.preventDefault(); hud.focusChat(); return; }
+      const n = Number(e.key);
+      if (n >= 1 && n <= EMOTES.length) { e.preventDefault(); session.emote(EMOTES[n - 1].id); return; }
+      if ((e.key === 'l' || e.key === 'L') && session.me && session.me.seat != null) { e.preventDefault(); session.lean(!session.me.lean); return; }
+    }
     if (e.key === 'Escape') {
       if (panels.isOpen) { panels.close(); audio.back(); return; }
       if (app.mode === 'table') { hud.togglePause(); audio.back(); return; }
@@ -298,6 +345,7 @@ async function boot() {
     renderer.update(dt, t);
     room.update(dt, t);
     dealer.update(dt);
+    hud.tick();
     if (!dealer.cur && seating.lookAt) seating.lookAt = null;
 
     // menu idle chatter

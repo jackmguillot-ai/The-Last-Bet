@@ -1,20 +1,25 @@
 // Network: the single seam between the client and wherever tables live.
 // Every transport speaks the same message protocol (shared/constants MSG),
-// so the rest of the client never knows if it is offline or online.
+// so the rest of the client never knows how it is connected.
 //
-//   LocalTransport  — hosts a TableEngine inside the browser (default).
-//   WsTransport     — talks to server/server.js over WebSocket. Multiplayer
-//                     is a later stage; this is the ready-made socket.
+//   ArkaTransport   — on Arka: real players, Arka usernames, Arka rooms
+//                     (public, private codes, invites). Also Arka's local
+//                     test mode: tabs of one browser play together.
+//   WsTransport     — our own Node server (server/server.js), fully
+//                     server-authoritative, with in-game room codes.
+//   LocalTransport  — offline: you and clearly labelled HOUSE players.
 import { Emitter } from '../core/events.js';
 import { MSG, TABLE } from '../../shared/constants.js';
 import { TableEngine } from '../../shared/tableEngine.js';
 import { createRng, makeId } from '../../shared/rng.js';
+import { ArkaTransport } from './arkaTransport.js';
 
 // ---------------------------------------------------------------- local
 export class LocalTransport extends Emitter {
   constructor() {
     super();
-    this.kind = 'local';
+    this.kind = 'offline';
+    this.caps = { kind: 'offline', inGameRooms: true, room: null, invite: false, platformNames: false };
     this.rng = createRng();
     this.playerId = makeId(this.rng, 10);
     this.profile = {};
@@ -36,6 +41,7 @@ export class LocalTransport extends Emitter {
       seats,
       code: isPrivate ? 'SOLO' : null,
       autoStart: !isPrivate,
+      autoSeat: true,
       autoFill: isPrivate ? null : { firstDelay: 1800, interval: 1700 },
       onEvent: (e) => this._deliver({ t: MSG.EVENT, e }),
       onState: () => this.engine === engine && this._deliver({ t: MSG.STATE, s: engine.snapshotFor(this.playerId) }),
@@ -60,21 +66,25 @@ export class LocalTransport extends Emitter {
       case MSG.CREATE_PRIVATE: if (msg.profile) this.profile = msg.profile; this._openTable({ isPrivate: true, seats: msg.seats }); break;
       case MSG.JOIN_PRIVATE: this._deliver({ t: MSG.ERROR, message: 'Offline. The house plays alone tonight — start the server to join friends.' }); break;
       case MSG.LEAVE: this._closeTable(); this._deliver({ t: MSG.LEFT }); break;
-      case MSG.READY: e && e.setReady(this.playerId, !!msg.ready); break;
-      case MSG.START: e && err(e.start(this.playerId)); break;
-      case MSG.ADD_BOT: e && err(e.addBot(this.playerId)); break;
-      case MSG.REMOVE_BOT: e && err(e.removeBot(this.playerId, msg.seat)); break;
-      case MSG.ACTION: e && e.action(this.playerId, msg.action || {}); break;
+      case MSG.ACTION: e && err(e.handle(this.playerId, msg.action || {})); break;
       default: break;
     }
   }
 }
 
 // ---------------------------------------------------------------- websocket
+function tabKey() {
+  try {
+    let k = sessionStorage.getItem('lastbet.key');
+    if (!k) { k = 'p' + makeId(createRng(), 11); sessionStorage.setItem('lastbet.key', k); }
+    return k;
+  } catch { return 'p' + makeId(createRng(), 11); }
+}
 export class WsTransport extends Emitter {
   constructor(url) {
     super();
-    this.kind = 'online';
+    this.kind = 'server';
+    this.caps = { kind: 'server', inGameRooms: true, room: null, invite: false, platformNames: false };
     this.url = url;
     this.ws = null;
   }
@@ -95,27 +105,52 @@ export class WsTransport extends Emitter {
     });
   }
   send(msg) {
+    // a per-tab key lets a reconnect (or a reload) reclaim the same chair
+    if (msg.t === MSG.HELLO) msg = { ...msg, key: tabKey() };
     if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(msg));
   }
 }
 
 // ---------------------------------------------------------------- facade
+function arkaKit() { return typeof window !== 'undefined' && window.Arka && window.Arka.kit ? window.Arka : null; }
+
 export class Network extends Emitter {
   constructor() {
     super();
     this.transport = null;
-    this.mode = 'offline';
+    this.mode = 'offline';      // 'arka' | 'arka-test' | 'server' | 'offline'
     this.presence = { online: 1 };
+    this.notice = '';
   }
-  // Tries the game server when the page is served by it; otherwise local.
+  get caps() { return this.transport ? this.transport.caps : { kind: 'offline', inGameRooms: true }; }
+  get online() { return this.mode !== 'offline'; }
+  // the name the platform knows you by (Arka), if any
+  get platformName() { return (this.transport && this.transport.myName) || null; }
+
   async init({ preferOnline = true } = {}) {
-    if (preferOnline && /^https?:$/.test(location.protocol)) {
+    const A = arkaKit();
+    if (preferOnline && A && A.mode === 'arka') {
+      // Running on Arka: Arka's servers carry the table.
+      const t = new ArkaTransport(A);
+      if (await t.connect()) return this._use(t, t.kind);
+      this.notice = A.status === 'off' || A.status === 'login'
+        ? 'Log in to Arka to play online. Until then, the house plays alone.'
+        : 'Arka could not be reached. The house plays alone.';
+    } else if (preferOnline && /^https?:$/.test(location.protocol)) {
+      // Served by our own Node server? Then it is the authority.
       const ws = new WsTransport(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
       if (await ws.connect()) {
-        this._use(ws, 'online');
-        ws.on('closed', () => { this._use(new LocalTransport(), 'offline'); this.transport.connect(); this.emit('mode', this.mode); });
-        return this.mode;
+        ws.on('closed', () => {
+          this.notice = 'Lost the house server. The house plays alone.';
+          const local = new LocalTransport(); this._use(local, 'offline'); local.connect(); this.emit('mode', this.mode);
+        });
+        return this._use(ws, 'server');
       }
+    }
+    if (preferOnline && A && A.mode === 'local') {
+      // Anywhere else, the Arka kit's test mode: tabs of this browser play together.
+      const t = new ArkaTransport(A);
+      if (await t.connect(2500)) return this._use(t, t.kind);
     }
     const local = new LocalTransport();
     this._use(local, 'offline');
@@ -129,6 +164,13 @@ export class Network extends Emitter {
       if (msg.t === MSG.PRESENCE) { this.presence = msg; this.emit('presence', msg); }
       this.emit('message', msg);
     });
+    return mode;
   }
   send(t, data = {}) { this.transport && this.transport.send({ t, ...data }); }
+  // Arka's own invite window (only on Arka).
+  async invite() {
+    const A = arkaKit();
+    if (!A || !A.prompt || this.mode !== 'arka') return { done: false, reason: 'unavailable' };
+    try { return await A.prompt.invite({ message: 'A chair is waiting at THE LAST BET.' }); } catch { return { done: false, reason: 'error' }; }
+  }
 }

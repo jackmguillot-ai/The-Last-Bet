@@ -16,18 +16,22 @@ export class MainMenu {
   setActive(action) {
     this.items.forEach((el) => el.classList.toggle('active', el.dataset.action === action));
   }
-  setNetwork(mode, presence) {
+  setNetwork(mode, presence, notice) {
     const el = $('#net-status');
-    if (mode === 'online') {
-      el.textContent = `● ONLINE — ${presence?.online || 1} soul${(presence?.online || 1) === 1 ? '' : 's'} in the building`;
-      el.classList.add('online');
-    } else {
-      el.textContent = '○ OFFLINE — the house plays alone';
-      el.classList.remove('online');
-    }
+    const n = presence?.online || 1;
+    const room = presence?.room;
+    const where = room ? (room.isPublic ? 'public room' : room.code === 'LOCAL' ? 'test room' : `room ${room.code}`) : '';
+    let text;
+    if (mode === 'arka') text = `● ARKA — ${n} player${n === 1 ? '' : 's'} in this ${where || 'room'}`;
+    else if (mode === 'arka-test') text = `● ARKA TEST MODE — ${n} tab${n === 1 ? '' : 's'} at this table`;
+    else if (mode === 'server') text = `● ONLINE — ${n} soul${n === 1 ? '' : 's'} in the building`;
+    else text = '○ OFFLINE — the house plays alone';
+    el.textContent = text;
+    el.title = notice || '';
+    el.classList.toggle('online', mode !== 'offline');
   }
-  setPlayer(profile, character) {
-    $('#menu-player').textContent = `${profile.username} · ${character.name}`;
+  setPlayer(profile, character, platformName) {
+    $('#menu-player').textContent = `${platformName || profile.username} · ${character.name}`;
   }
   show() { this.el.classList.remove('hidden'); }
   hide() { this.el.classList.add('hidden'); this.nav.clear(); }

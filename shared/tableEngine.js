@@ -1,15 +1,22 @@
 // TableEngine: the authoritative state machine for one gambling table.
-// Runs unchanged in the browser (offline play) and in Node (online play).
-// It owns seats, players, readiness, the dealer's script, rounds, payouts
-// and eliminations. Transports subscribe to onEvent/onState and forward.
+// Runs unchanged in Node (server/server.js), in the Arka host's browser
+// (client/net/arkaTransport.js) and offline (LocalTransport).
+//
+// It owns the room's members (seated or standing), seats, readiness, chat,
+// emotes, host controls, the dealer's script, rounds, payouts and
+// eliminations. Clients only ever send *intents* through handle(); every
+// outcome (cards, winnings, eliminations) is decided here.
+//
+// Transports subscribe to onEvent / onState and forward to clients.
 
-import { TABLE, STATUS, PHASE } from './constants.js';
+import { TABLE, STATUS, PHASE, EMOTE_IDS } from './constants.js';
 import { LINES, fillTemplate, lineDuration } from './dealerLines.js';
 import { createRng, makeId } from './rng.js';
 import { getGame } from './games/registry.js';
 import { pickBotIdentity, sanitizeProfile } from './bots.js';
 
 const ABORT = Symbol('abort');
+const inLobby = (phase) => phase === PHASE.LOBBY || phase === PHASE.ENDED;
 
 export class TableEngine {
   constructor(opts = {}) {
@@ -18,15 +25,19 @@ export class TableEngine {
     this.code = opts.code || null;
     this.isPrivate = !!opts.isPrivate;
     this.seats = Math.max(TABLE.MIN_SEATS, Math.min(TABLE.MAX_SEATS, opts.seats | 0 || TABLE.QUICKPLAY_SEATS));
-    this.autoFill = opts.autoFill || null; // { firstDelay, interval }
-    this.autoStart = !!opts.autoStart;
+    this.autoFill = opts.autoFill || null;          // offline only: { firstDelay, interval }
+    this.autoStart = opts.autoStart !== false;      // start when every seated player is ready
+    this.autoSeat = !!opts.autoSeat;                // offline: sit new players straight away
+    this.allowBots = opts.allowBots !== false;      // private hosts may invite labelled HOUSE players
+    this.graceMs = opts.graceMs ?? TABLE.RECONNECT_GRACE_MS;
+    this.maxMembers = opts.maxMembers ?? TABLE.MAX_MEMBERS;
     this.onEvent = opts.onEvent || (() => {});
     this.onState = opts.onState || (() => {});
     this.schedule = opts.schedule || ((fn, ms) => setTimeout(fn, ms));
     this.cancel = opts.cancel || ((h) => clearTimeout(h));
     this.now = opts.now || (() => Date.now());
 
-    this.players = [];
+    this.players = [];        // every member: seat is a number, or null when standing
     this.hostId = null;
     this.phase = PHASE.LOBBY;
     this.round = 0;
@@ -35,6 +46,8 @@ export class TableEngine {
     this.gameId = 'high-card';
     this.awaiting = null;
     this.countdownEnd = 0;
+    this.chat = [];
+    this.chatSeq = 0;
     this.timers = new Set();
     this.destroyed = false;
     this.runToken = 0;
@@ -115,37 +128,31 @@ export class TableEngine {
   _scheduleQuip() {
     this._clear(this._quipTimer);
     this._quipTimer = this._timer(() => {
-      if (this.phase === PHASE.LOBBY && this.players.some((p) => !p.isBot)) this._sayIfQuiet('waiting', {});
+      if (this.phase === PHASE.LOBBY && this.humans().some((p) => p.connected)) this._sayIfQuiet('waiting', {});
       this._scheduleQuip();
     }, 14000 + this.rng.next() * 12000);
   }
 
   // ---------------------------------------------------------------- queries
-  getPlayer(id) {
-    return this.players.find((p) => p.id === id);
-  }
-  humans() {
-    return this.players.filter((p) => !p.isBot);
-  }
-  alive() {
-    return this.players.filter((p) => p.status === STATUS.PLAYING);
-  }
+  getPlayer(id) { return this.players.find((p) => p.id === id); }
+  humans() { return this.players.filter((p) => !p.isBot); }
+  seated() { return this.players.filter((p) => p.seat != null); }
+  alive() { return this.players.filter((p) => p.seat != null && p.status === STATUS.PLAYING); }
   freeSeat() {
     for (let s = 0; s < this.seats; s++) if (!this.players.some((p) => p.seat === s)) return s;
     return -1;
   }
-  isFull() {
-    return this.players.length >= this.seats;
-  }
-  canJoin() {
-    return !this.destroyed && !this.isFull() && (this.phase === PHASE.LOBBY || this.phase === PHASE.ENDED);
-  }
+  isFull() { return this.seated().length >= this.seats; }
+  canJoin() { return !this.destroyed && this.players.length < this.maxMembers; }
 
+  // Times are sent as "ms remaining" so clients with different clocks agree.
   snapshotFor(viewerId) {
+    const now = this.now();
     return {
       id: this.id,
       code: this.code,
       isPrivate: this.isPrivate,
+      allowBots: !!this.allowBots,
       seats: this.seats,
       hostId: this.hostId,
       phase: this.phase,
@@ -153,8 +160,9 @@ export class TableEngine {
       ante: this.ante,
       pot: this.pot,
       game: this.gameId,
-      countdownEnd: this.countdownEnd,
-      awaiting: this.awaiting ? { ...this.awaiting } : null,
+      countdownLeft: this.countdownEnd ? Math.max(0, this.countdownEnd - now) : 0,
+      awaiting: this.awaiting ? { action: this.awaiting.action, left: Math.max(0, this.awaiting.deadline - now) } : null,
+      chat: this.chat.slice(),
       players: this.players.map((p) => ({
         id: p.id,
         seat: p.seat,
@@ -164,6 +172,8 @@ export class TableEngine {
         status: p.status,
         isBot: p.isBot,
         ready: p.ready,
+        connected: p.connected,
+        lean: !!p.lean,
         wins: p.wins,
         gamesPlayed: p.gamesPlayed,
         place: p.place,
@@ -174,40 +184,109 @@ export class TableEngine {
     };
   }
 
-  // ---------------------------------------------------------------- seating
-  addPlayer(profile, { isBot = false } = {}) {
-    if (!this.canJoin()) return { error: this.isFull() ? 'The table is full.' : 'A game is in progress.' };
+  // A small public summary for people browsing the menu (no cards, no chat).
+  summary() {
+    const seated = this.seated();
+    return {
+      seats: this.seats,
+      seated: seated.length,
+      members: this.players.length,
+      ready: seated.filter((p) => p.ready).length,
+      phase: this.phase,
+      host: (this.getPlayer(this.hostId) || {}).username || null,
+      isPrivate: this.isPrivate,
+      code: this.code,
+    };
+  }
+
+  // ---------------------------------------------------------------- members
+  // Adds someone to the room. Humans arrive standing (they choose a chair);
+  // house players always take the first free chair. Re-adding a known id is
+  // a reconnect: the chair, balance and cards are still theirs.
+  addPlayer(profile, { isBot = false, seat = undefined } = {}) {
+    if (profile.id) {
+      const known = this.getPlayer(profile.id);
+      if (known) return this.reconnect(known.id, profile);
+    }
+    if (!this.canJoin()) return { error: 'The room is full.' };
     const clean = sanitizeProfile(profile);
-    const seat = this.freeSeat();
+    let s = null;
+    if (isBot || seat === 'auto' || (seat === undefined && this.autoSeat)) {
+      s = this.freeSeat();
+      if (s < 0) { if (isBot) return { error: 'No free chair.' }; s = null; }
+      if (s != null && !inLobby(this.phase)) s = null; // nobody sits down mid-game
+    }
     const p = {
       id: profile.id || makeId(this.rng, 10),
-      seat,
+      seat: s,
       username: clean.username,
       characterId: clean.characterId,
       wins: clean.wins,
       gamesPlayed: clean.gamesPlayed,
       balance: TABLE.STARTING_BALANCE,
-      status: isBot ? STATUS.READY : STATUS.WAITING,
+      status: s == null ? STATUS.STANDING : isBot ? STATUS.READY : STATUS.WAITING,
       ready: isBot,
       isBot,
+      connected: true,
+      lean: false,
       place: null,
       roundsSurvived: 0,
       card: null,
       revealed: false,
+      kickedUntil: 0,
+      graceTimer: null,
+      rate: {},
     };
     this.players.push(p);
     if (!isBot && !this.hostId) this.hostId = p.id;
-    this._emit({ type: 'player_joined', playerId: p.id, seat, username: p.username, isBot });
-    this._sayIfQuiet('arrival', { name: p.username }, seat);
-
+    this._emit({ type: 'player_joined', playerId: p.id, seat: p.seat, username: p.username, isBot });
+    if (p.seat != null) this._sayIfQuiet(isBot ? 'arrival' : 'seated', { name: p.username }, p.seat);
+    else this._sayIfQuiet('arrival', { name: p.username }, null);
     if (!isBot && this.autoFill && !this.fillTimer) this._scheduleFill(this.autoFill.firstDelay);
     this._checkAutoStart();
     return { player: p };
   }
 
+  // The connection dropped. Keep their chair (and their place in a running
+  // game) for graceMs; standing members are simply removed after it.
+  disconnect(id) {
+    const p = this.getPlayer(id);
+    if (!p || p.isBot || !p.connected) return;
+    p.connected = false;
+    if (this.phase === PHASE.LOBBY || this.phase === PHASE.COUNTDOWN) {
+      p.ready = false;
+      if (p.seat != null) p.status = STATUS.WAITING;
+      if (this.phase === PHASE.COUNTDOWN) this._abortToLobby();
+    }
+    this._emit({ type: 'presence', playerId: id, connected: false, username: p.username });
+    if (p.seat != null) this._sayIfQuiet('dropped', { name: p.username }, p.seat);
+    this._clear(p.graceTimer);
+    p.graceTimer = this._timer(() => { p.graceTimer = null; if (!p.connected) this.removePlayer(id, { forfeit: true }); }, this.graceMs);
+    this._reassignHost();
+    this._checkRevealDone();
+  }
+
+  reconnect(id, profile = {}) {
+    const p = this.getPlayer(id);
+    if (!p) return { error: 'Unknown player.' };
+    this._clear(p.graceTimer);
+    p.graceTimer = null;
+    // appearance may have changed while away; the name comes from the transport
+    if (profile.characterId) p.characterId = sanitizeProfile({ ...profile, username: p.username }).characterId;
+    if (profile.username) p.username = sanitizeProfile(profile).username;
+    if (!p.connected) {
+      p.connected = true;
+      this._emit({ type: 'presence', playerId: id, connected: true, username: p.username });
+      if (p.seat != null) this._sayIfQuiet('returned', { name: p.username }, p.seat);
+      if (!this.hostId || !(this.getPlayer(this.hostId) || {}).connected) this._reassignHost();
+    } else this._markDirty();
+    return { player: p, reconnected: true };
+  }
+
   removePlayer(id, { forfeit = true } = {}) {
     const p = this.getPlayer(id);
     if (!p) return;
+    this._clear(p.graceTimer);
     const inGame = this.phase === PHASE.INTRO || this.phase === PHASE.PLAYING;
     if (inGame && p.status === STATUS.PLAYING && forfeit) {
       this.pot += p.balance;
@@ -218,19 +297,160 @@ export class TableEngine {
     }
     this.players = this.players.filter((x) => x !== p);
     this._emit({ type: 'player_left', playerId: id, seat: p.seat, username: p.username });
-    if (this.hostId === id) {
-      const nextHost = this.humans()[0];
-      this.hostId = nextHost ? nextHost.id : null;
-    }
-    if (this.phase === PHASE.COUNTDOWN && this.players.length < TABLE.MIN_SEATS) this._abortToLobby();
+    if (this.hostId === id) this.hostId = null;
+    this._reassignHost();
+    if (this.phase === PHASE.COUNTDOWN) this._abortToLobby();
     this._checkRevealDone();
     if (this.autoFill && this.phase === PHASE.LOBBY && this.humans().length && !this.fillTimer) {
       this._scheduleFill(this.autoFill.interval);
     }
+    this._checkAutoStart();
+  }
+
+  // Host = longest-present connected human (seated preferred).
+  _reassignHost() {
+    const cur = this.getPlayer(this.hostId);
+    if (cur && cur.connected && !cur.isBot) return;
+    const candidates = this.humans().filter((p) => p.connected);
+    const next = candidates.find((p) => p.seat != null) || candidates[0] || null;
+    const id = next ? next.id : null;
+    if (id !== this.hostId) {
+      this.hostId = id;
+      this._emit({ type: 'host', playerId: id, username: next ? next.username : null });
+    }
+  }
+
+  // ---------------------------------------------------------------- seats
+  sit(id, seat) {
+    const p = this.getPlayer(id);
+    if (!p || p.isBot) return { error: 'Unknown player.' };
+    if (!inLobby(this.phase)) return { error: 'Wait for this night to end.' };
+    seat = Number(seat);
+    if (!Number.isInteger(seat) || seat < 0 || seat >= this.seats) return { error: 'There is no such chair.' };
+    if (this.players.some((x) => x.seat === seat && x !== p)) return { error: 'That chair is taken.' };
+    if (p.kickedUntil > this.now()) return { error: 'The house asked you to stand. Wait a moment.' };
+    const from = p.seat;
+    p.seat = seat;
+    p.ready = false;
+    p.status = STATUS.WAITING;
+    p.lean = false;
+    this._emit({ type: 'seat', playerId: id, seat, from, username: p.username });
+    if (from == null) this._sayIfQuiet('seated', { name: p.username }, seat);
+    if (this.phase === PHASE.ENDED) this._markDirty();
+    return { ok: true };
+  }
+
+  stand(id) {
+    const p = this.getPlayer(id);
+    if (!p || p.isBot || p.seat == null) return { error: 'You are not seated.' };
+    if (!(inLobby(this.phase) || this.phase === PHASE.COUNTDOWN)) return { error: 'Not in the middle of a night.' };
+    const from = p.seat;
+    p.seat = null;
+    p.ready = false;
+    p.lean = false;
+    p.status = STATUS.STANDING;
+    if (this.phase === PHASE.COUNTDOWN) this._abortToLobby();
+    this._emit({ type: 'seat', playerId: id, seat: null, from, username: p.username });
+    this._sayIfQuiet('stood', { name: p.username }, from);
+    this._checkAutoStart();
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- social
+  _rate(p, key, minGapMs, burst = 1, windowMs = 0) {
+    const now = this.now();
+    const r = (p.rate[key] = p.rate[key] || { last: 0, hits: [] });
+    if (now - r.last < minGapMs) return false;
+    if (windowMs) {
+      r.hits = r.hits.filter((t) => now - t < windowMs);
+      if (r.hits.length >= burst) return false;
+      r.hits.push(now);
+    }
+    r.last = now;
+    return true;
+  }
+
+  chatSay(id, text) {
+    const p = this.getPlayer(id);
+    if (!p || p.isBot) return { error: 'Unknown player.' };
+    const clean = String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e]/g, '').replace(/\s+/g, ' ').trim().slice(0, TABLE.CHAT_MAX);
+    if (!clean) return { error: 'Say something.' };
+    if (!this._rate(p, 'chat', 600, 6, 10000)) return { error: 'Slow down. The house is listening.' };
+    const msg = { id: ++this.chatSeq, playerId: id, name: p.username, text: clean, at: this.now() };
+    this.chat.push(msg);
+    if (this.chat.length > TABLE.CHAT_HISTORY) this.chat.shift();
+    this._emit({ type: 'chat', message: msg, seat: p.seat });
+    return { ok: true };
+  }
+
+  emote(id, kind) {
+    const p = this.getPlayer(id);
+    if (!p || p.isBot) return { error: 'Unknown player.' };
+    if (!EMOTE_IDS.includes(kind)) return { error: 'Unknown gesture.' };
+    if (!this._rate(p, 'emote', 1100)) return { error: null };
+    this._emit({ type: 'emote', playerId: id, seat: p.seat, kind, username: p.username });
+    return { ok: true };
+  }
+
+  pose(id, lean) {
+    const p = this.getPlayer(id);
+    if (!p || p.isBot || p.seat == null) return { error: null };
+    if (!this._rate(p, 'pose', 250)) return { error: null };
+    p.lean = !!lean;
+    this._emit({ type: 'pose', playerId: id, seat: p.seat, lean: p.lean });
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- host controls
+  _hostCheck(byId, { privateOnly = true } = {}) {
+    if (byId !== this.hostId) return { error: 'Only the host may do that.' };
+    if (privateOnly && !this.isPrivate) return { error: 'Public tables have no host controls.' };
+    return null;
+  }
+
+  setSeats(byId, n) {
+    const bad = this._hostCheck(byId); if (bad) return bad;
+    if (!inLobby(this.phase)) return { error: 'Not now.' };
+    n = Math.max(TABLE.MIN_SEATS, Math.min(TABLE.MAX_SEATS, Number(n) | 0));
+    const blocker = this.players.find((p) => p.seat != null && p.seat >= n);
+    if (blocker) return { error: `${blocker.username} is sitting in a chair you want to remove.` };
+    this.seats = n;
+    this._emit({ type: 'seats', seats: n });
+    this._checkAutoStart();
+    return { ok: true };
+  }
+
+  selectGame(byId, gameId) {
+    const bad = this._hostCheck(byId); if (bad) return bad;
+    if (!inLobby(this.phase)) return { error: 'Not now.' };
+    const g = getGame(gameId);
+    if (!g) return { error: 'The house does not know that game.' };
+    if (g.status !== 'ready') return { error: `${g.name} is not yet offered.` };
+    this.gameId = g.id;
+    this._emit({ type: 'game', game: g.id, name: g.name });
+    return { ok: true };
+  }
+
+  unseat(byId, targetId) {
+    const bad = this._hostCheck(byId); if (bad) return bad;
+    if (!inLobby(this.phase)) return { error: 'Not now.' };
+    const t = this.getPlayer(targetId);
+    if (!t || t.id === byId) return { error: 'No.' };
+    if (t.isBot) return this.removeBot(byId, t.seat);
+    if (t.seat == null) return { error: `${t.username} is not seated.` };
+    const from = t.seat;
+    t.seat = null; t.ready = false; t.lean = false; t.status = STATUS.STANDING;
+    t.kickedUntil = this.now() + 30000;
+    this._emit({ type: 'seat', playerId: t.id, seat: null, from, username: t.username, kicked: true });
+    this._say('unseated', { name: t.username }, from);
+    return { ok: true };
   }
 
   addBot(byId) {
-    if (byId && this.isPrivate && byId !== this.hostId) return { error: 'Only the host may invite the house.' };
+    if (!this.allowBots) return { error: 'This table is for living players only.' };
+    if (byId) { const bad = this._hostCheck(byId); if (bad) return bad; }
+    if (!inLobby(this.phase)) return { error: 'Not now.' };
+    if (this.isFull()) return { error: 'No free chair.' };
     const takenNames = this.players.map((p) => p.username);
     const takenChars = this.players.map((p) => p.characterId);
     const identity = pickBotIdentity(this.rng, takenNames, takenChars);
@@ -238,8 +458,8 @@ export class TableEngine {
   }
 
   removeBot(byId, seat) {
-    if (byId && byId !== this.hostId) return { error: 'Only the host may dismiss the house.' };
-    if (!(this.phase === PHASE.LOBBY || this.phase === PHASE.ENDED)) return { error: 'Not now.' };
+    if (byId) { const bad = this._hostCheck(byId); if (bad) return bad; }
+    if (!inLobby(this.phase)) return { error: 'Not now.' };
     const bot = this.players.find((p) => p.isBot && (seat == null || p.seat === seat));
     if (!bot) return { error: 'No house player to remove.' };
     this.removePlayer(bot.id, { forfeit: false });
@@ -259,30 +479,38 @@ export class TableEngine {
   // ---------------------------------------------------------------- lobby
   setReady(id, ready) {
     const p = this.getPlayer(id);
-    if (!p || p.isBot) return;
-    if (this.phase !== PHASE.LOBBY) return;
+    if (!p || p.isBot) return { error: null };
+    if (p.seat == null) return { error: 'Take a chair first.' };
+    if (!(this.phase === PHASE.LOBBY || this.phase === PHASE.COUNTDOWN)) return { error: null };
     p.ready = !!ready;
     p.status = p.ready ? STATUS.READY : STATUS.WAITING;
     this._emit({ type: 'ready', playerId: id, ready: p.ready });
+    if (!p.ready && this.phase === PHASE.COUNTDOWN) this._abortToLobby();
     this._checkAutoStart();
+    return { ok: true };
   }
 
   start(byId) {
     if (this.phase !== PHASE.LOBBY) return { error: 'Not now.' };
     if (byId !== this.hostId) return { error: 'Only the host may begin.' };
-    if (this.players.length < TABLE.MIN_SEATS) return { error: 'At least two players are needed.' };
-    const unready = this.players.filter((p) => !p.ready && p.id !== byId);
-    if (unready.length) return { error: unready.map((p) => p.username).join(', ') + ' not ready.' };
+    const seated = this.seated();
     const host = this.getPlayer(byId);
-    if (host) { host.ready = true; host.status = STATUS.READY; }
+    if (!host || host.seat == null) return { error: 'Take a chair first.' };
+    if (seated.length < TABLE.MIN_SEATS) return { error: 'At least two players must be seated.' };
+    const unready = seated.filter((p) => !p.ready && p.id !== byId);
+    if (unready.length) return { error: unready.map((p) => p.username).join(', ') + ' not ready.' };
+    host.ready = true; host.status = STATUS.READY;
     this._beginCountdown();
     return { ok: true };
   }
 
+  // Automatic start: at least two seated, every seated player ready and here.
   _checkAutoStart() {
     if (!this.autoStart || this.phase !== PHASE.LOBBY) return;
-    if (!this.isFull()) return;
-    if (this.players.every((p) => p.ready)) this._beginCountdown();
+    const seated = this.seated();
+    if (seated.length < TABLE.MIN_SEATS) return;
+    if (!seated.some((p) => !p.isBot)) return;
+    if (seated.every((p) => p.ready && p.connected)) this._beginCountdown();
   }
 
   _beginCountdown() {
@@ -290,7 +518,7 @@ export class TableEngine {
     this.countdownEnd = this.now() + TABLE.LOBBY_COUNTDOWN_MS;
     this._clear(this.fillTimer);
     this.fillTimer = null;
-    this._emit({ type: 'phase', phase: this.phase });
+    this._emit({ type: 'phase', phase: this.phase, countdownLeft: TABLE.LOBBY_COUNTDOWN_MS });
     this._say('countdown', {});
     const token = ++this.runToken;
     this._wait(TABLE.LOBBY_COUNTDOWN_MS, token).then(() => this._runGame(token)).catch(() => {});
@@ -303,6 +531,56 @@ export class TableEngine {
     this._emit({ type: 'phase', phase: this.phase });
   }
 
+  // ---------------------------------------------------------------- intents
+  // The single entry point for everything a client may ask for. Unknown or
+  // malformed intents are ignored; results never come from the client.
+  handle(id, a = {}) {
+    if (!a || typeof a !== 'object') return null;
+    switch (a.type) {
+      case 'sit': return this.sit(id, a.seat);
+      case 'stand': return this.stand(id);
+      case 'ready': return this.setReady(id, !!a.ready);
+      case 'chat': return this.chatSay(id, a.text);
+      case 'emote': return this.emote(id, a.kind);
+      case 'pose': return this.pose(id, !!a.lean);
+      case 'reveal': return this.action(id, { type: 'reveal' });
+      case 'start': return this.start(id);
+      case 'add_bot': return this.addBot(id);
+      case 'remove_bot': return this.removeBot(id, a.seat == null ? null : Number(a.seat));
+      case 'unseat': return this.unseat(id, a.target);
+      case 'seats': return this.setSeats(id, a.seats);
+      case 'game': return this.selectGame(id, a.game);
+      default: return null;
+    }
+  }
+
+  // Rebuild a table from the last public snapshot (used when the Arka host
+  // leaves and another player takes over). Hidden cards cannot survive a
+  // hand-over, so a running night is called off and everyone returns to
+  // the lobby with their chairs; members reconnect by saying hello.
+  static restore(snap, opts = {}) {
+    const e = new TableEngine({ ...opts, isPrivate: snap.isPrivate, seats: snap.seats, code: snap.code });
+    e.gameId = snap.game || 'high-card';
+    e.chat = (snap.chat || []).slice(-TABLE.CHAT_HISTORY);
+    e.chatSeq = e.chat.reduce((m, c) => Math.max(m, c.id || 0), 0);
+    for (const sp of snap.players || []) {
+      const clean = sanitizeProfile(sp);
+      e.players.push({
+        id: sp.id, seat: sp.seat == null ? null : sp.seat, username: clean.username, characterId: clean.characterId,
+        wins: clean.wins, gamesPlayed: clean.gamesPlayed, balance: TABLE.STARTING_BALANCE,
+        status: sp.seat == null ? STATUS.STANDING : sp.isBot ? STATUS.READY : STATUS.WAITING,
+        ready: !!sp.isBot, isBot: !!sp.isBot, connected: !!sp.isBot, lean: false, place: null, roundsSurvived: 0,
+        card: null, revealed: false, kickedUntil: 0, graceTimer: null, rate: {},
+      });
+    }
+    // everyone must say hello again within the grace period
+    for (const p of e.players) if (!p.isBot) p.graceTimer = e._timer(() => { p.graceTimer = null; if (!p.connected) e.removePlayer(p.id, { forfeit: false }); }, Math.min(e.graceMs, 15000));
+    e.hostId = snap.hostId && e.getPlayer(snap.hostId) ? snap.hostId : null;
+    const wasRunning = snap.phase && snap.phase !== PHASE.LOBBY && snap.phase !== PHASE.ENDED;
+    if (wasRunning) e._timer(() => e._say('ledger', {}), 400);
+    return e;
+  }
+
   // ---------------------------------------------------------------- game
   async _runGame(token) {
     const game = getGame(this.gameId).impl;
@@ -311,7 +589,7 @@ export class TableEngine {
       this.round = 0;
       this.pot = 0;
       this.ante = 0;
-      for (const p of this.players) {
+      for (const p of this.seated()) {
         p.status = STATUS.PLAYING;
         p.balance = TABLE.STARTING_BALANCE;
         p.ready = false;
@@ -360,12 +638,11 @@ export class TableEngine {
         await this._sayWait('winnerTail', {}, null, token);
       }
       this.phase = PHASE.ENDED;
-      for (const p of this.players) p.gamesPlayed += 1;
+      for (const p of this.seated()) p.gamesPlayed += 1;
       this._emit({
         type: 'game_over',
         rounds: this.round,
-        results: this.players
-          .slice()
+        results: this.seated()
           .sort((a, b) => (a.place || 99) - (b.place || 99))
           .map((p) => ({ playerId: p.id, username: p.username, place: p.place, rounds: p.roundsSurvived, balance: p.balance })),
       });
@@ -413,6 +690,8 @@ export class TableEngine {
     this._say('reveal', {});
     for (const p of live) {
       if (p.isBot) this._timer(() => this.action(p.id, { type: 'reveal' }), 1200 + this.rng.next() * 3800);
+      // nobody waits on a dropped player: their card turns itself
+      else if (!p.connected) this._timer(() => this.action(p.id, { type: 'reveal' }), 2000);
     }
     const timedOut = await new Promise((resolve) => {
       const th = this._timer(() => resolve(true), TABLE.REVEAL_TIMEOUT_MS);
@@ -482,11 +761,13 @@ export class TableEngine {
     const p = this.getPlayer(id);
     if (!p) return;
     if (act.type === 'reveal') {
-      if (!this.awaiting || this.awaiting.action !== 'reveal') return;
-      if (p.status !== STATUS.PLAYING || !p.card || p.revealed) return;
+      if (!this.awaiting || this.awaiting.action !== 'reveal') return { error: null };
+      if (p.status !== STATUS.PLAYING || !p.card || p.revealed) return { error: null };
       this._reveal(p);
       this._checkRevealDone();
+      return { ok: true };
     }
+    return null;
   }
 
   _resetToLobby() {
@@ -501,9 +782,12 @@ export class TableEngine {
       p.revealed = false;
       p.place = null;
       p.roundsSurvived = 0;
+      p.lean = false;
       p.ready = p.isBot;
-      p.status = p.isBot ? STATUS.READY : STATUS.WAITING;
+      p.status = p.seat == null ? STATUS.STANDING : p.isBot ? STATUS.READY : STATUS.WAITING;
     }
+    // anyone who dropped during the night and never came back leaves now
+    for (const p of this.players.slice()) if (!p.isBot && !p.connected && !p.graceTimer) this.removePlayer(p.id, { forfeit: false });
     this._emit({ type: 'phase', phase: this.phase });
     if (this.autoFill && !this.isFull() && this.humans().length) this._scheduleFill(this.autoFill.interval);
     this._checkAutoStart();

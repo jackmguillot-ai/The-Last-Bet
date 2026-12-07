@@ -57,18 +57,18 @@ function createTable({ isPrivate, seats }) {
     code,
     isPrivate,
     seats,
-    autoStart: !isPrivate,
-    autoFill: isPrivate ? null : { firstDelay: 7000, interval: 2200 },
+    autoStart: true,          // starts when every seated player is ready
+    allowBots: isPrivate,     // only a private host may invite labelled HOUSE players
     onEvent: (e) => broadcast(engine, { t: MSG.EVENT, e }),
-    onState: () => sendStates(engine),
+    onState: () => { sendStates(engine); if (!engine.humans().length) destroyTable(engine); },
   });
   tables.set(engine.id, engine);
   if (code) codes.set(code, engine.id);
   return engine;
 }
 
-function destroyTableIfEmpty(engine) {
-  if (engine.humans().length) return;
+function destroyTable(engine) {
+  if (engine.destroyed) return;
   engine.destroy();
   tables.delete(engine.id);
   if (engine.code) codes.delete(engine.code);
@@ -90,6 +90,12 @@ function sendPresence() {
 }
 
 function joinTable(client, engine) {
+  if (client.tableId === engine.id && engine.getPlayer(client.playerId)) {
+    // already here (e.g. a reload reclaimed the chair before the client asked again)
+    engine.reconnect(client.playerId, client.profile);
+    send(client, { t: MSG.JOINED, playerId: client.playerId, tableId: engine.id, code: engine.code, isPrivate: engine.isPrivate, online: true });
+    return sendStates(engine);
+  }
   leaveTable(client);
   const res = engine.addPlayer({ ...client.profile, id: client.playerId });
   if (res.error) return send(client, { t: MSG.ERROR, message: res.error });
@@ -105,20 +111,36 @@ function leaveTable(client) {
   if (!engine) return;
   engine.removePlayer(client.playerId);
   send(client, { t: MSG.LEFT });
-  destroyTableIfEmpty(engine);
 }
 
-function send(client, msg) { client.ws.send(JSON.stringify(msg)); }
+// A player's key survives reconnects: if a table still holds a chair for
+// it (within the grace period), the new connection takes that chair back.
+function tableHolding(playerId) {
+  for (const t of tables.values()) if (t.getPlayer(playerId)) return t;
+  return null;
+}
+
+function send(client, msg) { client.ws.send(JSON.stringify(msg)); } // no-op once closed
 
 function handle(client, msg) {
   const engine = client.tableId ? tables.get(client.tableId) : null;
   switch (msg.t) {
-    case MSG.HELLO:
+    case MSG.HELLO: {
       client.profile = sanitizeProfile(msg.profile);
+      const key = typeof msg.key === 'string' && /^[\w-]{6,40}$/.test(msg.key) ? msg.key : null;
+      if (key && key !== client.playerId) {
+        // never let one live connection take over another's identity
+        const taken = [...clients.values()].some((c) => c !== client && c.playerId === key);
+        if (!taken) client.playerId = key;
+      }
+      send(client, { t: MSG.WELCOME, playerId: client.playerId, version: VERSION });
+      const held = tableHolding(client.playerId);
+      if (held) joinTable(client, held); // reconnect: same chair, same cards
       return;
+    }
     case MSG.QUICKPLAY: {
       if (msg.profile) client.profile = sanitizeProfile(msg.profile);
-      let target = [...tables.values()].find((t) => !t.isPrivate && t.canJoin() && t.phase === PHASE.LOBBY);
+      let target = [...tables.values()].find((t) => !t.isPrivate && t.canJoin() && !t.isFull());
       if (!target) target = createTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS });
       return joinTable(client, target);
     }
@@ -135,13 +157,9 @@ function handle(client, msg) {
       return joinTable(client, t);
     }
     case MSG.LEAVE: return leaveTable(client);
-    case MSG.READY: return engine && engine.setReady(client.playerId, !!msg.ready);
-    case MSG.ACTION: return engine && engine.action(client.playerId, msg.action || {});
-    case MSG.START: case MSG.ADD_BOT: case MSG.REMOVE_BOT: {
+    case MSG.ACTION: {
       if (!engine) return;
-      const res = msg.t === MSG.START ? engine.start(client.playerId)
-        : msg.t === MSG.ADD_BOT ? engine.addBot(client.playerId)
-        : engine.removeBot(client.playerId, msg.seat);
+      const res = engine.handle(client.playerId, msg.action || {});
       if (res && res.error) send(client, { t: MSG.ERROR, message: res.error });
       return;
     }
@@ -153,7 +171,7 @@ server.on('upgrade', (req, socket) => {
   if (!(req.url || '').startsWith('/ws')) return socket.destroy();
   const ws = acceptUpgrade(req, socket);
   if (!ws) return;
-  const client = { id: makeId(rng, 12), playerId: makeId(rng, 10), ws, profile: sanitizeProfile({}), tableId: null };
+  const client = { id: makeId(rng, 12), playerId: 'p' + makeId(rng, 11), ws, profile: sanitizeProfile({}), tableId: null };
   clients.set(client.id, client);
   send(client, { t: MSG.WELCOME, playerId: client.playerId, version: VERSION });
   sendPresence();
@@ -165,7 +183,9 @@ server.on('upgrade', (req, socket) => {
     }
   });
   ws.on('close', () => {
-    leaveTable(client);
+    // keep the chair for the grace period; a reconnect with the same key reclaims it
+    const engine = client.tableId && tables.get(client.tableId);
+    if (engine) engine.disconnect(client.playerId);
     clients.delete(client.id);
     sendPresence();
   });

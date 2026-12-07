@@ -57,7 +57,8 @@ export class Panels {
       const cell = h('button', { class: 'char-cell', 'data-id': c.id, title: c.name, onclick: () => { P.setCharacter(c.id); render(); } }, cv, h('div', { class: 'nm' }, c.name.replace('The ', '')));
       grid.append(cell);
     }
-    const input = h('input', { type: 'text', maxlength: 16, value: P.profile.username, spellcheck: 'false', 'aria-label': 'Username' });
+    const arkaName = (this.network.caps || {}).platformNames ? this.network.platformName : null;
+    const input = h('input', { type: 'text', maxlength: 16, value: arkaName || P.profile.username, spellcheck: 'false', 'aria-label': 'Username', disabled: !!arkaName });
     const commit = () => {
       if (!P.setUsername(input.value)) { input.value = P.profile.username; this.ui.toast('A name, at least. Letters and numbers.'); }
     };
@@ -65,8 +66,9 @@ export class Panels {
     input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { commit(); input.blur(); } });
 
     this._fill(
-      h('div', { class: 'section-label' }, 'USERNAME'),
+      h('div', { class: 'section-label' }, arkaName ? 'USERNAME · FROM ARKA' : 'USERNAME'),
       input,
+      arkaName ? h('div', { class: 'small-text muted' }, 'At online tables you are known by your Arka name.') : null,
       h('div', { class: 'section-label' }, 'APPEARANCE'),
       grid,
       h('div', { class: 'char-detail' }, detailPortrait, h('div', {}, nameEl, bioEl)),
@@ -159,7 +161,9 @@ export class Panels {
 
   // ------------------------------------------------------------ private table
   _private() {
-    const online = this.network.mode === 'online';
+    const caps = this.network.caps || {};
+    if (caps.kind === 'arka' || caps.kind === 'arka-test') return this._privateArka(caps);
+    const online = this.network.mode === 'server';
     let seats = 4;
     const seatBtns = h('div', { class: 'btn-row' });
     const renderSeats = () => [...seatBtns.children].forEach((b) => b.classList.toggle('selected', Number(b.dataset.n) === seats));
@@ -176,8 +180,8 @@ export class Panels {
     };
     this._fill(
       h('div', { class: 'small-text muted' }, online
-        ? 'Open a table only those with the code may find. You choose who sits.'
-        : 'Offline: you may open a private table and invite house players. Friends can join once the house server is running.'),
+        ? 'Open a table only those with the code may find. You choose who sits, and when the night begins.'
+        : 'Offline: you may open a private table and seat house players. Friends can join once the table is online.'),
       h('div', { class: 'section-label' }, 'OPEN A TABLE'),
       h('div', { class: 'small-text' }, 'How many chairs?'),
       seatBtns,
@@ -185,7 +189,32 @@ export class Panels {
       h('div', { class: 'section-label' }, 'JOIN BY CODE'),
       code,
       h('div', { class: 'btn-row' }, h('button', { class: 'btn', disabled: !online, onclick: join }, 'KNOCK')),
-      !online ? h('div', { class: 'small-text muted', style: { marginTop: '3px' } }, 'Run "npm start" to host tables for friends.') : null,
+      !online ? h('div', { class: 'small-text muted', style: { marginTop: '3px' } }, this.network.notice || 'Play on Arka, or run "npm start", to share tables with friends.') : null,
+    );
+  }
+
+  // On Arka the rooms themselves (public, private code, join by code, invites)
+  // live in Arka's own room menu. The game shows where you are and lets you sit.
+  _privateArka(caps) {
+    const room = caps.room || {};
+    const test = caps.kind === 'arka-test';
+    const row = (l, v) => h('div', { class: 'row' }, h('span', { class: 'label' }, l), h('span', { class: 'value' }, v));
+    const players = this.network.presence && this.network.presence.online || 1;
+    this._fill(
+      h('div', { class: 'section-label' }, 'THIS ROOM'),
+      row('Room', room.isPublic ? 'PUBLIC MATCHMAKING' : (room.code === 'LOCAL' ? 'LOCAL TEST ROOM' : `PRIVATE · ${room.code}`)),
+      row(test ? 'Tabs here' : 'Players here', String(players)),
+      h('div', { class: 'section-label' }, test ? 'TEST MODE' : 'PRIVATE TABLES'),
+      test
+        ? h('div', { class: 'small-text' }, 'Arka test mode: every tab of this browser on this page shares one table. Open more tabs to play against yourself. Add #public to the address to try public-table rules.')
+        : h('div', { class: 'small-text' }, 'Open Arka\'s room menu and choose Private room to get a code. Friends choose Join with code, or accept your invite. Everyone in the room shares this table, up to six chairs.'),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn primary', onclick: () => this.onPrivateCreate(TABLE.QUICKPLAY_SEATS) }, 'SIT AT THIS TABLE'),
+        h('button', { class: 'btn', disabled: !caps.invite, title: caps.invite ? '' : 'Invites work when playing on Arka', onclick: async () => { const r = await this.network.invite(); if (r && r.done) this.ui.toast('Invitation sent.'); } }, 'INVITE FRIENDS')),
+      room.code && room.code !== 'LOCAL' ? h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => navigator.clipboard?.writeText(room.code).then(() => this.ui.toast(`Code ${room.code} copied.`), () => this.ui.toast(`The code is ${room.code}.`)) }, 'COPY CODE')) : null,
+      h('div', { class: 'small-text muted', style: { marginTop: '4px' } }, room.isPublic
+        ? 'Public tables start on their own when every seated player is ready. Private rooms get a host, chair controls and house players.'
+        : 'The first player in the room is the host: chairs, game choice and house players are theirs to decide.'),
     );
   }
 }
