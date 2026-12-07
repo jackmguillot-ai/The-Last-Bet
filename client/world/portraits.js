@@ -44,8 +44,8 @@ export class Portraits {
     if (!this.pending.has(k)) {
       const ch = getCharacter(id);
       const job = sheet
-        ? this.builder.prop('sheet', 6).then((g) => this._shootSheet(g))
-        : this.builder.character(ch.id, ch.look, OPP_Q, 6).then((built) => this._shoot(built));
+        ? this.builder.prop('sheet', 6).then((g) => this._queue(() => this._shootSheet(g)))
+        : this.builder.character(ch.id, ch.look, OPP_Q, 6).then((built) => this._queue(() => this._shoot(built)));
       this.pending.set(k, job.then((cv) => {
         this.hi.set(k, cv);
         for (const fn of this.listeners) fn(id, sheet);
@@ -53,6 +53,23 @@ export class Portraits {
       }).catch((err) => { console.warn('portrait', id, err); }));
     }
     return null;
+  }
+
+  // photographs are taken one per frame, never inside a click or a build callback
+  _queue(fn) {
+    return new Promise((resolve, reject) => {
+      this.shots = this.shots || [];
+      this.shots.push(() => { try { resolve(fn()); } catch (e) { reject(e); } });
+      if (this.shots.length === 1) this._next();
+    });
+  }
+  _next() {
+    const go = () => {
+      const f = this.shots.shift();
+      if (f) f();
+      if (this.shots.length) this._next();
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(go); else setTimeout(go, 16);
   }
 
   _render(obj, look, from, fov = 28) {
