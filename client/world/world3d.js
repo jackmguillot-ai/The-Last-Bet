@@ -44,6 +44,8 @@ export class World3D {
     this.eye = { x: 0, y: 0 };      // pointer parallax (-1..1)
     this.par = { x: 0, y: 0 };
     this.hurt = 0;
+    // the room holding its breath (a card about to turn): the dark closes in
+    this.suspense = 0; this.suspenseTarget = 0;
     this.frameNo = 0;
     this._v = new THREE.Vector3();
     this.turn = { yaw: 0, pitch: 0 };  // looking around from where the rig points (arrow keys)
@@ -70,6 +72,7 @@ export class World3D {
     this.driver.update(dt, t);
     this.bar.update(t, this.fx, dt);
     this.hurt = Math.max(0, this.hurt - dt * 0.25);
+    this.suspense += (this.suspenseTarget - this.suspense) * Math.min(1, dt * (this.suspenseTarget > this.suspense ? 1.6 : 0.8));
     // ease the camera; the pointer nudges your head
     const k = Math.min(1, dt * 3.2);
     this.cam.pos.lerp(this.view.pos, k);
@@ -103,6 +106,7 @@ export class World3D {
     this.post.render(this.scene, this.camera, {
       bright: fx.brightness, bloom: s.bloom !== false, limited: s.limitedPalette !== false,
       dither: s.dither !== false, grain: (s.grain ?? 0.6) * 0.06, hurt: this.hurt, exposure: this.cctv ? 1.9 : 1.0,   // the security cameras gain up in the dark
+      vignette: 0.55 + this.suspense * 0.75,
     });
     const d = this.dctx;
     d.drawImage(this.glCanvas, 0, 0);

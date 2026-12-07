@@ -66,6 +66,76 @@ export const LINES = {
   programRitual: [
     { text: 'Tonight, we begin with an old ritual. High card.', gesture: 'present' },
   ],
+  programHoldem: [
+    { text: 'Tonight, the house deals Texas Hold\'em.', gesture: 'present' },
+  ],
+  rulesHoldem: [
+    { text: 'Two cards each. Five on the felt. The best five cards take the pot.', gesture: 'tap' },
+    { text: 'The blinds climb. Lose your last chip... and you are settled.', gesture: 'lean' },
+  ],
+  handStart: [
+    { text: 'Hand {hand}. Blinds {sb} and {bb}.', gesture: 'tap' },
+    { text: 'Hand {hand}. {sb}, {bb}. Pay to breathe.', gesture: 'tap' },
+    { text: 'Hand {hand}. The button moves.', gesture: 'point' },
+  ],
+  blindsUp: [
+    { text: 'The blinds rise. {sb} and {bb}.', gesture: 'lean' },
+    { text: 'It gets more expensive to sit here. {sb}, {bb}.', gesture: 'tilt' },
+  ],
+  dealHoldem: [
+    { text: 'Two each.', gesture: 'present' },
+    { text: 'Cards.', gesture: 'present' },
+    { text: 'Look at them. Don\'t let them look back.', gesture: 'tilt' },
+  ],
+  action: [
+    { text: 'Bets. {name}, it\'s on you.', gesture: 'point' },
+    { text: '{name}. Your action.', gesture: 'point' },
+    { text: 'Betting is open. {name}.', gesture: 'point' },
+  ],
+  flop: [
+    { text: 'The flop.', gesture: 'reach' },
+    { text: 'Three on the felt.', gesture: 'reach' },
+  ],
+  turn: [
+    { text: 'The turn.', gesture: 'reach' },
+    { text: 'Fourth card.', gesture: 'reach' },
+  ],
+  river: [
+    { text: 'The river.', gesture: 'lean' },
+    { text: 'The last card. Pray.', gesture: 'lean' },
+  ],
+  pushAllIn: [
+    { text: '{name} is all in.', gesture: 'lean' },
+    { text: 'Everything. {name} pushes it all in.', gesture: 'lean' },
+  ],
+  runOut: [
+    { text: 'No more bets. Turn them over.', gesture: 'reach' },
+  ],
+  showdown: [
+    { text: 'Show them.', gesture: 'lean' },
+    { text: 'Cards up.', gesture: 'reach' },
+  ],
+  winHand: [
+    { text: '{name} takes {amount}. {hand}.', gesture: 'point' },
+    { text: '{hand}. {amount} to {name}.', gesture: 'point' },
+  ],
+  sidePot: [
+    { text: 'The side pot. {amount} to {name}.', gesture: 'point' },
+  ],
+  split: [
+    { text: 'A split. {amount} each. {hand}.', gesture: 'present' },
+  ],
+  uncontested: [
+    { text: '{name} takes it. {amount}. Nobody wanted to see.', gesture: 'point' },
+    { text: 'Folded to {name}. {amount}.', gesture: 'point' },
+  ],
+  timeoutAct: [
+    { text: 'Time, {name}.', gesture: 'tap' },
+  ],
+  nextHand: [
+    { text: 'Again.', gesture: 'tap' },
+    { text: 'Another hand.', gesture: 'present' },
+  ],
   rules: [
     { text: 'Each round, all of you ante. One card each.', gesture: 'tap' },
     { text: 'Highest card takes the pot. Equal rank... the suit decides.', gesture: 'reach' },

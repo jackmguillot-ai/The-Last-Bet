@@ -8,9 +8,13 @@ import { getCharacter } from '../../shared/characters.js';
 import { PHASE, STATUS, STATUS_LABEL, TABLE, EMOTES, cardLabel } from '../../shared/constants.js';
 import { GAMES, getGame } from '../../shared/games/registry.js';
 import { paintPortrait } from './portrait.js';
+import { bestHand, madeHand } from '../../shared/games/holdem.js';
 
 const LOBBY_PHASES = new Set([PHASE.LOBBY, PHASE.ENDED]);
 const EMOTE_BY_ID = Object.fromEntries(EMOTES.map((e) => [e.id, e]));
+// what a hold'em move reads as, on a plate or over a head
+const MOVE_LABEL = { sb: 'SMALL BLIND', bb: 'BIG BLIND', check: 'CHECK', call: 'CALL', bet: 'BET', raise: 'RAISE', allin: 'ALL IN', fold: 'FOLD' };
+const cardTag = (c, cls = '') => h('span', { class: 'card-tag ' + cls + (/[♥♦]/.test(cardLabel(c)) ? ' red' : '') }, cardLabel(c));
 
 export class TableHUD {
   constructor({ ui, session, seating, network, onLeave, onSettings }) {
@@ -35,6 +39,16 @@ export class TableHUD {
     this.gameOpen = false;
     this.lastChatId = -1;
     this._wantRematch = false;
+    // hold'em
+    this.pokerBar = $('#poker-bar');
+    this.handResult = $('#hand-result');
+    this.turnEnd = 0;          // local deadline of whoever is on the clock
+    this._turnId = null;
+    this.raiseTo = 0;          // what the raise slider is set to (kept across re-renders)
+    this._raiseFor = null;     // the turn the slider was set up for
+    this._sentTurn = null;     // the turn we already answered (no double sends)
+    this._resultHand = null;   // the hand the result banner is showing
+    this._payLines = [];
 
     $('#hud-menu').addEventListener('click', () => this.togglePause());
     this.pause.addEventListener('click', (e) => {
@@ -93,6 +107,9 @@ export class TableHUD {
     this.el.classList.add('hidden');
     this.togglePause(false); this.hideCard();
     this.results.classList.add('hidden');
+    this.clearHandResult();
+    this.pokerBar.classList.add('hidden');
+    this._actionsKey = null;
     this.bubbles.innerHTML = '';
     this.chatLog.innerHTML = '';
     this.lastChatId = -1;
@@ -120,6 +137,16 @@ export class TableHUD {
     if (state.awaiting) { this.awaiting = state.awaiting.action; this.awaitEnd = performance.now() + (state.awaiting.left || 0); }
     else if (state.phase !== PHASE.PLAYING) { this.awaiting = null; this.awaitEnd = 0; }
     if (state.phase !== prevPhase) { this.hostOpen = this.hostOpen && LOBBY_PHASES.has(state.phase); this.gameOpen = false; }
+    const pk = state.poker;
+    const turn = pk && pk.turn;
+    if (turn) {
+      const end = performance.now() + (turn.left || 0);
+      if (turn.turnId !== this._turnId || Math.abs(end - this.turnEnd) > 800) this.turnEnd = end;
+      this._turnId = turn.turnId;
+    } else { this._turnId = null; this.turnEnd = 0; }
+    // joined (or came back) between hands: show how the last one went
+    if (pk && pk.result && pk.next && !turn && pk.result.handNo !== this._resultHand && state.phase === PHASE.PLAYING) this.showHandResult(pk.result);
+    if (!pk || state.phase !== PHASE.PLAYING) this.clearHandResult();
 
     // once the table has reset, let the results card fade out on its own
     if (state.phase === PHASE.LOBBY && !this.results.classList.contains('hidden') && !this._resultsTimer) {
@@ -133,6 +160,7 @@ export class TableHUD {
     this._renderPlates(state, me);
     this._renderMyPlate(state, me);
     this._renderChat(state);
+    this._renderPokerBar(state);
     this.renderActions(state, me);
   }
 
@@ -164,7 +192,12 @@ export class TableHUD {
       case PHASE.LOBBY: phase = `${c.seated.length}/${state.seats} seated · ${c.ready} ready · ${c.room} in the room`; break;
       case PHASE.COUNTDOWN: phase = `The doors lock in ${Math.max(1, Math.ceil((this.countdownEnd - performance.now()) / 1000))}...`; break;
       case PHASE.INTRO: phase = 'The house explains itself'; break;
-      case PHASE.PLAYING: phase = `Round ${state.round} · Ante ${money(state.ante)} · Pot ${money(state.pot)}`; break;
+      case PHASE.PLAYING:
+        if (state.poker) {
+          const pk = state.poker;
+          phase = pk.handNo ? `Hand ${pk.handNo} · Blinds ${money(pk.sb)}/${money(pk.bb)}` : 'The cards come out';
+        } else phase = `Round ${state.round} · Ante ${money(state.ante)} · Pot ${money(state.pot)}`;
+        break;
       case PHASE.ENDED: phase = 'The night is over'; break;
     }
     const el = $('#hud-phase');
@@ -174,6 +207,15 @@ export class TableHUD {
       const s = Math.max(0, Math.ceil((this.awaitEnd - performance.now()) / 1000));
       const txt = `${btn.dataset.timer} · ${s}`;
       if (btn.textContent !== txt) btn.textContent = txt;
+    }
+    // hold'em: the clock of whoever is to act
+    if (this.turnEnd) {
+      const s = Math.max(0, Math.ceil((this.turnEnd - performance.now()) / 1000));
+      for (const el of this.actions.querySelectorAll('[data-clock]')) {
+        const txt = `${el.dataset.clock} · ${s}s`;
+        if (el.textContent !== txt) el.textContent = txt;
+        el.classList.toggle('urgent', s <= 5);
+      }
     }
   }
   tick() {
@@ -204,8 +246,10 @@ export class TableHUD {
   }
 
   // ---- lobby info block (top-left): host, counts, game, standing, tools
+  // Built aside and swapped in only when what it says changes, so a click on
+  // one of its buttons is never lost to a state update arriving mid-click.
   _renderInfo() {
-    const state = this.state, I = this.info;
+    const state = this.state, I = h('div');
     if (!state) return;
     const me = this.me;
     const caps = this.network.caps || {};
@@ -213,8 +257,7 @@ export class TableHUD {
     const host = state.players.find((p) => p.id === state.hostId);
     const isHost = !!me && state.hostId === me.id;
     const lobby = LOBBY_PHASES.has(state.phase);
-    I.innerHTML = '';
-    I.classList.toggle('hidden', !lobby && state.phase !== PHASE.COUNTDOWN);
+    this.info.classList.toggle('hidden', !lobby && state.phase !== PHASE.COUNTDOWN);
     const line = (label, value, cls = '') => h('div', { class: 'li-row ' + cls }, h('span', { class: 'li-l' }, label), h('span', { class: 'li-v' }, value));
     I.append(line('HOST', host ? host.username + (host.id === me?.id ? ' (you)' : '') + (host.connected ? '' : ' · away') : '—'));
     const bots = c.room - c.humans;
@@ -254,6 +297,10 @@ export class TableHUD {
     if (isHost && state.isPrivate && lobby && this.hostOpen) I.append(this._hostTools(state, c));
     if (caps.kind === 'offline' && lobby) I.append(h('div', { class: 'li-note' }, 'Offline: no one else is here. The chairs are filled by HOUSE players.'));
     else if (!state.isPrivate && lobby) I.append(h('div', { class: 'li-note' }, 'Public table: it begins when every seated player is ready.'));
+    const key = I.innerHTML;
+    if (key === this._infoKey && this.info.children.length) return;
+    this._infoKey = key;
+    this.info.replaceChildren(...I.childNodes);
   }
 
   _hostTools(state, c) {
@@ -307,8 +354,25 @@ export class TableHUD {
         }, h('div', { class: 'pn' }, a.here ? 'TAKE THIS SEAT' : mySeated ? 'MOVE HERE' : 'TAKE SEAT'), h('div', { class: 'ps' }, `CHAIR ${a.seat + 1}`)));
         continue;
       }
-      const cls = ['plate', p.status === STATUS.ELIMINATED && 'eliminated', p.status === STATUS.WINNER && 'winner', !p.connected && 'away', p.ready && lobby && 'is-ready'].filter(Boolean).join(' ');
-      const statusText = !p.connected ? 'AWAY' : (STATUS_LABEL[p.status] || p.status);
+      const pk = !lobby && state.poker && state.poker.handNo ? state.poker : null;
+      const ps = pk ? pk.seats.find((s) => s.playerId === p.id) : null;
+      const onClock = !!(pk && pk.turn && pk.turn.playerId === p.id);
+      const wonHand = !!(pk && pk.result && !pk.turn && pk.result.winners.some((w) => w.playerId === p.id));
+      const cls = ['plate', p.status === STATUS.ELIMINATED && 'eliminated', (p.status === STATUS.WINNER || wonHand) && 'winner', !p.connected && 'away', p.ready && lobby && 'is-ready',
+        ps && ps.folded && 'folded', ps && ps.allIn && 'all-in', onClock && 'turn'].filter(Boolean).join(' ');
+      let statusText = !p.connected ? 'AWAY' : (STATUS_LABEL[p.status] || p.status);
+      if (ps && p.connected) {
+        const took = wonHand ? pk.result.winners.filter((w) => w.playerId === p.id).reduce((m, w) => m + w.amount, 0) : 0;
+        if (onClock) statusText = '▶ TO ACT';
+        else if (took) statusText = `TAKES ${money(took)}`;
+        else if (pk.next) statusText = ps.folded ? 'FOLDED' : '';
+        else if (ps.folded) statusText = 'FOLDED';
+        else if (ps.allIn) statusText = `ALL IN ${money(ps.committed)}`;
+        else if (ps.lastAction) statusText = MOVE_LABEL[ps.lastAction] + (ps.bet > 0 && ps.lastAction !== 'check' ? ' ' + money(ps.bet) : '');
+        else statusText = ps.bet > 0 ? `IN ${money(ps.bet)}` : '';
+      }
+      const pos = pk && p.seat != null ? [p.seat === pk.buttonSeat && 'D', p.seat === pk.sbSeat && 'SB', p.seat === pk.bbSeat && 'BB'].filter(Boolean).join('·') : '';
+      const shown = pk && p.cards && p.revealedCards ? p.cards.filter((c, i) => p.revealedCards[i] && !c.hidden) : [];
       const plate = h('div', { class: cls, style, 'data-player': p.id, 'data-seat': a.seat, 'data-fixed': fixed, onclick: (e) => {
         e.stopPropagation();
         const cur = (this.state && this.state.players.find((x) => x.id === p.id)) || p;
@@ -316,9 +380,12 @@ export class TableHUD {
       } },
         h('div', { class: 'pn' }, p.username),
         h('div', { class: 'pb' }, money(p.balance)),
-        h('div', { class: `ps st-${p.connected ? p.status : 'disconnected'}` }, (p.ready && lobby ? '✓ ' : '') + statusText),
+        h('div', { class: `ps st-${p.connected ? p.status : 'disconnected'}` + (ps && ps.lastAction && !onClock ? ` mv-${ps.lastAction}` : '') }, (p.ready && lobby ? '✓ ' : '') + (statusText || '\u00a0')),
         p.id === state.hostId && state.isPrivate ? h('span', { class: 'tag' }, 'HOST') : p.isBot ? h('span', { class: 'tag house' }, 'HOUSE') : null,
-        p.card && p.revealed ? h('span', { class: 'card-tag' + (/[♥♦]/.test(cardLabel(p.card)) ? ' red' : '') }, cardLabel(p.card)) : null,
+        pos ? h('span', { class: 'tag pos' + (pos.includes('D') ? ' dealer' : '') }, pos) : null,
+        !pk && p.card && p.revealed ? cardTag(p.card) : null,
+        shown.length ? h('div', { class: 'card-tags' }, shown.map((c) => cardTag(c)), p.handName ? h('div', { class: 'hand-tag' }, p.handName) : null) : null,
+        onClock ? h('div', { class: 'turn-bar', 'data-tid': pk.turn.turnId, style: { animationDuration: `${Math.max(0.1, (this.turnEnd - performance.now()) / 1000)}s` } }) : null,
       );
       nodes.push(plate);
     }
@@ -337,11 +404,26 @@ export class TableHUD {
     paintPortrait(cv, me.characterId, 24, { sheet: me.status === STATUS.ELIMINATED });
     const isHost = state.hostId === me.id && state.isPrivate;
     let st = STATUS_LABEL[me.status] || me.status;
+    if (state.phase === PHASE.PLAYING && state.poker && !state.poker.handNo) st = 'BUY-IN ' + money(me.balance);
     if (me.seat != null && LOBBY_PHASES.has(state.phase)) st = `CHAIR ${me.seat + 1} · ${me.ready ? '✓ READY' : 'NOT READY'}`;
+    const pk = state.phase === PHASE.PLAYING && state.poker && state.poker.handNo ? state.poker : null;
+    const seat = pk ? pk.seats.find((s) => s.playerId === me.id) : null;
+    const hole = seat && me.cards ? me.cards.filter((c) => c && !c.hidden) : [];
+    let pb = money(me.balance);
+    if (pk) {
+      if (seat && seat.bet > 0) pb += `  ·  in ${money(seat.bet)}`;
+      if (seat && seat.folded) st = 'FOLDED';
+      else if (hole.length === 2) {
+        const all = [...hole, ...(pk.board || [])];
+        st = (all.length >= 5 ? bestHand(all) : madeHand(all)).name.toUpperCase();
+        if (seat.allIn) st = 'ALL IN · ' + st;
+      } else if (!seat) st = 'SITTING OUT';
+    }
     this.myPlate.append(cv, h('div', {},
       h('div', { class: 'pn' }, me.username + (isHost ? ' ◆ HOST' : '')),
-      h('div', { class: 'pb' }, money(me.balance) + (me.card && !me.card.hidden && (me.peeked || me.revealed) ? '  ·  ' + cardLabel(me.card) : '')),
-      h('div', { class: `ps st-${me.status}` }, st)));
+      h('div', { class: 'pb' }, pb + (!pk && me.card && !me.card.hidden && (me.peeked || me.revealed) ? '  ·  ' + cardLabel(me.card) : '')),
+      h('div', { class: `ps st-${me.status}` + (pk ? ' hand-st' : '') }, st)),
+      hole.length ? h('div', { class: 'my-cards' + (seat.folded ? ' folded' : '') }, hole.map((c) => cardTag(c, 'big'))) : null);
     this.myPlate.onclick = (e) => { e.stopPropagation(); this.showCard(me, 60, 200); };
   }
 
@@ -393,7 +475,7 @@ export class TableHUD {
     const host = (this.plates.parentElement || this.plates).getBoundingClientRect();
     const k = host.width / 480 || 1;
     const out = [];
-    for (const el of [this.info, document.querySelector('#hud .hud-top-left')]) {
+    for (const el of [this.info, document.querySelector('#hud .hud-top-left'), this.pokerBar]) {
       if (!el || el.offsetParent === null) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
@@ -444,6 +526,11 @@ export class TableHUD {
   // ---- bottom-right actions
   renderActions(state, me) {
     const A = this.actions;
+    // a hold'em decision is kept while it is the same decision: the raise
+    // slider must not be swapped out from under a drag
+    const pkKey = me && state.phase === PHASE.PLAYING && state.poker ? this._pokerKey(state, me) : null;
+    if (pkKey && pkKey === this._actionsKey && A.children.length) { this._renderPhase(); return; }
+    this._actionsKey = pkKey;
     A.innerHTML = '';
     if (!me) return;
     const S = this.session;
@@ -485,6 +572,7 @@ export class TableHUD {
     } else if (state.phase === PHASE.INTRO || state.phase === PHASE.PLAYING) {
       if (!seated) hint('You are watching from the rail.');
       else if (me.status === STATUS.ELIMINATED) hint('You have been settled. Watch, or leave.');
+      else if (state.poker && state.phase === PHASE.PLAYING) this._pokerActions(state, me, { btn, row, hint, leanBtn });
       else {
         const holding = me.card && !me.revealed && me.status === STATUS.PLAYING;
         const peek = () => (this.onPeek ? this.onPeek() : S.peek());
@@ -514,6 +602,204 @@ export class TableHUD {
     return -1;
   }
 
+  // ================================================================ hold'em
+  _pokerKey(state, me) {
+    const pk = state.poker, t = pk.turn;
+    const seat = pk.seats.find((s) => s.playerId === me.id);
+    const mine = t && t.playerId === me.id;
+    return JSON.stringify([pk.handNo, t && t.turnId, mine && t.legal, mine && pk.pot, this._sentTurn === (t && t.turnId),
+      seat && [seat.folded, seat.allIn, seat.cards.length], this.awaiting, pk.next && pk.next.ready.includes(me.id), pk.next && pk.next.ready.length,
+      t && !mine && t.playerId, me.lean, me.status, me.peeked]);
+  }
+
+  _pokerActions(state, me, { btn, row, hint, leanBtn }) {
+    const A = this.actions, S = this.session, pk = state.poker;
+    const seat = pk.seats.find((s) => s.playerId === me.id);
+    const t = pk.turn;
+    const name = (id) => (state.players.find((p) => p.id === id) || {}).username || '—';
+    const look = () => btn('LOOK AT CARDS', 'small', () => (this.onPeek ? this.onPeek() : S.peek(-1)), { title: 'Lift the corners [P]', 'data-pk': 'p' });
+
+    // between hands: everyone says when they are ready for the next one
+    if (pk.next || this.awaiting === 'next') {
+      const ready = pk.next ? pk.next.ready : [];
+      if (!ready.includes(me.id)) {
+        A.append(btn('DEAL ME IN', 'primary pulse', () => S.nextHand(), { 'data-timer': 'DEAL ME IN', title: '[SPACE]' }));
+        hint('The next hand starts when everyone is in.');
+      } else {
+        const waiting = state.players.filter((p) => p.seat != null && p.status !== STATUS.ELIMINATED && !ready.includes(p.id) && !p.isBot && p.connected);
+        A.append(h('div', { class: 'hint', 'data-timer': waiting.length ? `Waiting on ${waiting.slice(0, 2).map((p) => p.username).join(', ')}` : 'Dealing' }, ''));
+      }
+      row(leanBtn());
+      return;
+    }
+    if (!pk.handNo) { hint('The house deals soon.'); row(leanBtn()); return; }
+    if (!seat) { hint('You sit this hand out.'); row(leanBtn()); return; }
+    if (seat.folded) { hint('You folded. Watch it play out.'); row(leanBtn()); return; }
+
+    if (t && t.playerId === me.id && this._sentTurn !== t.turnId) {
+      this._decision(state, me, t, { btn, row });
+      return;
+    }
+    if (t && t.playerId === me.id) { hint('...'); return; }
+    if (seat.allIn) hint('You are all in. Nothing left but to watch.');
+    else if (t) A.append(h('div', { class: 'hint', 'data-clock': `Waiting on ${name(t.playerId)}` }, `Waiting on ${name(t.playerId)}`));
+    else hint('The dealer works.');
+    row(look(), leanBtn());
+  }
+
+  // Your move: fold, check or call, and a raise you size with the slider,
+  // the − / + steps or the presets.
+  _decision(state, me, t, { btn, row }) {
+    const A = this.actions, S = this.session, pk = state.poker, L = t.legal;
+    const send = (move, amount) => {
+      if (this._sentTurn === t.turnId) return;
+      this._sentTurn = t.turnId;
+      S.poker(move, amount, t.turnId);
+      // if the table refused it (it will say why), let the choice be made again
+      clearTimeout(this._sentTimer);
+      this._sentTimer = setTimeout(() => {
+        const cur = this.state && this.state.poker && this.state.poker.turn;
+        if (cur && cur.turnId === t.turnId && this._sentTurn === t.turnId) { this._sentTurn = null; this._actionsKey = null; this.renderActions(this.state, this.me); }
+      }, 2500);
+      this._actionsKey = null;
+      this.renderActions(this.state, this.me);
+    };
+    const step = Math.max(1, pk.sb || 1);
+    const maxTo = L.maxRaiseTo, minTo = Math.min(L.minRaiseTo, maxTo);
+    const clamp = (v) => Math.max(minTo, Math.min(maxTo, v));
+    const snap = (v) => (v >= maxTo ? maxTo : clamp(Math.round(v / step) * step));
+    if (this._raiseFor !== t.turnId) { this._raiseFor = t.turnId; this.raiseTo = minTo; }
+    this.raiseTo = clamp(this.raiseTo);
+    const word = L.isBet ? 'BET' : 'RAISE TO';
+
+    const box = h('div', { class: 'poker-act' });
+    const callAll = L.canCall && L.callAmount >= L.stack;
+    box.append(h('div', { class: 'pa-clock', 'data-clock': L.canCheck ? 'YOUR MOVE' : `${money(L.toCall)} TO CALL` }, 'YOUR MOVE'));
+    if (L.canRaise) {
+      const label = h('button', { class: 'btn small pa-raise', 'data-pk': 'r', title: '[R]', onclick: (e) => { e.stopPropagation(); this.raiseTo >= maxTo ? send('allin') : send(L.isBet ? 'bet' : 'raise', this.raiseTo); } });
+      const slider = h('input', { type: 'range', class: 'pa-slider', min: minTo, max: maxTo, step: 1, value: this.raiseTo, 'aria-label': 'Raise amount' });
+      const update = () => {
+        label.textContent = this.raiseTo >= maxTo ? `ALL IN ${money(maxTo)}` : `${word} ${money(this.raiseTo)}`;
+        label.classList.toggle('danger', this.raiseTo >= maxTo);
+        slider.value = this.raiseTo;
+        const span = maxTo - minTo;
+        slider.style.setProperty('--fill', `${span > 0 ? ((this.raiseTo - minTo) / span) * 100 : 100}%`);
+      };
+      this._nudgeRaise = (dir) => { this.raiseTo = dir > 0 ? snap(this.raiseTo + step) : (this.raiseTo >= maxTo ? snap(maxTo - step) : snap(this.raiseTo - step)); update(); };
+      slider.addEventListener('input', () => { this.raiseTo = snap(Number(slider.value)); update(); });
+      slider.addEventListener('click', (e) => e.stopPropagation());
+      slider.addEventListener('keydown', (e) => e.stopPropagation());
+      if (maxTo > minTo) {
+        const potTo = (f) => snap(L.currentBet + (pk.pot + L.toCall) * f);
+        const preset = (lbl, v) => h('button', { class: 'btn tiny', onclick: (e) => { e.stopPropagation(); this.raiseTo = v; update(); } }, lbl);
+        box.append(h('div', { class: 'btn-row pa-presets' }, preset('MIN', minTo), preset('½ POT', potTo(0.5)), preset('POT', potTo(1)), preset('MAX', maxTo)));
+        box.append(h('div', { class: 'btn-row pa-size' },
+          h('button', { class: 'btn tiny', title: '[−]', onclick: (e) => { e.stopPropagation(); this._nudgeRaise(-1); } }, '−'),
+          slider,
+          h('button', { class: 'btn tiny', title: '[+]', onclick: (e) => { e.stopPropagation(); this._nudgeRaise(1); } }, '+')));
+      } else this._nudgeRaise = null;
+      update();
+      box.append(h('div', { class: 'btn-row' }, label));
+    } else this._nudgeRaise = null;
+    box.append(h('div', { class: 'btn-row' },
+      btn('FOLD', 'small danger', () => send('fold'), { title: '[F]', 'data-pk': 'f' }),
+      L.canCheck
+        ? btn('CHECK', 'primary', () => send('check'), { title: '[C] or [SPACE]', 'data-pk': 'c' })
+        : btn(callAll ? `CALL ALL IN ${money(L.callAmount)}` : `CALL ${money(L.callAmount)}`, callAll ? 'danger' : 'primary', () => send('call'), { title: callAll ? '[C]' : '[C] or [SPACE]', 'data-pk': 'c' })));
+    box.append(h('div', { class: 'hint pa-keys' }, `[F] fold · [C] ${L.canCheck ? 'check' : 'call'}${L.canRaise ? ' · [R] ' + (L.isBet ? 'bet' : 'raise') : ''}`));
+    A.append(box);
+  }
+
+  // F fold, C check / call, R raise, P peek, − / + size the raise.
+  pokerKey(key) {
+    const st = this.state;
+    if (!st || !st.poker || st.phase !== PHASE.PLAYING || this.paused) return false;
+    const k = key.toLowerCase();
+    if ((k === '-' || k === '+' || k === '=' || k === '_') && this._nudgeRaise && this.actions.querySelector('.pa-slider')) {
+      this._nudgeRaise(k === '-' || k === '_' ? -1 : 1); return true;
+    }
+    if (!'fcrp'.includes(k) || k.length !== 1) return false;
+    const b = this.actions.querySelector(`[data-pk="${k}"]:not(:disabled)`);
+    if (!b) return false;
+    b.click();
+    return true;
+  }
+
+  // A move, said over the head of whoever made it.
+  showAct(e) {
+    const label = MOVE_LABEL[e.move] || e.move.toUpperCase();
+    const amt = e.move === 'fold' || e.move === 'check' ? '' : e.move === 'call' ? ' ' + money(e.added) : ' ' + money(e.bet);
+    this._bubbleAt(e.playerId, label + amt, e.move === 'allin' ? 2600 : 1700, 'gesture act mv-' + e.move);
+  }
+  setTurn(e) {
+    if (e && e.left != null) { this.turnEnd = performance.now() + e.left; this._turnId = e.turnId; }
+    if (this.state) this.renderActions(this.state, this.me);
+  }
+
+  // Pot, side pots and the board, top centre.
+  _renderPokerBar(state) {
+    const pk = state.poker;
+    const B = this.pokerBar;
+    if (!pk || state.phase !== PHASE.PLAYING || !pk.handNo) { B.classList.add('hidden'); this._pokerBarKey = null; return; }
+    // side pots exist only where someone is all in for less than the others
+    const levels = [...new Set(pk.seats.filter((s) => s.allIn && !s.folded).map((s) => s.committed))].sort((a, b) => a - b);
+    const pots = [];
+    let prev = 0;
+    for (const L of [...levels, Infinity]) {
+      const amount = pk.seats.reduce((m, s) => m + Math.max(0, Math.min(s.committed, L) - Math.min(s.committed, prev)), 0);
+      if (amount > 0) pots.push({ amount });
+      prev = L;
+    }
+    if (pots.length > 1 && pk.collected > pk.seats.reduce((m, s) => m + s.committed - s.bet, 0)) pots[0].amount += pk.collected - pk.seats.reduce((m, s) => m + s.committed - s.bet, 0); // chips left by a player who walked out
+    const potRow = h('div', { class: 'pk-pot' }, h('span', { class: 'pk-l' }, 'POT'), ' ', money(pk.pot));
+    if (pots.length > 1) potRow.append(h('span', { class: 'pk-side' }, pots.map((p, i) => `${i ? 'SIDE' + (pots.length > 2 ? ' ' + i : '') : 'MAIN'} ${money(p.amount)}`).join(' · ')));
+    const board = h('div', { class: 'pk-board' });
+    for (let i = 0; i < 5; i++) board.append(pk.board[i] ? cardTag(pk.board[i]) : h('span', { class: 'card-tag empty' }, '  '));
+    const street = { preflop: 'PRE-FLOP', flop: 'FLOP', turn: 'TURN', river: 'RIVER' }[pk.street] || '';
+    const node = h('div', {}, potRow, board, street ? h('div', { class: 'pk-street' }, street) : null);
+    const key = node.innerHTML;
+    if (key === this._pokerBarKey) return;
+    this._pokerBarKey = key;
+    B.replaceChildren(...node.childNodes);
+    B.classList.remove('hidden');
+  }
+
+  // Who took what, bottom centre, until the next deal. Pots are added as
+  // the dealer pushes them (showPayout), then the whole result is set.
+  _resultLine(w, nPots, result) {
+    const p = this.state && this.state.players.find((x) => x.id === w.playerId);
+    const nm = p ? (p.id === this.session.meId ? 'You' : p.username) : '—';
+    const potName = nPots > 1 ? (w.pot === 0 ? 'MAIN ' : `SIDE${nPots > 2 ? ' ' + w.pot : ''} `) : '';
+    const verb = nm === 'You' ? 'take' : 'takes';
+    return h('div', { class: 'hr-line' + (w.playerId === this.session.meId ? ' mine' : '') },
+      h('span', { class: 'hr-who' }, `${potName}${nm} ${verb} ${money(w.amount)}`),
+      h('span', { class: 'hr-hand' }, result.uncontested ? 'everyone else folded' : (w.hand || '')));
+  }
+  _paintResult(handNo, lines) {
+    const R = this.handResult;
+    R.replaceChildren(h('div', { class: 'hr-title' }, `HAND ${handNo}`), ...lines);
+    R.classList.remove('hidden');
+  }
+  showPayout(e) {
+    if (this._resultHand !== (this.state && this.state.poker && this.state.poker.handNo)) this._payLines = [];
+    this._resultHand = this.state && this.state.poker ? this.state.poker.handNo : null;
+    this._payLines.push(e);
+    this._paintResult(this._resultHand, this._payLines.map((w) => this._resultLine(w, e.pots, { uncontested: e.uncontested })));
+  }
+  showHandResult(result) {
+    if (!result) return;
+    this._resultHand = result.handNo;
+    this._payLines = result.winners.slice();
+    this._paintResult(result.handNo, result.winners.map((w) => this._resultLine(w, result.pots.length, result)));
+  }
+  clearHandResult() {
+    if (!this.handResult) return;
+    this.handResult.classList.add('hidden');
+    this.handResult.innerHTML = '';
+    this._payLines = [];
+    this._resultHand = null;
+  }
+
   // Space bar shortcut for the primary action.
   primaryAction() {
     const b = this.actions.querySelector('.btn.primary:not(:disabled)');
@@ -527,7 +813,7 @@ export class TableHUD {
     R.append(
       h('div', { class: 'big' + (won ? ' win' : '') }, won ? 'YOU WALK OUT' : 'SETTLED'),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Finish'), h('span', { class: 'value' }, `${ordinal(place || players)} of ${players}`)),
-      h('div', { class: 'row' }, h('span', { class: 'label' }, 'Rounds survived'), h('span', { class: 'value' }, String(rounds))),
+      h('div', { class: 'row' }, h('span', { class: 'label' }, this.state && this.state.game === 'holdem' ? 'Hands survived' : 'Rounds survived'), h('span', { class: 'value' }, String(rounds))),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Leaving with'), h('span', { class: 'value' }, won ? money(balance) : 'nothing')),
       h('div', { class: 'btn-row', style: { justifyContent: 'center', marginTop: '6px' } },
         h('button', { class: 'btn primary', onclick: () => { R.classList.add('hidden'); this._rematchNow(); } }, 'ANOTHER NIGHT'),

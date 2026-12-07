@@ -14,8 +14,9 @@ import { LINES, fillTemplate, lineDuration } from './dealerLines.js';
 import { createRng, makeId } from './rng.js';
 import { getGame } from './games/registry.js';
 import { pickBotIdentity, sanitizeProfile } from './bots.js';
+import { HoldemNight } from './games/holdemTable.js';
+import { ABORT } from './abort.js';
 
-const ABORT = Symbol('abort');
 const inLobby = (phase) => phase === PHASE.LOBBY || phase === PHASE.ENDED;
 
 export class TableEngine {
@@ -43,7 +44,8 @@ export class TableEngine {
     this.round = 0;
     this.ante = 0;
     this.pot = 0;
-    this.gameId = 'high-card';
+    this.gameId = 'holdem';
+    this.night = null;        // the running game's own state (Hold'em: HoldemNight)
     this.awaiting = null;
     this.countdownEnd = 0;
     this.chat = [];
@@ -148,6 +150,7 @@ export class TableEngine {
   // Times are sent as "ms remaining" so clients with different clocks agree.
   snapshotFor(viewerId) {
     const now = this.now();
+    const poker = this.night ? this.night.snapshot(viewerId) : null;
     return {
       id: this.id,
       code: this.code,
@@ -163,7 +166,14 @@ export class TableEngine {
       countdownLeft: this.countdownEnd ? Math.max(0, this.countdownEnd - now) : 0,
       awaiting: this.awaiting ? { action: this.awaiting.action, left: Math.max(0, this.awaiting.deadline - now) } : null,
       chat: this.chat.slice(),
-      players: this.players.map((p) => ({
+      poker: poker,
+      players: this.players.map((p) => this._playerSnap(p, viewerId, poker)),
+    };
+  }
+
+  _playerSnap(p, viewerId, poker) {
+    const seat = poker ? poker.seats.find((s) => s.playerId === p.id) : null;
+    return {
         id: p.id,
         seat: p.seat,
         username: p.username,
@@ -181,7 +191,12 @@ export class TableEngine {
         revealed: !!p.revealed,
         peeked: !!p.peeked,
         card: p.card ? (p.revealed || p.id === viewerId ? { ...p.card } : { hidden: true }) : null,
-      })),
+        // Hold'em: two cards (yours, or turned up at the showdown), the bet in
+        // front of you, and what you last did
+        ...(seat ? {
+          cards: seat.cards, revealedCards: seat.cards.map(() => seat.shown), bet: seat.bet, committed: seat.committed,
+          folded: seat.folded, allIn: seat.allIn, lastAction: seat.lastAction, handName: seat.hand,
+        } : {}),
     };
   }
 
@@ -266,6 +281,7 @@ export class TableEngine {
     p.graceTimer = this._timer(() => { p.graceTimer = null; if (!p.connected) this.removePlayer(id, { forfeit: true }); }, this.graceMs);
     this._reassignHost();
     this._checkRevealDone();
+    if (this.night) this.night.onDisconnect(id);
   }
 
   reconnect(id, profile = {}) {
@@ -281,6 +297,7 @@ export class TableEngine {
       this._emit({ type: 'presence', playerId: id, connected: true, username: p.username });
       if (p.seat != null) this._sayIfQuiet('returned', { name: p.username }, p.seat);
       if (!this.hostId || !(this.getPlayer(this.hostId) || {}).connected) this._reassignHost();
+      if (this.night) this.night.onReconnect(id);
     } else this._markDirty();
     return { player: p, reconnected: true };
   }
@@ -291,7 +308,9 @@ export class TableEngine {
     this._clear(p.graceTimer);
     const inGame = this.phase === PHASE.INTRO || this.phase === PHASE.PLAYING;
     if (inGame && p.status === STATUS.PLAYING && forfeit) {
-      this.pot += p.balance;
+      // their chips stay on the table: in the pot for whoever wins it
+      if (this.night) this.night.onRemove(p);
+      else this.pot += p.balance;
       p.balance = 0;
       this._say('forfeit', { name: p.username }, p.seat);
     } else if (!p.isBot) {
@@ -547,6 +566,8 @@ export class TableEngine {
       case 'pose': return this.pose(id, !!a.lean);
       case 'reveal': return this.action(id, { type: 'reveal' });
       case 'peek': return this.action(id, { type: 'peek' });
+      case 'poker': return this.night ? this.night.act(id, a) : { error: null };
+      case 'next': return this.night ? this.night.ready(id) : { error: null };
       case 'start': return this.start(id);
       case 'add_bot': return this.addBot(id);
       case 'remove_bot': return this.removeBot(id, a.seat == null ? null : Number(a.seat));
@@ -563,7 +584,7 @@ export class TableEngine {
   // the lobby with their chairs; members reconnect by saying hello.
   static restore(snap, opts = {}) {
     const e = new TableEngine({ ...opts, isPrivate: snap.isPrivate, seats: snap.seats, code: snap.code });
-    e.gameId = snap.game || 'high-card';
+    e.gameId = getGame(snap.game) && getGame(snap.game).status === 'ready' ? snap.game : 'holdem';
     e.chat = (snap.chat || []).slice(-TABLE.CHAT_HISTORY);
     e.chatSeq = e.chat.reduce((m, c) => Math.max(m, c.id || 0), 0);
     for (const sp of snap.players || []) {
@@ -586,7 +607,9 @@ export class TableEngine {
 
   // ---------------------------------------------------------------- game
   async _runGame(token) {
-    const game = getGame(this.gameId).impl;
+    const entry = getGame(this.gameId) || getGame('holdem');
+    const game = entry.impl;
+    const holdem = entry.id === 'holdem';
     try {
       this.phase = PHASE.INTRO;
       this.round = 0;
@@ -601,7 +624,10 @@ export class TableEngine {
         p.card = null;
         p.revealed = false;
         p.peeked = false;
+        p.cards = null;
+        p.shown = false;
       }
+      this.night = holdem ? new HoldemNight(this) : null;
       this._emit({ type: 'phase', phase: this.phase });
       await this._wait(600, token);
 
@@ -615,8 +641,8 @@ export class TableEngine {
       }
       this._emit({ type: 'program', games: [] });
       await this._sayWait('program', {}, null, token);
-      await this._sayWait('programRitual', {}, null, token);
-      for (const line of LINES.rules) {
+      await this._sayWait(holdem ? 'programHoldem' : 'programRitual', {}, null, token);
+      for (const line of LINES[holdem ? 'rulesHoldem' : 'rules']) {
         const d = lineDuration(line.text);
         this._emit({ type: 'dealer', key: 'rules', text: line.text, gesture: line.gesture, target: null, duration: d });
         await this._wait(d, token);
@@ -625,15 +651,15 @@ export class TableEngine {
       this.phase = PHASE.PLAYING;
       this._emit({ type: 'phase', phase: this.phase });
 
-      while (this.alive().length > 1) {
-        await this._playRound(game, token);
-      }
+      if (holdem) await this.night.run(token);
+      else while (this.alive().length > 1) await this._playRound(game, token);
 
       const winner = this.alive()[0] || null;
       if (winner) {
         winner.status = STATUS.WINNER;
         winner.place = 1;
-        winner.balance += this.pot;
+        winner.balance += this.pot + (this.night ? this.night.carry : 0);
+        if (this.night) this.night.carry = 0;
         this.pot = 0;
         winner.wins += 1;
         this._emit({ type: 'winner', playerId: winner.id, seat: winner.seat, username: winner.username, amount: winner.balance });
@@ -737,7 +763,14 @@ export class TableEngine {
     }
     for (const p of this.alive()) p.roundsSurvived = this.round;
 
-    // Eliminations.
+    await this._eliminateBroke(token);
+    for (const p of this.players) { p.card = null; p.revealed = false; p.peeked = false; }
+    this._emit({ type: 'clear' });
+    await this._wait(700, token);
+  }
+
+  // Everyone with nothing left is settled, one at a time.
+  async _eliminateBroke(token) {
     const broke = this.alive().filter((p) => p.balance <= 0).sort((a, b) => a.seat - b.seat);
     for (const p of broke) {
       const place = this.alive().length;
@@ -748,12 +781,9 @@ export class TableEngine {
       await this._wait(1500, token);
       await this._sayWait('elimination', { name: p.username }, p.seat, token);
     }
-
-    for (const p of this.players) { p.card = null; p.revealed = false; p.peeked = false; }
-    this._emit({ type: 'clear' });
     const remaining = this.alive().length;
     if (broke.length && remaining > 1) await this._sayWait('survivors', { count: remaining }, null, token);
-    await this._wait(700, token);
+    return broke.length;
   }
 
   _reveal(p) {
@@ -771,6 +801,7 @@ export class TableEngine {
   action(id, act = {}) {
     const p = this.getPlayer(id);
     if (!p) return;
+    if (this.night) return act.type === 'peek' ? this.night.peek(id) : { error: null };
     if (act.type === 'peek') {
       // lift the corner of your own card: everyone sees you look, nobody
       // else sees what. Any time you hold an unturned card.
@@ -790,6 +821,8 @@ export class TableEngine {
   }
 
   _resetToLobby() {
+    this.night = null;
+    this.awaiting = null;
     this.phase = PHASE.LOBBY;
     this.round = 0;
     this.ante = 0;
@@ -798,6 +831,8 @@ export class TableEngine {
     for (const p of this.players) {
       p.balance = TABLE.STARTING_BALANCE;
       p.card = null;
+      p.cards = null;
+      p.shown = false;
       p.revealed = false;
       p.peeked = false;
       p.place = null;

@@ -91,3 +91,30 @@ export function dealShape(k) {
   const e = ease(k);
   return { e, arc: Math.sin(e * Math.PI) * 0.14, spin: (1 - e) * Math.PI * 3 };
 }
+
+// MUCK: a folded hand. The owner's hand comes to the cards and pushes them
+// away across the felt toward the dealer, where they are gathered up.
+export const MUCK = { reach: 0.3, push: 0.55, back: 0.35 };
+export const MUCK_T = MUCK.reach + MUCK.push + MUCK.back;
+export function muckShape(t) {
+  const M = MUCK, t1 = M.reach, t2 = t1 + M.push;
+  const reach = t < t1 ? ease(t / t1) : t < t2 ? 1 : 1 - ease((t - t2) / M.back);
+  // how far the cards have slid (0 at rest, 1 in the muck)
+  const k = t < t1 ? 0 : ease((t - t1) / M.push);
+  return { reach, k, holding: t > t1 - 0.05 && t < t2 - 0.08, gone: t >= t2, done: t >= MUCK_T };
+}
+
+// ROLL: the dealer turns a card of the board over sideways, in place: it
+// rises on one long edge, goes over and lands face up. `slow` draws out the
+// river (and a turn that matters) for the room to watch.
+export const ROLL = { lift: 0.28, over: 0.3, settle: 0.2 };
+export function rollT(slow = 1) { return (ROLL.lift + ROLL.over) * slow + ROLL.settle; }
+export function rollShape(t, slow = 1) {
+  const t1 = ROLL.lift * slow, t2 = t1 + ROLL.over * slow, t3 = t2 + ROLL.settle;
+  let phi;
+  if (t < t1) phi = ease(t / t1) * Math.PI * 0.5;
+  else if (t < t2) phi = Math.PI * 0.5 + easeIn((t - t1) / (t2 - t1)) * Math.PI * 0.5;
+  else phi = Math.PI;
+  const s = t >= t2 && t < t3 ? (t - t2) / ROLL.settle : -1;
+  return { phi, slap: s >= 0 ? Math.sin(s * Math.PI) * 0.05 : 0, landed: t >= t2, done: t >= t3, showing: phi > Math.PI * 0.5 };
+}

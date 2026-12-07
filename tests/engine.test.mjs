@@ -29,7 +29,9 @@ function clock() {
 }
 function table(opts = {}) {
   const c = clock(), events = [];
-  const e = new TableEngine({ rng: createRng(42), now: c.now, schedule: c.schedule, cancel: c.cancel, onEvent: (ev) => events.push(ev), ...opts });
+  const { game, ...rest } = opts;
+  const e = new TableEngine({ rng: createRng(42), now: c.now, schedule: c.schedule, cancel: c.cancel, onEvent: (ev) => events.push(ev), ...rest });
+  if (game) e.gameId = game;
   return { e, c, events, ofType: (t) => events.filter((x) => x.type === t) };
 }
 const results = [];
@@ -68,8 +70,8 @@ await test('ready requires a chair; auto start when every seated player is ready
   assert.equal(e.getPlayer('w').status, STATUS.STANDING, 'watcher not dealt in');
 });
 
-await test('full night: only seated play, winner gets the money, back to lobby', async () => {
-  const { e, c, ofType } = table({ isPrivate: true });
+await test('high card night: only seated play, winner gets the money, back to lobby', async () => {
+  const { e, c, ofType } = table({ isPrivate: true, game: 'high-card' });
   e.addPlayer({ id: 'a' }); e.addPlayer({ id: 'b' }); e.addPlayer({ id: 'w' });
   e.sit('a', 0); e.sit('b', 1); e.setReady('b', true);
   assert.ok(e.start('a').ok);
@@ -98,7 +100,7 @@ await test('clients cannot reveal for others or invent outcomes', async () => {
 });
 
 await test('snapshot hides other players\' unrevealed cards', async () => {
-  const { e, c } = table({ isPrivate: true });
+  const { e, c } = table({ isPrivate: true, game: 'high-card' });
   e.addPlayer({ id: 'a' }); e.addPlayer({ id: 'b' }); e.sit('a', 0); e.sit('b', 1); e.setReady('b', true); e.start('a');
   for (let i = 0; i < 200 && !e.awaiting; i++) await c.advance(250);
   const snapA = e.snapshotFor('a');
@@ -109,7 +111,7 @@ await test('snapshot hides other players\' unrevealed cards', async () => {
 });
 
 await test('peeking: own card only, once, broadcast without the card, bots peek first', async () => {
-  const { e, c, ofType } = table({ isPrivate: true });
+  const { e, c, ofType } = table({ isPrivate: true, game: 'high-card' });
   e.addPlayer({ id: 'a' }); e.addPlayer({ id: 'b' }); e.sit('a', 0); e.sit('b', 1); e.setReady('b', true);
   assert.equal(e.handle('a', { type: 'peek' }).error, null, 'nothing to peek at in the lobby');
   e.start('a');
@@ -127,7 +129,7 @@ await test('peeking: own card only, once, broadcast without the card, bots peek 
   assert.ok(e.handle('a', { type: 'reveal' }).ok);
   assert.equal(e.handle('a', { type: 'peek' }).error, null, 'no peeking a turned card');
   // house players look before they turn
-  const { e: e2, c: c2, events: ev2 } = table({ isPrivate: true, allowBots: true });
+  const { e: e2, c: c2, events: ev2 } = table({ isPrivate: true, allowBots: true, game: 'high-card' });
   e2.addPlayer({ id: 'h' }); e2.sit('h', 0);
   assert.ok(e2.addBot(null).player, 'a house player sits down');
   e2.setReady('h', true);
@@ -185,8 +187,9 @@ await test('host passes to the next connected human; controls are host-only', as
   assert.ok(e.setSeats('a', 3).ok);
   e.disconnect('a');
   assert.equal(e.hostId, 'b');
-  assert.equal(e.selectGame('b', 'poker').error, 'Poker is not yet offered.');
+  assert.equal(e.selectGame('b', 'baccarat').error, 'Baccarat is not yet offered.');
   assert.ok(e.selectGame('b', 'high-card').ok);
+  assert.ok(e.selectGame('b', 'holdem').ok);
   assert.ok(e.addBot('b').player);
   e.addPlayer({ id: 'c' }); assert.ok(e.sit('c', 2).ok);
   assert.ok(e.unseat('b', 'c').ok);

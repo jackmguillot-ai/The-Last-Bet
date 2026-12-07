@@ -1,9 +1,52 @@
-# THE LAST BET — Stage 2: online tables
+# THE LAST BET — Stage 3: Texas Hold'em
 
 A browser game set in an underground gambling club that should have closed
-decades ago. Stage 1 built the world, menus, players and dealer. Stage 2 adds
+decades ago. Stage 1 built the world, menus, players and dealer. Stage 2 added
 online play: 2–6 real players share a table, choose chairs, talk, gesture and
-ready up. The real gambling games come in later stages.
+ready up. Stage 3 adds the first real game: no-limit Texas Hold'em.
+
+## Texas Hold'em
+
+2–6 players, everyone buys in with the same stack, and the night goes on until
+one player holds every chip. Anyone who runs out of chips is settled for good.
+
+- **Rules.** The dealer button moves left each hand. Small and big blinds are
+  posted; heads up, the button posts the small blind and acts first before
+  the flop. Two private cards each, then the flop (3), the turn (1) and the
+  river (1), each after a burn card, with a betting round before and after.
+  You can fold, check, call, bet, raise and go all in. A raise must be at least
+  as big as the last full raise. An all-in for less than a full raise does not
+  reopen the betting for players who already acted. Uncalled chips go back to
+  the bettor.
+- **Pots.** Side pots form at every all-in level. Each pot goes to the best
+  hand among the players who paid into it. Ties split it, and the odd chip goes
+  to the first winner left of the button. Chips left by a player who walks out
+  stay in the pot.
+- **Hands.** Best five of seven cards: straight flush (A-2-3-4-5 counts),
+  four of a kind, full house, flush, straight, three of a kind, two pair, pair,
+  high card, with kickers. Tests check the evaluator against the exact odds.
+- **Blinds** go up every 6 hands ($10/$20, $15/$30, $25/$50, ...). Everyone
+  starts with $1,000.
+- **Time.** 25 s to act, then the house checks or folds for you. A player who
+  has dropped is checked or folded for at once, and keeps the chair if they
+  come back. Between hands, the next hand starts when everyone clicks DEAL ME
+  IN, or after 15 s.
+- **Controls.** On your turn: FOLD [F], CHECK / CALL [C] (or [SPACE]), and a
+  raise you size with the slider, − / + or the MIN, ½ POT, POT and MAX presets,
+  then RAISE [R]. LOOK AT CARDS [P] lifts the corners of your cards. Your
+  plate shows your two cards and what they make with the board.
+- **On the table.** Cards are dealt from the dealer's hand. The flop rolls
+  over one card at a time, and the turn and river come slowly while the lamp
+  dims and a heartbeat plays. Bets slide out as chips and are swept into the
+  pot, and the pot is pushed to the winner. At a showdown the cards turn over
+  one hand at a time, and the winning five cards lift and glow. Plates show
+  each player's bet, last move, D / SB / BB, folds, all-ins and whose turn it
+  is (with a draining timer). The top centre shows the pot, any side pots and
+  the board.
+- **Privacy.** Each player gets their own cards and nothing else: the
+  server sends each player a separate state, and an Arka host sends hole
+  cards only to their owner (`Arka.sendTo`). Everyone else sees card backs
+  until a showdown.
 
 No build step and no dependencies. Plain ES modules. (`npm run build:html`
 bundles everything into one file, `dist/the-last-bet.html`.)
@@ -67,7 +110,9 @@ holds your chair for 45 s, and a reload walks you straight back to it.
 
 **Testing.** Open the game in several tabs of one browser: the Arka kit's test
 mode puts them at one table. Add `#public` to the address for public-table
-rules. `node tests/engine.test.mjs` runs the engine tests.
+rules. `npm test` runs the engine, hold'em rules and hold'em table tests
+(two players, six players, folding, all-ins, side pots, disconnects, hand
+rankings, simultaneous clicks, timeouts).
 
 ## Layout
 
@@ -81,9 +126,14 @@ shared/                     runs in browser AND Node (the server reuses it)
   dealerLines.js            everything THE HOUSE says, keyed by moment
   tableEngine.js            authoritative table: seats, lobby, countdown,
                             dealer script, rounds, eliminations, winner
-  games/registry.js         list of games (poker, baccarat, roulette,
-                            chamber are registered but locked)
-  games/highCard.js         placeholder "ritual" used to exercise the flow
+  games/registry.js         list of games (Texas Hold'em is playable;
+                            baccarat, roulette, chamber are locked)
+  games/holdem.js           hold'em rules: deck, hand evaluator, blinds,
+                            betting, side pots, showdown (pure, no I/O)
+  games/holdemTable.js      runs a night of hold'em on the table engine:
+                            turns, timers, dealer lines, private cards
+  games/holdemBot.js        HOUSE players (Monte Carlo hand strength)
+  games/highCard.js         the old high-card ritual (still selectable)
   bots.js, rng.js
 
 client/
@@ -120,6 +170,8 @@ client/
 
 server/                     zero-dependency Node HTTP + WebSocket server
 tests/engine.test.mjs       engine tests on a virtual clock
+tests/holdem.test.mjs       hold'em rules, rankings, pots
+tests/holdemTable.test.mjs  hold'em nights: 2p, 6p, all-ins, disconnects
 ```
 
 ## How it looks (and how to add to it)
@@ -165,10 +217,9 @@ tests/engine.test.mjs       engine tests on a virtual clock
 
 ## Where things go next
 
-- **A new game.** Add a module under `shared/games/` exposing the same shape
-  as `highCard.js` (`anteFor`, `deal`, `resolve`, or whatever the game needs).
-  Flip its status to `ready` in `registry.js`. Then call it from
-  `TableEngine._runGame`. Dealer lines for it go in `dealerLines.js`.
+- **A new game.** Add a module under `shared/games/`, as `holdem.js` (rules)
+  and `holdemTable.js` (the night) do. Flip its status to `ready` in
+  `registry.js`. Then call it from `TableEngine._runGame`. Dealer lines for it go in `dealerLines.js`.
 - **New intents.** Add a case to `TableEngine.handle()`. Every transport
   forwards actions there unchanged, so a new intent works online, on Arka and
   offline at once.

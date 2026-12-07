@@ -1,13 +1,17 @@
 // Table3D: what lies on the felt, in 3D. Chip stacks in front of every
-// seat and in the pot, chips sliding to the pot and back, and every seat's
-// cards: dealt from the dealer's hand in a spinning arc, lying face down in
-// front of their owner, a corner bent up when they peek, turned over the far
-// edge onto the felt when they show. The state is TableItemsView's and the
-// shapes are world/cardMotion.js's; this only puts them in the room, and
-// tells the cast where each owner's hand has to be (action()).
+// seat, each seat's bet in front of its cards, the pot in the middle, chips
+// sliding between them; every seat's cards: dealt from the dealer's hand in
+// a spinning arc, lying face down in front of their owner, a corner bent up
+// when they peek, turned over the far edge onto the felt when they show,
+// pushed away to the muck when they fold; the board (the community cards)
+// in a row across the middle, slid out face down and rolled over by the
+// dealer; the burned cards; the dealer button; and the winning five lifted
+// out of the felt. The state is TableItemsView's and the shapes are
+// world/cardMotion.js's; this only puts them in the room, and tells the cast
+// where each owner's hand has to be (action()) and the dealer's (dealing).
 import * as THREE from '../vendor/three/three.module.js';
 import { TABLE, SLOT_ANG, seatFrame, cardFrame } from './layout3d.js';
-import { CARD_W, CARD_H, handSlots, peekShape, flipShape, dealShape } from './cardMotion.js';
+import { CARD_W, CARD_H, handSlots, peekShape, flipShape, dealShape, muckShape, rollShape } from './cardMotion.js';
 import { cardSprite } from '../render/cardArt.js';
 import { lathe } from './geom.js';
 
@@ -15,6 +19,11 @@ const TT = TABLE.top;
 export { CARD_W, CARD_H };
 const CHIP_R = 0.02, CHIP_H = 0.0036;
 const CHIP_COLS = [0x7a1414, 0x1a1a1c, 0xc8b898, 0x2a3a5a];
+// denominations, largest first: black 500, red 100, blue 25, bone 5
+const DENOMS = [[500, 1], [100, 0], [25, 3], [5, 2]];
+// where the board lies: a row across the middle, nearer the dealer
+const BOARD_Z = -0.08, BOARD_GAP = CARD_W * 1.16;
+const MUCK_AT = { x: 0.34, z: -0.6 }, BURN_AT = { x: -0.34, z: -0.6 };
 const MAX_CHIPS = 400;
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -71,6 +80,13 @@ export class CardMesh {
     this.card = undefined;
     this.bent = 0;
     this.corner = V();
+    this.glow = 0;
+  }
+  // the winning cards glow a little and the rest of the table fades back
+  setGlow(k) {
+    if (Math.abs(k - this.glow) < 0.002) return;
+    this.glow = k;
+    for (const m of [this.top.material, this.under.material]) m.emissiveIntensity = 0.16 + k * 0.5;
   }
   // what is printed on the underside (null: not known to you, a blank face)
   setCard(card) {
@@ -135,11 +151,31 @@ export class Table3D {
     this.chips.frustumCulled = false;
     this.chips.count = 0;
     this.group.add(this.chips);
+    // the dealer button
+    this.button = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.009, 28), [
+      new THREE.MeshStandardMaterial({ color: 0xd8d0bc, roughness: 0.4 }),
+      new THREE.MeshStandardMaterial({ map: this._buttonTexture(), roughness: 0.4, emissive: 0xffffff, emissiveIntensity: 0.12 }),
+      new THREE.MeshStandardMaterial({ color: 0xd8d0bc, roughness: 0.4 }),
+    ]);
+    this.button.geometry.translate(0, 0.0045, 0);
+    this.button.castShadow = true; this.button.receiveShadow = true; this.button.visible = false;
+    this.group.add(this.button);
     this.meshes = new Map();   // 'seat:index' -> CardMesh
     this.actions = new Map();  // seat -> what the owner's hand is doing (see action())
     this.dealing = null;       // the card in the air, if any: { seat, k }
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(1, 1, 1); this._p = new THREE.Vector3(); this._c = new THREE.Color();
     this._e = new THREE.Euler();
+  }
+
+  _buttonTexture() {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#e8e0cc'; g.fillRect(0, 0, 64, 64);
+    g.strokeStyle = '#2a1a14'; g.lineWidth = 3; g.beginPath(); g.arc(32, 32, 27, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#2a1a14'; g.font = 'bold 34px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('D', 32, 34);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    return t;
   }
 
   _chipTexture() {
@@ -163,7 +199,28 @@ export class Table3D {
     const inset = 0.12 + TABLE.rail + 0.1;
     return { x: f.x - f.nx * inset - f.nz * 0.17, z: f.z - f.nz * inset + f.nx * 0.17 };
   }
-  potSpot() { return { x: 0, z: -0.12 }; }
+  potSpot() { return { x: 0, z: -0.36 }; }
+  // a seat's bet: on the felt in front of its cards, toward the middle
+  betSpot(seat) {
+    const a = this.angleOf(seat);
+    if (a == null) return null;
+    const cf = cardFrame(a);
+    return { x: cf.x - cf.nx * 0.16 + cf.nz * 0.06, z: cf.z - cf.nz * 0.16 - cf.nx * 0.06 };
+  }
+  // the dealer button: beside the button seat's cards, on their right
+  buttonSpot(seat) {
+    const a = this.angleOf(seat);
+    if (a == null) return null;
+    const cf = cardFrame(a);
+    return { x: cf.x + cf.nz * 0.15 - cf.nx * 0.05, z: cf.z - cf.nx * 0.15 - cf.nz * 0.05 };
+  }
+  boardSpot(i) { return { x: (i - 2) * BOARD_GAP, z: BOARD_Z }; }
+  _spot(ref) {
+    if (!ref) return this.potSpot();
+    if (ref.stack != null) return this.chipSpot(ref.stack) || this.potSpot();
+    if (ref.bet != null) return this.betSpot(ref.bet) || this.potSpot();
+    return this.potSpot();
+  }
 
   update(dt, t) {
     this._updateChips(t);
@@ -178,18 +235,29 @@ export class Table3D {
     this.chips.setColorAt(n, this._c.setHex(CHIP_COLS[k % 4]));
   }
 
-  _stack(n, cx, cz, amount, seed) {
-    const count = Math.max(0, Math.min(24, Math.round(amount / 100)));
-    const per = 8, stacks = Math.ceil(count / per);
-    for (let k = 0; k < stacks && n < MAX_CHIPS; k++) {
-      const cnt = Math.min(per, count - k * per);
-      const sx = cx + (k - (stacks - 1) / 2) * CHIP_R * 2.15, sz = cz + (k % 2) * 0.012;
-      for (let i = 0; i < cnt && n < MAX_CHIPS; i++) {
-        // a little untidy: each chip sits a hair off the one under it
-        const jx = (Math.sin(seed * 13 + k * 7 + i * 3.1) * 0.0015), jz = Math.cos(seed * 5 + k * 3 + i * 1.7) * 0.0015;
-        this._chip(n++, sx + jx, TT + i * CHIP_H, sz + jz, seed + k + Math.floor(i / 3), 0, i * 0.7 + seed);
-      }
+  // An amount as chips: a column per denomination (black, red, blue, bone),
+  // side by side, a second row behind when there are many. `ux, uz` is the
+  // direction the columns run along.
+  _stack(n, cx, cz, amount, seed, ux = 1, uz = 0) {
+    let left = Math.max(0, Math.round(amount));
+    const cols = [];
+    for (const [v, col] of DENOMS) {
+      let cnt = Math.floor(left / v);
+      left -= cnt * v;
+      while (cnt > 0) { const c = Math.min(12, cnt); cols.push({ col, c }); cnt -= c; }
     }
+    if (left > 0 && !cols.length) cols.push({ col: 2, c: 1 });
+    const perRow = 4, rows = Math.ceil(cols.length / perRow);
+    cols.forEach((k, j) => {
+      const r = Math.floor(j / perRow), inRow = Math.min(perRow, cols.length - r * perRow), q = j % perRow;
+      const off = (q - (inRow - 1) / 2) * CHIP_R * 2.1, back = (r - (rows - 1) / 2) * CHIP_R * 2.1;
+      const sx = cx + ux * off - uz * back, sz = cz + uz * off + ux * back;
+      for (let i = 0; i < k.c && n < MAX_CHIPS; i++) {
+        // a little untidy: each chip sits a hair off the one under it
+        const jx = Math.sin(seed * 13 + j * 7 + i * 3.1) * 0.0014, jz = Math.cos(seed * 5 + j * 3 + i * 1.7) * 0.0014;
+        this._chip(n++, sx + jx, TT + i * CHIP_H, sz + jz, k.col, 0, i * 0.7 + seed);
+      }
+    });
     return n;
   }
 
@@ -197,20 +265,36 @@ export class Table3D {
     const it = this.items;
     let n = 0;
     for (const [seat, bal] of it.stacks) {
-      const p = this.chipSpot(seat);
-      if (p) n = this._stack(n, p.x, p.z, bal, seat);
+      const p = this.chipSpot(seat), a = this.angleOf(seat);
+      if (!p) continue;
+      const f = seatFrame(a);
+      // the columns run along the rail, square to the owner
+      n = this._stack(n, p.x, p.z, bal, seat, f.nz, -f.nx);
+    }
+    for (const [seat, bet] of it.bets) {
+      if (bet < 1) continue;
+      const p = this.betSpot(seat);
+      if (p) { const f = seatFrame(this.angleOf(seat)); n = this._stack(n, p.x, p.z, bet, seat + 3, f.nz, -f.nx); }
     }
     if (it.pot > 1) { const p = this.potSpot(); n = this._stack(n, p.x, p.z, it.pot, 7); }
     for (const f of it.flying) {
       if (f.t < 0 || n >= MAX_CHIPS) continue;
-      const from = (f.fromSeat != null && this.chipSpot(f.fromSeat)) || this.potSpot();
-      const to = (f.toSeat != null && this.chipSpot(f.toSeat)) || this.potSpot();
+      const from = f.from ? this._spot(f.from) : (f.fromSeat != null && this.chipSpot(f.fromSeat)) || this.potSpot();
+      const to = f.to ? this._spot(f.to) : (f.toSeat != null && this.chipSpot(f.toSeat)) || this.potSpot();
       const e = ease(f.t);
       const x = from.x + (to.x - from.x) * e + (f.jx || 0) * 0.04 * Math.sin(e * Math.PI);
       const z = from.z + (to.z - from.z) * e;
       // slid across the felt, hopping a little where the nap catches
       const y = TT + Math.abs(Math.sin(e * Math.PI * 3)) * 0.006 * (1 - e);
-      this._chip(n++, x, y, z, f.k ?? 0, Math.sin(e * 20) * 0.1, e * 6);
+      this._chip(n++, x, y, z, (f.k ?? 0) % 4, Math.sin(e * 20) * 0.1, e * 6);
+    }
+    // the dealer button: a fat white disc that slides to its new seat
+    const bs = it.button != null ? this.buttonSpot(it.button) : null;
+    this.button.visible = !!bs;
+    if (bs) {
+      const b = this.button.position;
+      if (!this._btnInit) { b.set(bs.x, TT, bs.z); this._btnInit = true; }
+      b.x += (bs.x - b.x) * 0.08; b.z += (bs.z - b.z) * 0.08; b.y = TT;
     }
     this.chips.count = n;
     this.chips.instanceMatrix.needsUpdate = true;
@@ -239,11 +323,14 @@ export class Table3D {
     const from = this.cast.dealerHand(V());
     this.actions.clear();
     this.dealing = null;
+    const hl = it.highlight;
+    // the winning five glow; once they're shown everything else sinks back
+    const glowFor = (c) => (hl ? (it.isHighlighted(c) && c.faceUp ? 0.55 + Math.sin(t * 4) * 0.15 : -0.12) : 0);
     for (const [seat, hand] of it.hands) {
       const n = hand.length;
       hand.forEach((c, i) => {
         const rest = this.restPose(seat, i, n);
-        if (!rest || c.dealT <= 0) return;
+        if (!rest || c.dealT <= 0 || c.gone) return;
         const id = seat + ':' + i;
         seen.add(id);
         const cm = this._mesh(id);
@@ -252,6 +339,7 @@ export class Table3D {
         cm.group.scale.set(1, 1, 1);
         cm.pivot.rotation.set(0, 0, 0);
         cm.pivot.position.y = 0;
+        cm.body.rotation.set(0, 0, 0); cm.body.position.set(0, 0, CARD_H / 2);
         let theta = 0, depth = 0.01;
         if (c.dealT < 1) {
           // in the air: from his hand, spinning flat, landing square to the seat
@@ -265,11 +353,15 @@ export class Table3D {
           cm.group.position.set(rest.x, rest.y, rest.z);
           cm.group.rotation.set(0, rest.ry, 0);
           if (c.faceUp) cm.pivot.rotation.x = -Math.PI;
+          // part of the winning hand: lifted a hair off the felt
+          if (hl && it.isHighlighted(c) && c.faceUp) cm.group.position.y += 0.006;
         }
+        cm.setGlow(glowFor(c));
         if (c.peekT != null) {
           const P = peekShape(c.peekT);
           theta = P.theta; depth = P.depth;
-          if (!this.actions.has(seat)) this.actions.set(seat, { kind: 'peek', cm, P, w: P.reach, index: i });
+          // the hand works the right-hand card of a pair (the other's corner lifts with it)
+          this.actions.set(seat, { kind: 'peek', cm, P, w: P.reach, index: i });
         }
         if (c.flipT != null) {
           const F = flipShape(c.flipT);
@@ -278,8 +370,75 @@ export class Table3D {
           cm.group.scale.set(1 + F.slap, 1, 1 + F.slap);
           this.actions.set(seat, { kind: 'flip', cm, F, w: F.reach, index: i });
         }
+        if (c.muckT != null) {
+          // pushed across the felt to the muck, a little skewed, face down
+          const M = muckShape(c.muckT);
+          const k = M.k;
+          const x = rest.x + (MUCK_AT.x - rest.x) * k, z = rest.z + (MUCK_AT.z - rest.z) * k;
+          cm.group.position.set(x, rest.y + Math.sin(k * Math.PI) * 0.004, z);
+          cm.group.rotation.set(0, rest.ry + k * (0.6 + i * 0.4), 0);
+          cm.group.visible = !M.gone;
+          if (!this.actions.has(seat) || i === n - 1) this.actions.set(seat, { kind: 'muck', cm, M, w: M.reach, index: i });
+        }
         cm.bend(theta, depth, 1, 1);
       });
+    }
+    // the board: the dealer slides each out face down, then rolls it over
+    it.board.forEach((c, i) => {
+      if (!c || c.dealT <= 0) return;
+      const id = 'b:' + i;
+      seen.add(id);
+      const cm = this._mesh(id);
+      cm.setCard(c.card);
+      cm.group.visible = true;
+      cm.group.scale.set(1, 1, 1);
+      cm.pivot.rotation.set(0, 0, 0); cm.pivot.position.y = 0;
+      cm.body.rotation.set(0, 0, 0); cm.body.position.set(0, 0, CARD_H / 2);
+      cm.bend(0, 0.01);
+      const spot = this.boardSpot(i);
+      // the dealer is its owner: square to him (its +z toward the dealer)
+      const ry = Math.PI;
+      const rest = V(spot.x, TT + 0.0007, spot.z);
+      if (c.dealT < 1) {
+        const d = dealShape(c.dealT);
+        // slid low across the felt, not thrown: a short arc, little spin
+        cm.group.position.set(from.x + (rest.x - from.x) * d.e, from.y + (rest.y - from.y) * d.e + d.arc * 0.25, from.z + (rest.z - from.z) * d.e);
+        cm.group.rotation.set(0, ry + d.spin * 0.12, 0);
+        if (!this.dealing || c.dealT > this.dealing.k) this.dealing = { seat: 'board', k: c.dealT, to: rest.clone() };
+      } else {
+        cm.group.position.copy(rest);
+        cm.group.rotation.set(0, ry, 0);
+        if (hl && it.isHighlighted(c) && c.faceUp) cm.group.position.y += 0.006;
+        if (c.rollT != null && c.rollT >= 0) {
+          // rolled over sideways along its long edge, in place
+          const R = rollShape(c.rollT, c.slow || 1);
+          cm.body.rotation.z = R.phi;
+          cm.body.position.y = Math.sin(R.phi) * CARD_W * 0.5 + 0.0015;
+          cm.group.scale.set(1 + R.slap, 1, 1 + R.slap);
+          // the dealer's fingers under the edge while it turns
+          if (!R.landed && (!this.dealing || this.dealing.seat !== 'board')) this.dealing = { seat: 'board', k: 0.5, to: rest.clone(), roll: true };
+        } else if (c.faceUp) {
+          cm.body.rotation.z = Math.PI;
+        } else if (c.rollT != null && !this.dealing) {
+          // about to be turned: his hand waits over it
+          this.dealing = { seat: 'board', k: 0.5, to: rest.clone(), roll: true };
+        }
+      }
+      cm.setGlow(glowFor(c));
+    });
+    // the burned cards: a small face-down pile by the dealer
+    for (let i = 0; i < Math.min(3, it.burns); i++) {
+      const id = 'burn:' + i;
+      seen.add(id);
+      const cm = this._mesh(id);
+      cm.setCard(null);
+      cm.group.visible = true; cm.group.scale.set(1, 1, 1);
+      cm.pivot.rotation.set(0, 0, 0); cm.pivot.position.y = 0;
+      cm.body.rotation.set(0, 0, 0); cm.body.position.set(0, 0, CARD_H / 2);
+      cm.bend(0, 0.01);
+      cm.group.position.set(BURN_AT.x + i * 0.004, TT + 0.0007 + i * 0.0006, BURN_AT.z + i * 0.003);
+      cm.group.rotation.set(0, Math.PI + 0.3 + i * 0.25, 0);
+      cm.setGlow(hl ? -0.12 : 0);
     }
     for (const [id, cm] of this.meshes) if (!seen.has(id)) { this.group.remove(cm.group); this.meshes.delete(id); }
     this.group.updateMatrixWorld(true);
@@ -302,6 +461,12 @@ export class Table3D {
         curl: [0.35 + hold * 0.25, 0.45 + hold * 0.3, 0.6 + hold * 0.35, 0.7 + hold * 0.35], thumb: 0.15 + hold * 0.5,
       };
     }
+    if (a.kind === 'muck') {
+      // the flat of the fingers on the cards, sliding them away
+      const at = cm.bodyWorld(CARD_W * 0.1, 0.01, CARD_H * 0.3);
+      const off = V(0.01, 0.035, 0.05).applyQuaternion(cm.group.getWorldQuaternion(this._q));
+      return { kind: 'muck', w: a.w, wrist: at.add(off), look: cm.group.getWorldPosition(V()), curl: [0.1, 0.12, 0.15, 0.2], thumb: 0.1 };
+    }
     // flip: the fingers take the near edge and ride it over until it falls away
     const F = a.F;
     const edge = cm.bodyWorld(CARD_W * 0.25, 0, CARD_H / 2);
@@ -321,7 +486,7 @@ export class Table3D {
     const hand = this.items.cardsOf(seat);
     for (let i = hand.length - 1; i >= 0; i--) {
       const cm = this.meshes.get(seat + ':' + i);
-      if (!cm || hand[i].dealT < 1) continue;
+      if (!cm || hand[i].dealT < 1 || hand[i].gone || hand[i].muckT != null) continue;
       const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => this.world.project(cm.bodyWorld(sx * CARD_W * 0.6, 0, sz * CARD_H * 0.6)));
       if (pts.some((p) => p.behind)) continue;
       if (inPoly(pts, x, y)) return i;

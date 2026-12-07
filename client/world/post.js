@@ -66,7 +66,7 @@ void main() {
   vec2 d = vUv - 0.5; d.x *= res.x / res.y;
   float r2 = dot(d, d);
   c = mix(c, c * vec3(1.25, 0.35, 0.3), hurt * smoothstep(0.1, 0.55, r2));
-  c *= 1.0 - vigK * smoothstep(0.12, 0.95, r2);
+  c *= max(0.0, 1.0 - vigK * smoothstep(0.12, 0.95, r2));
   if (useOverlay > 0.5) {
     vec4 ov = texture(overlay, vUv);
     c = c * (1.0 - ov.a) + ov.rgb;

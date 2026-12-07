@@ -1,41 +1,59 @@
 // TableItemsView: the state of the chips and cards on the felt. Driven by
 // table snapshots and events, it knows nothing of rules: a seat has a stack,
-// a hand of any number of cards (one for high card, two for hold'em, three
-// for baccarat...), and each card has its own clock for the moves in
-// world/cardMotion.js (deal, peek, flip). world/table3d.js turns this into
-// cards and chips in the room; the cast poses each owner's hand to match.
-import { DEAL_T, PEEK_T, FLIP_T, PEEK, FLIP } from '../world/cardMotion.js';
+// a bet in front of it, a hand of any number of cards (one for high card,
+// two for hold'em, three for baccarat...); the middle has the pot, the
+// board (the community cards) and the muck; each card has its own clock for
+// the moves in world/cardMotion.js (deal, peek, flip, muck, roll).
+// world/table3d.js turns this into cards and chips in the room; the cast
+// poses each owner's hand (and the dealer's) to match.
+import { DEAL_T, PEEK_T, FLIP_T, PEEK, FLIP, MUCK_T, MUCK, rollT } from '../world/cardMotion.js';
 
-const CHIP_COLORS = [['#7a1414', '#c8b898'], ['#1a1a1c', '#9a2020'], ['#c8b898', '#5a1010'], ['#2a3a5a', '#c8b898']];
 const DEAL_GAP = 0.2;   // seconds between cards leaving the dealer's hand
 
 function newCard(card = null) {
-  return { card, dealT: 1, peekT: null, flipT: null, faceUp: false, flipQueued: false, peekQueued: false };
+  return { card, dealT: 1, peekT: null, flipT: null, muckT: null, gone: false, faceUp: false, flipQueued: false, peekQueued: false };
 }
+const keyOf = (c) => (c && !c.hidden ? c.rank + c.suit : null);
+// chips in a flight: a few for a small bet, more for a big one
+const chipsFor = (amount) => Math.max(1, Math.min(9, Math.round(Math.log2(Math.max(1, amount) / 5)) + 1));
 
 export class TableItemsView {
   constructor(seating) {
     this.seating = seating;
     this.stacks = new Map(); // seat -> displayed balance (eases toward target)
     this.targets = new Map();
+    this.bets = new Map();   // seat -> displayed bet in front of them
+    this.betTargets = new Map();
     this.pot = 0; this.potTarget = 0;
     this.hands = new Map();  // seat -> [card state]
-    this.flying = [];        // chips sliding (ante / payout)
+    this.board = [];         // community cards: card state + { rollT, slow, wait }
+    this.burns = 0;          // cards burned this hand (a little face-down pile)
+    this.button = null;      // the dealer button's seat
+    this.highlight = null;   // Set of card keys in the winning hand
+    this.flying = [];        // chips sliding (bets, the pot, payouts)
     this.time = 0;
-    this.onCard = null;      // (kind, seat, index): 'deal' | 'peek' | 'flip' | 'slap'
+    this.onCard = null;      // (kind, seat, index): 'deal' | 'peek' | 'flip' | 'slap' | 'muck' | 'board' | 'roll'
   }
 
   cardsOf(seat) { return this.hands.get(seat) || []; }
   card(seat, index = 0) { return this.cardsOf(seat)[index] || null; }
   busy(seat, index = 0) { const c = this.card(seat, index); return !!(c && (c.dealT < 1 || c.peekT != null || c.flipT != null)); }
+  // is anything on the board still moving? (the dealer's hands are busy)
+  get boardBusy() { return this.board.some((b) => b && (b.dealT < 1 || b.rollT != null)); }
 
   // ---------------------------------------------------------------- snapshots
   syncState(state) {
     if (!state) return;
+    const poker = state.poker || null;
+    let bets = 0;
     for (const p of state.players) {
       this.targets.set(p.seat, p.status === 'eliminated' ? 0 : p.balance);
       if (!this.stacks.has(p.seat)) this.stacks.set(p.seat, p.balance);
       if (p.seat == null) continue;
+      const bet = p.bet || 0;
+      bets += bet;
+      this.betTargets.set(p.seat, bet);
+      if (!this.bets.has(p.seat)) this.bets.set(p.seat, bet);
       // games with several cards send p.cards; high card sends p.card
       const cards = p.cards || (p.card ? [p.card] : []);
       const revealed = p.revealedCards || cards.map(() => !!p.revealed);
@@ -52,12 +70,28 @@ export class TableItemsView {
           if (fresh) c.faceUp = true;
           else this.flip(p.seat, i, hand);
         }
+        // folded before we saw it go: already gone
+        if (p.folded && fresh) c.gone = true;
       });
       this.hands.set(p.seat, hand);
     }
-    for (const seat of [...this.stacks.keys()]) if (!state.players.some((p) => p.seat === seat)) { this.stacks.delete(seat); this.targets.delete(seat); }
+    for (const seat of [...this.stacks.keys()]) if (!state.players.some((p) => p.seat === seat)) { this.stacks.delete(seat); this.targets.delete(seat); this.bets.delete(seat); this.betTargets.delete(seat); }
     for (const seat of [...this.hands.keys()]) if (!state.players.some((p) => p.seat === seat)) this.hands.delete(seat);
-    this.potTarget = state.pot || 0;
+    if (poker) {
+      // the board: anything we didn't see dealt is simply there, face up
+      poker.board.forEach((cd, i) => {
+        if (!this.board[i]) { const c = newCard(cd); c.faceUp = true; this.board[i] = c; }
+        else if (!this.board[i].card) this.board[i].card = cd;
+      });
+      if (!poker.board.length && this.board.length && !this.boardBusy) this.board = [];
+      this.button = poker.buttonSeat;
+      this.burns = Math.max(this.burns, poker.board.length ? poker.board.length - 2 : 0);
+      // the chips in the middle: the pot less what's still in front of the players
+      this.potTarget = Math.max(0, (state.pot || 0) - bets);
+    } else {
+      this.potTarget = state.pot || 0;
+      this.button = null;
+    }
   }
 
   // ---------------------------------------------------------------- moves
@@ -76,15 +110,16 @@ export class TableItemsView {
   // the owner lifts a corner to read it (no-op if it's busy or already up)
   peek(seat, index = 0) {
     const c = this.card(seat, index);
-    if (!c || c.faceUp || c.flipT != null || c.peekT != null) return false;
+    if (!c || c.faceUp || c.gone || c.muckT != null || c.flipT != null || c.peekT != null) return false;
     if (c.dealT < 1) { c.peekQueued = true; return true; }
     c.peekT = 0;
     return true;
   }
+  peekAll(seat) { let any = false; this.cardsOf(seat).forEach((_, i) => { any = this.peek(seat, i) || any; }); return any; }
   // the owner turns it face up onto the felt (after any peek in progress)
   flip(seat, index = 0, hand = null) {
     const c = (hand || this.cardsOf(seat))[index];
-    if (!c || c.faceUp || c.flipT != null) return false;
+    if (!c || c.faceUp || c.flipT != null || c.gone) return false;
     if (c.peekT != null || c.dealT < 1) {
       c.flipQueued = true;
       // a flip asked for mid-peek: cut the hold short
@@ -97,25 +132,88 @@ export class TableItemsView {
     c.flipT = 0;
     return true;
   }
+  flipAll(seat) { this.cardsOf(seat).forEach((_, i) => this.flip(seat, i)); }
+  // a folded hand is pushed away to the muck
+  muck(seat) {
+    for (const c of this.cardsOf(seat)) {
+      if (c.gone || c.muckT != null) continue;
+      c.peekT = null; c.peekQueued = false; c.flipQueued = false;
+      if (c.dealT < 1) { c.gone = true; continue; }
+      c.muckT = 0;
+    }
+  }
+
+  // ---------------------------------------------------------------- the board
+  // The dealer burns one, slides the new cards out face down in a row, then
+  // turns them: the flop one after another, the turn and the river slowly.
+  onBoard({ street, cards, from }) {
+    this.burns++;
+    const n = cards.length;
+    const slow = street === 'river' ? 2.4 : street === 'turn' ? 1.7 : 1;
+    for (let i = 0; i < n; i++) {
+      const c = newCard(cards[i]);
+      c.dealT = -(0.35 + i * 0.28) / DEAL_T;
+      c.rollT = null;
+      c.slow = slow;
+      // the wait after landing before it is turned
+      c.wait = 0.35 + (n - 1 - i) * 0.28 + i * 0.42 + (street === 'flop' ? 0.2 : 0.5);
+      this.board[from + i] = c;
+    }
+  }
+
+  // ---------------------------------------------------------------- chips
+  // a bet goes in: chips slide from the stack to the spot in front of the seat
+  onBet(seat, added) {
+    if (!(added > 0) || seat == null) return;
+    const n = chipsFor(added);
+    for (let i = 0; i < n; i++) this.flying.push({ t: -i * 0.05, from: { stack: seat }, to: { bet: seat }, k: i, jx: Math.random() - 0.5, speed: 2.6 });
+  }
+  // the bets are gathered into the middle
+  onCollect() {
+    for (const [seat, v] of this.bets) {
+      if (v < 1) continue;
+      const n = chipsFor(v);
+      for (let i = 0; i < n; i++) this.flying.push({ t: -i * 0.04 - Math.random() * 0.08, from: { bet: seat }, to: { pot: true }, k: i, jx: Math.random() - 0.5, speed: 2.0 });
+      this.bets.set(seat, 0);
+    }
+  }
+  // an uncalled bet slides back to its owner
+  onRefund(seat, amount) {
+    const n = chipsFor(amount);
+    for (let i = 0; i < n; i++) this.flying.push({ t: -i * 0.05, from: { bet: seat }, to: { stack: seat }, k: i, jx: Math.random() - 0.5, speed: 2.2 });
+    this.bets.set(seat, Math.max(0, (this.bets.get(seat) || 0) - amount));
+  }
   onAnte(antes) {
-    for (const a of antes) this.flying.push({ t: 0, color: CHIP_COLORS[a.seat % 4], fromSeat: a.seat, k: a.seat % 4 });
+    for (const a of antes) this.flying.push({ t: 0, from: { stack: a.seat }, to: { pot: true }, k: a.seat % 4, speed: 2.2 });
   }
-  onPayout(seat) {
-    for (let i = 0; i < 6; i++) this.flying.push({ t: -i * 0.06, color: CHIP_COLORS[i % 4], toSeat: seat, k: i % 4, jx: Math.random() - 0.5 });
+  onPayout(seat, amount = 0) {
+    const n = amount ? chipsFor(amount) + 3 : 6;
+    for (let i = 0; i < n; i++) this.flying.push({ t: -i * 0.06, from: { pot: true }, to: { stack: seat }, k: i % 4, jx: Math.random() - 0.5, speed: 1.6 });
   }
-  onClear() { this.hands.clear(); }
+  // the winning five, lifted out of the board and the hand that made them
+  setHighlight(cards) { this.highlight = cards && cards.length ? new Set(cards.map(keyOf)) : null; }
+  isHighlighted(c) { return !!(this.highlight && c && c.card && this.highlight.has(keyOf(c.card))); }
+
+  onHandStart(e) {
+    this.hands.clear();
+    this.board = [];
+    this.burns = 0;
+    this.highlight = null;
+    if (e && e.buttonSeat != null) this.button = e.buttonSeat;
+  }
+  onClear() { this.hands.clear(); this.board = []; this.burns = 0; this.highlight = null; }
 
   _emit(kind, seat, index) { if (this.onCard) this.onCard(kind, seat, index); }
 
   update(dt, t) {
     this.time = t;
-    for (const [seat, v] of this.stacks) {
-      const tg = this.targets.get(seat) ?? v;
-      this.stacks.set(seat, v + (tg - v) * Math.min(1, dt * 3));
-    }
+    const ease = (map, targets, k) => { for (const [seat, v] of map) { const tg = targets.get(seat) ?? v; map.set(seat, v + (tg - v) * Math.min(1, dt * k)); } };
+    ease(this.stacks, this.targets, 3);
+    ease(this.bets, this.betTargets, 5);
     this.pot += (this.potTarget - this.pot) * Math.min(1, dt * 3);
     for (const [seat, hand] of this.hands) {
       hand.forEach((c, i) => {
+        if (c.gone) return;
         if (c.dealT < 1) {
           const d0 = c.dealT;
           c.dealT = Math.min(1, c.dealT + dt / DEAL_T);
@@ -142,9 +240,31 @@ export class TableItemsView {
           if (f0 < land && c.flipT >= land) this._emit('slap', seat, i);
           if (c.flipT >= FLIP_T) { c.flipT = null; c.faceUp = true; }
         }
+        if (c.muckT != null) {
+          const m0 = c.muckT;
+          c.muckT += dt;
+          if (i === 0 && m0 < MUCK.reach && c.muckT >= MUCK.reach) this._emit('muck', seat, i);
+          if (c.muckT >= MUCK_T) { c.muckT = null; c.gone = true; }
+        }
       });
     }
-    for (const f of this.flying) f.t += dt * 2.2;
+    this.board.forEach((c, i) => {
+      if (!c) return;
+      if (c.dealT < 1) {
+        const d0 = c.dealT;
+        c.dealT = Math.min(1, c.dealT + dt / DEAL_T);
+        if (d0 <= 0 && c.dealT > 0) this._emit('board', null, i);
+        if (c.dealT >= 1 && !c.faceUp && c.rollT == null) c.rollT = -(c.wait || 0);
+        return;
+      }
+      if (c.rollT != null) {
+        const r0 = c.rollT;
+        c.rollT += dt;
+        if (r0 < 0 && c.rollT >= 0) this._emit('roll', null, i);
+        if (c.rollT >= rollT(c.slow || 1)) { c.rollT = null; c.faceUp = true; this._emit('slap', null, i); }
+      }
+    });
+    for (const f of this.flying) f.t += dt * (f.speed || 2.2);
     this.flying = this.flying.filter((f) => f.t < 1);
   }
 }

@@ -8,7 +8,7 @@
 //
 //   every player ──lb:hello / lb:act / lb:bye──▶ host (TableEngine)
 //   host ──lb:sync (events + public snapshot, all hidden cards masked)──▶ everyone
-//   host ──lb:card (your own card only)──▶ that player
+//   host ──lb:card (your own cards only: high card's one, hold'em's two)──▶ that player
 //
 // Clients accept table data only when it comes from the current host, and
 // they can only ask for things: sit, ready, chat, reveal... Cards, payouts
@@ -190,19 +190,25 @@ export class ArkaTransport extends Emitter {
 
   _onCard(d) {
     if (!d || d.key !== this.key) return;
-    this.myCard = { round: d.round, card: d.card };
+    this.myCard = Array.isArray(d.cards) ? { hand: d.hand, cards: d.cards } : { round: d.round, card: d.card };
     if (this.member && this.pub) this._deliverState();
   }
 
-  // public snapshot + my own card (if it is for the current round)
+  // public snapshot + my own cards (if they are for the hand being played)
   _deliverState() {
-    const s = this.pub;
+    const s = this.pub, mine = this.myCard;
+    let poker = s.poker;
     const players = s.players.map((p) => {
-      if (p.id !== this.key || !p.card || !p.card.hidden) return p;
-      if (this.myCard && this.myCard.round === s.round) return { ...p, card: this.myCard.card };
+      if (p.id !== this.key) return p;
+      if (p.card && p.card.hidden && mine && mine.card && mine.round === s.round) return { ...p, card: mine.card };
+      if (p.cards && p.cards.some((c) => c.hidden) && mine && mine.cards && poker && mine.hand === poker.handNo) {
+        const cards = p.cards.map((c, i) => (c.hidden ? mine.cards[i] : c));
+        poker = { ...poker, seats: poker.seats.map((x) => (x.playerId === this.key ? { ...x, cards } : x)) };
+        return { ...p, cards };
+      }
       return p;
     });
-    this.emit('message', { t: MSG.STATE, s: { ...s, players } });
+    this.emit('message', { t: MSG.STATE, s: { ...s, poker, players } });
   }
 
   _presence() {
@@ -267,9 +273,8 @@ export class ArkaTransport extends Emitter {
     // after a host hand-over, put people back in the chair they had
     if (!known && Number.isInteger(d.seat) && e.getPlayer(key).seat == null) e.sit(key, d.seat);
     this._reply(from.id, T.JOINED, { key });
-    // a reconnect in the middle of a round gets its card back
-    const p = e.getPlayer(key);
-    if (p && p.card) this._reply(from.id, T.CARD, { key, round: e.round, card: { ...p.card } });
+    // a reconnect in the middle of a round gets its cards back
+    this._sendPrivate(key, from.id);
     this._hostScheduleSync();
   }
 
@@ -313,14 +318,24 @@ export class ArkaTransport extends Emitter {
   _hostEvent(e) {
     this.outEvents.push(e);
     if (e.type === 'deal') {
-      // each player's card goes to that player alone
+      // each player's cards go to that player alone
       for (const p of this.engine.alive()) {
-        if (!p.card || p.isBot) continue;
+        if (p.isBot) continue;
         const peer = this.peerOfKey.get(p.id);
-        if (peer) this._reply(peer, T.CARD, { key: p.id, round: this.engine.round, card: { ...p.card } });
+        if (peer) this._sendPrivate(p.id, peer);
       }
     }
     this._hostScheduleSync();
+  }
+
+  // what only this player may see: high card's card, or hold'em's two
+  _sendPrivate(key, peer) {
+    const e = this.engine, p = e.getPlayer(key);
+    if (!p) return;
+    if (e.night) {
+      const priv = e.night.privateFor(key);
+      if (priv) this._reply(peer, T.CARD, { key, hand: priv.handNo, cards: priv.cards });
+    } else if (p.card) this._reply(peer, T.CARD, { key, round: e.round, card: { ...p.card } });
   }
 
   _hostScheduleSync() {

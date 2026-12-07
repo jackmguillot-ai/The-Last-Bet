@@ -62,13 +62,19 @@ async function boot() {
   const hand = room.hand;
   setPortraitService(new Portraits(renderer.r, room.builder));
   // every card on the felt makes its own sounds, from where it is
-  items.onCard = (kind, seat) => {
-    const mine = seating.fpSeated && seat === seating.meSeat;
-    const pan = mine ? 0.12 : seatPan(seat);
-    if (kind === 'deal') audio.cardDeal(pan);
+  items.onCard = (kind, seat, index) => {
+    // the board is the dealer's: its sounds come from the middle
+    const mine = seating.fpSeated && seat != null && seat === seating.meSeat;
+    const pan = seat == null ? 0 : mine ? 0.12 : seatPan(seat);
+    if (kind === 'deal' || kind === 'board' || kind === 'muck') audio.cardDeal(pan);
     else if (kind === 'peek') audio.cardPeek(pan * (mine ? 1 : 0.8));
-    else if (kind === 'flip') audio.cardFlip(pan);
-    else if (kind === 'slap') { audio.cardSlap(pan); if (mine) renderer.fx.shake = Math.max(renderer.fx.shake, 0.3); }
+    else if (kind === 'flip' || kind === 'roll') audio.cardFlip(pan);
+    else if (kind === 'slap') {
+      audio.cardSlap(pan);
+      if (mine) renderer.fx.shake = Math.max(renderer.fx.shake, 0.3);
+      // the last card of the board lands: the room breathes again
+      if (seat == null && !items.boardBusy) { renderer.suspenseTarget = 0; if (session.state && session.state.poker && session.state.poker.board.length === 5) renderer.fx.shake = Math.max(renderer.fx.shake, 0.25); }
+    }
   };
   const title = paintTitle(FONTS.title);
   const titleSmall = scaleTitle(title, 0.72);
@@ -86,7 +92,7 @@ async function boot() {
 
   // ---------------------------------------------------------------- app state
   const app = { mode: 'splash', titleAlpha: 1, transitioning: false, idleTimer: 25 };
-  window.__lastbet = { app, renderer, room, seating, dealerView, dealer, session, players, network, settings, audio, deathCam };
+  window.__lastbet = { app, renderer, room, seating, dealerView, dealer, session, players, network, settings, audio, deathCam, get hud() { return hud; } };
 
   const applySettings = () => {
     renderer.settings = settings.values;
@@ -117,13 +123,20 @@ async function boot() {
   // Your card lies face down on the felt in front of you, like everyone's.
   const doPeek = () => {
     const me = session.me;
-    if (!me || !me.card || me.revealed || me.status !== STATUS.PLAYING || me.seat == null) return;
+    if (!me || me.status !== STATUS.PLAYING || me.seat == null) return;
+    if (me.cards) {
+      // hold'em: both corners up together; anyone can see you look again
+      if (me.folded || (me.revealedCards || []).some(Boolean) || !me.cards.length) return;
+      if (items.peekAll(me.seat)) session.peek(-1);
+      return;
+    }
+    if (!me.card || me.revealed) return;
     items.peek(me.seat, 0);
     if (!me.peeked) session.peek(0);
   };
   const doFlip = () => {
     const me = session.me;
-    if (!me || !me.card || me.revealed || me.status !== STATUS.PLAYING || me.seat == null) return;
+    if (!me || me.cards || !me.card || me.revealed || me.status !== STATUS.PLAYING || me.seat == null) return;
     if (!me.peeked) { doPeek(); return; }
     if (hud.awaiting !== 'reveal') { doPeek(); return; }
     items.flip(me.seat, 0);
@@ -141,7 +154,7 @@ async function boot() {
     if (!onCard(e)) return;
     const me = session.me;
     if (!me) return;
-    if (!me.peeked || hud.awaiting !== 'reveal') doPeek(); else doFlip();
+    if (me.cards || !me.peeked || hud.awaiting !== 'reveal') doPeek(); else doFlip();
   });
   window.addEventListener('pointermove', (e) => {
     // the eye follows the pointer a little: parallax gives the room depth
@@ -341,20 +354,65 @@ async function boot() {
       case 'peek':
         if (e.playerId !== session.meId) {
           seating.peek(e.playerId);
-          items.peek(e.seat, e.index || 0);
+          if (e.index === -1) items.peekAll(e.seat); else items.peek(e.seat, e.index || 0);
         }
         break;
-      case 'clear': items.onClear(); break;
+      case 'clear': items.onClear(); hud.clearHandResult(); renderer.suspenseTarget = 0; break;
+      // ---- hold'em
+      case 'hand_start':
+        items.onHandStart(e);
+        hud.clearHandResult();
+        renderer.suspenseTarget = 0;
+        audio.setTension(0.15);
+        break;
+      case 'act': {
+        const mine = e.playerId === session.meId;
+        const pan = mine ? 0.1 : seatPan(e.seat);
+        if (e.added > 0) { items.onBet(e.seat, e.added); audio.chips(Math.min(10, 2 + Math.round(Math.log2(e.added / 5 + 1))), pan); }
+        if (e.move === 'fold') { items.muck(e.seat); }
+        if (e.move === 'check' && !mine) { seating.emote(e.playerId, 'knock'); setTimeout(() => audio.knock(pan), 120); }
+        if (e.move === 'check' && mine) audio.knock(0.1);
+        if (e.move === 'allin') { audio.heartbeat(3); audio.setTension(0.85); dealerView.stare(1); renderer.fx.shake = Math.max(renderer.fx.shake, 0.35); }
+        hud.showAct(e);
+        break;
+      }
+      case 'turn':
+        hud.setTurn(e);
+        if (e.playerId === session.meId) { audio.readyTick(); audio.setTension(Math.max(0.45, audio.tension || 0)); }
+        break;
+      case 'collect': items.onCollect(); audio.chips(8); break;
+      case 'refund': items.onRefund(e.seat, e.amount); audio.chips(3, seatPan(e.seat)); break;
+      case 'suspense':
+        // the turn and the river: the lamp catches, the dark closes in, the heart goes
+        renderer.suspenseTarget = e.street === 'river' ? 1 : 0.7;
+        renderer.blackout(0.45, 0.12);
+        audio.heartbeat(e.street === 'river' ? 5 : 3);
+        audio.setTension(e.street === 'river' ? 1 : 0.8);
+        dealerView.stare(1);
+        break;
+      case 'board':
+        items.onBoard(e);
+        if (e.street === 'flop') renderer.suspenseTarget = Math.max(renderer.suspenseTarget, 0.35);
+        break;
+      case 'hand_end':
+        hud.showHandResult(e.result);
+        audio.setTension(0);
+        renderer.suspenseTarget = 0;
+        break;
+      case 'next_ready': if (e.playerId !== session.meId) audio.readyTick(seatPan(e.seat)); break;
       case 'awaiting':
         hud.setAwaiting(e.action);
-        audio.setTension(e.action === 'reveal' ? 0.7 : 0);
+        if (e.action !== 'next') audio.setTension(e.action === 'reveal' ? 0.7 : 0);
         break;
       case 'reveal':
         // the owner turns it over onto the felt (it plays its own sounds)
-        if (e.seat != null) items.flip(e.seat, e.index || 0);
+        if (e.seat != null) { if (e.index === -1) items.flipAll(e.seat); else items.flip(e.seat, e.index || 0); }
         break;
       case 'payout':
-        items.onPayout(e.seat); audio.chips(10, seatPan(e.seat));
+        items.onPayout(e.seat, e.amount); audio.chips(10, seatPan(e.seat));
+        if (e.best) items.setHighlight(e.best);
+        if (e.hand !== undefined) hud.showPayout(e);
+        if (e.playerId === session.meId && e.amount > 0) audio.readyTick(0.1);
         break;
       case 'eliminated': {
         if (e.playerId === session.meId) {
@@ -410,6 +468,8 @@ async function boot() {
       const n = Number(e.key);
       if (n >= 1 && n <= EMOTES.length) { e.preventDefault(); session.emote(EMOTES[n - 1].id); return; }
       if ((e.key === 'l' || e.key === 'L') && session.me && session.me.seat != null) { e.preventDefault(); session.lean(!session.me.lean); return; }
+      // poker: F fold, C check / call, R raise (the amount in the bar), P peek
+      if (hud.pokerKey && hud.pokerKey(e.key)) { e.preventDefault(); return; }
     }
     if (e.key === 'Escape') {
       if (panels.isOpen) { panels.close(); audio.back(); return; }

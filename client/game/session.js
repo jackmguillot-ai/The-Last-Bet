@@ -70,4 +70,8 @@ export class TableSession extends Emitter {
   unseat(target) { this.act({ type: 'unseat', target }); }
   setSeats(seats) { this.act({ type: 'seats', seats }); }
   selectGame(game) { this.act({ type: 'game', game }); }
+  // Hold'em: a decision for the turn you were given (a late or repeated
+  // click carries an old turn and is ignored by the authority)
+  poker(move, amount, turn) { this.act({ type: 'poker', move, amount, turn }); }
+  nextHand() { this.act({ type: 'next' }); }
 }
