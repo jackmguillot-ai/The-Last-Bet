@@ -300,6 +300,8 @@ export class Cast {
       tR.y += 0.008;
     }
     if (o.knock) { tR.y += o.knock * 0.014; tR.z -= 0.03; curlR = [1.4, 1.5, 1.5, 1.4]; thumbR = 0.9; }
+    const bjg = o.bj && !act ? this.bjGesture(m, slot.seat, o.bj, tR) : null;
+    if (bjg) { tR = bjg.target; curlR = bjg.curl; thumbR = bjg.thumb; }
     // working a card on the felt (peek, flip): the table says where the hand goes
     if (act) {
       const h = this.cardHand(m, act, tR);
@@ -327,17 +329,53 @@ export class Cast {
       curlL = curlR = [0.5, 0.6, 0.7, 0.8].map((c) => c * fear + 0.15 * (1 - fear));
     }
     st.L ||= {}; st.R ||= {};
-    const pL = springV(st.L, tL, dt, 160, 22), pR = act && act.w > 0.98 ? pinV(st.R, tR, dt) : springV(st.R, tR, dt, 160, 22);
+    const pL = springV(st.L, tL, dt, 160, 22), pR = (act && act.w > 0.98) || (bjg && bjg.w > 0.9) ? pinV(st.R, tR, dt) : springV(st.R, tR, dt, 160, 22);
     m.reach('L', pL, V(0.7, -1, -0.4).normalize());
     m.reach('R', pR, V(-0.7, -1, -0.4).normalize());
     if (spread > 0.05) { m.rot('handL', 0, 0, -spread * 1.2); m.rot('handR', 0, 0, spread * 1.2); }
     m.fingers('L', curlL, thumbL, 0.2);
+    if (bjg) m.rot('handR', bjg.pitch, 0, bjg.roll);
     m.fingers('R', curlR, thumbR, 0.2);
     // smoke from the cigarette tip
     if (rec.cig && pres > 0.8) {
       rec.cig.ember.getWorldPosition(_w);
       if (Math.random() < dt * 9) this.smoke.emit(_w, 0.8);
     }
+  }
+
+  // Blackjack's hand signals, the same for everyone at the table (you
+  // included): HIT taps the felt twice just behind the cards with the index
+  // finger; STAND waves a flat hand, palm down, over them. Returns the right
+  // hand's target (model space), its fingers, and how far into the gesture
+  // it is (pinned past 0.9 so the taps are crisp), or null.
+  bjGesture(m, seat, g, rest) {
+    const house = this.table && this.table.house;
+    const sp = house && house.gestureSpot(seat);
+    if (!sp || !g) return null;
+    const k = Math.min(1, g.t / (g.dur || 1.5));
+    const w = ease(Math.min(1, k / 0.22)) * ease(Math.min(1, (1 - k) / 0.2));
+    const top = TABLE.top;
+    let world, curl, thumb, pitch = 0, roll = 0;
+    if (g.kind === 'bjhit') {
+      // two taps in the middle of the gesture
+      const tk = Math.min(1, Math.max(0, (k - 0.25) / 0.5));
+      const tap = tk > 0 && tk < 1 ? Math.max(0, Math.sin(tk * Math.PI * 4)) : 0;
+      const back = 0.075;   // a little toward the owner from the first card's middle
+      world = V(sp.x + sp.tx * back, top + 0.055 - tap * 0.032, sp.z + sp.tz * back);
+      curl = [0.05, 1.35, 1.45, 1.4]; thumb = 0.85; pitch = 0.5 * w;
+    } else {
+      // two sweeps across, flat and low over the cards
+      const sk = Math.min(1, Math.max(0, (k - 0.18) / 0.64));
+      const sweep = Math.sin(sk * Math.PI * 4) * 0.075 * Math.sin(sk * Math.PI);
+      const over = 0.01;
+      world = V(sp.x + sp.tx * over + sp.rx * sweep, top + 0.075, sp.z + sp.tz * over + sp.rz * sweep);
+      curl = [0.02, 0.02, 0.03, 0.04]; thumb = 0.15; roll = Math.sin(sk * Math.PI * 4) * 0.25 * w;
+    }
+    const at = this._toModel(m, world);
+    const target = rest.clone().lerp(at, w);
+    target.y += Math.sin(w * Math.PI) * 0.02;
+    const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * w);
+    return { target, curl: mix([0.15, 0.2, 0.22, 0.25], curl), thumb: 0.1 + (thumb - 0.1) * w, w, pitch, roll };
   }
 
   // The hand that works a card: from where it rests (model space) toward the

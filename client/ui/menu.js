@@ -32,7 +32,15 @@ export class MainMenu {
     el.classList.toggle('online', mode !== 'offline');
   }
   setPlayer(profile, character, platformName, money) {
-    $('#menu-player').textContent = `${platformName || profile.username} · ${character.name}` + (money != null ? ` · ${fmt(money)}` : '');
+    $('#menu-player').textContent = `${platformName || profile.username} · ${character.name}`;
+    // your money, top right
+    const box = $('#menu-money');
+    box.classList.toggle('hidden', money == null);
+    if (money != null) {
+      const v = $('#menu-money-v'), txt = fmt(money);
+      if (v.textContent && v.textContent !== txt) { box.classList.remove('bump'); void box.offsetWidth; box.classList.add('bump'); }
+      v.textContent = txt;
+    }
   }
   show() { this.el.classList.remove('hidden'); }
   hide() { this.el.classList.add('hidden'); this.nav.clear(); }

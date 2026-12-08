@@ -19,7 +19,7 @@ function blinkCurve(age) {
 
 // How long each synced gesture plays, in seconds (a peek is the card's own).
 const PEEK_DUR = PEEK_T;
-export const EMOTE_DUR = { nod: 1.1, shake: 1.2, knock: 1.1, laugh: 1.6, glare: 2.0, shrug: 1.3 };
+export const EMOTE_DUR = { nod: 1.1, shake: 1.2, knock: 1.1, laugh: 1.6, glare: 2.0, shrug: 1.3, bjhit: 1.5, bjstand: 1.5 };
 
 export class SeatingView {
   constructor() {
@@ -225,6 +225,8 @@ export class SeatingView {
         case 'laugh': o.headDY = -Math.abs(Math.sin(e.t * 16)) * 1.1 * env; o.shoulderDY = -Math.abs(Math.sin(e.t * 16)) * 0.8 * env; o.blinkK = Math.max(o.blinkK, 0.7 * env); o.mouth = (0.55 + 0.45 * Math.abs(Math.sin(e.t * 16))) * env; o.tilt -= 0.12 * env; break;
         case 'glare': o.blinkK = 0; o.blink = false; o.gaze = { x: Math.max(-1, Math.min(1, (240 - s.geom.x) / 120)), y: 0.15 }; o.tilt += 0.06 * env; break;
         case 'shrug': o.shoulderDY = -2.4 * env; o.handSpread = 4 * env; o.handFwd = (o.handFwd || 0) - 1.5 * env; break;
+        // blackjack: the hand says hit (a tap behind the cards) or stand (a wave over them)
+        case 'bjhit': case 'bjstand': o.bj = { kind: e.kind, t: e.t, dur: EMOTE_DUR[e.kind] }; o.tap = false; o.headDY = (o.headDY || 0) + 0.5 * env; break;
         default: break;
       }
     }

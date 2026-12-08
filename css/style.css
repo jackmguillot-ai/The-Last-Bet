@@ -518,3 +518,24 @@ body.over-card, body.over-card #screen { cursor: pointer; }
 .gc-how { font-size: 9px; color: #a89e92; line-height: 0.9; margin-top: 1px; }
 .gc-go { font-family: 'Silkscreen', monospace; font-size: 8px; color: #8a3a2a; text-align: right; transform: scale(0.85); transform-origin: right; }
 .game-card:hover .gc-go { color: #ff8a5e; }
+
+/* ------------------------------------------------------------ main menu: your money, top right */
+.menu-money {
+  position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; align-items: flex-end;
+  padding: 3px 7px 3px 9px; background: rgba(12, 6, 5, 0.95); border: 1px solid var(--blood-dim);
+  box-shadow: 0 0 0 1px #000, inset 0 0 0 1px rgba(255, 120, 90, 0.06);
+  transition: right 160ms steps(4);
+}
+.menu-money .mm-l { font-family: 'Silkscreen', monospace; font-size: 6px; letter-spacing: 2px; color: #8a7462; }
+.menu-money .mm-v { font-family: 'VT323', monospace; font-size: 17px; line-height: 0.95; color: #e0b04a; text-shadow: 0 0 6px rgba(224, 160, 60, 0.35); }
+.menu-money.bump .mm-v { animation: mm-bump 600ms steps(6); }
+@keyframes mm-bump { 0% { color: #fff2c0; transform: scale(1.15); } 100% { color: #e0b04a; transform: none; } }
+/* a side panel takes the right: the money steps aside to stay in view */
+#ui-root.panel-open .menu-money { right: 232px; }
+
+/* ------------------------------------------------------------ card icons: no shadows
+   Rank and suit stay crisp wherever a card is shown (the dealer's bar, plates,
+   your own hand, the board): no inherited text shadow, no drop shadow. */
+.card-tag, .card-tag.big, .card-tag.empty, .card-tag.back,
+.plate .card-tag, .my-plate .my-cards .card-tag, .my-plate .my-cards .card-tag.big,
+.poker-bar .card-tag, .house-bar .card-tag { text-shadow: none !important; box-shadow: none !important; }

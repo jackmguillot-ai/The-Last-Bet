@@ -202,6 +202,17 @@ export class House3D {
     const off = (j - (m - 1) / 2) * CARD_W * 1.5;
     return { x: A.cf.x + A.rx * off - A.tx * 0.02, z: A.cf.z + A.rz * off - A.tz * 0.02, ry: A.cf.ry + Math.PI, A };
   }
+  // blackjack: where a seat's playing hand lies, for the hit and stand
+  // gestures: the first card's spot, the owner's right and toward-owner axes
+  gestureSpot(seat) {
+    if (this.kind !== 'blackjack') return null;
+    const st = this.s && (this.s.seats || []).find((x) => x.seat === seat);
+    const m = st ? Math.max(1, st.hands.length) : 1;
+    const j = st ? Math.min(st.active || 0, m - 1) : 0;
+    const h = this._bjHandSpot(seat, j, m);
+    if (!h) return null;
+    return { x: h.x, z: h.z, rx: h.A.rx, rz: h.A.rz, tx: h.A.tx, tz: h.A.tz };
+  }
   // blackjack: the bet for hand j (in the circle, between the hand and its owner)
   _bjBetSpot(seat, j, m) {
     const h = this._bjHandSpot(seat, j, m);

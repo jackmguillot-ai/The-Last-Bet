@@ -542,8 +542,9 @@ async function boot() {
         else hud._bubbleAt(e.playerId, 'BLACKJACK', 2400, 'gesture act mv-raise');
         break;
       case 'bj_act':
-        if (!mine && (e.move === 'hit' || e.move === 'stand')) seating.emote(e.playerId, e.move === 'hit' ? 'knock' : 'shake');
-        if (e.move === 'hit') setTimeout(() => audio.knock(pan), 120);
+        // the hand signal: a tap behind the cards for a hit, a wave over them to stand
+        if (e.move === 'hit' || e.move === 'stand') seating.emote(e.playerId, e.move === 'hit' ? 'bjhit' : 'bjstand');
+        if (e.move === 'hit') { const p2 = mine ? 0.1 : pan; setTimeout(() => audio.knock(p2), 470); setTimeout(() => audio.knock(p2), 840); }
         if (!mine) hud._bubbleAt(e.playerId, (e.auto && e.move === 'stand' ? 'TIMED OUT · ' : '') + e.move.toUpperCase(), 1500, 'gesture act mv-' + (e.move === 'stand' ? 'check' : e.move === 'double' || e.move === 'split' ? 'raise' : 'call'));
         break;
       case 'bj_double': case 'bj_split': audio.chips(5, pan); break;

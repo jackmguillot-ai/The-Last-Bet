@@ -182,7 +182,10 @@ export class Room3D {
     if (Math.abs(L.yaw) >= YAW_MAX) L.vy = 0;
     // working your card, your eyes drop to it on their own
     const act = this.hand.action;
-    const want = act ? -0.34 * Math.min(1, act.w * 1.5) : 0;
+    // and when your hand signals hit or stand at blackjack, you watch it do so
+    const g = this.seating.meEmote;
+    const gk = g && (g.kind === 'bjhit' || g.kind === 'bjstand') ? Math.sin(Math.min(1, g.t / (EMOTE_DUR[g.kind] || 1.5)) * Math.PI) : 0;
+    const want = act ? -0.34 * Math.min(1, act.w * 1.5) : -0.3 * Math.min(1, gk * 1.6);
     L.down += (want - L.down) * Math.min(1, dt * 4);
   }
 

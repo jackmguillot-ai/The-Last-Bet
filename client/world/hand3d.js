@@ -67,6 +67,10 @@ export class Hand3D {
       tR = h.target; curlR = h.curl; thumbR = h.thumb;
       pinned = act.w > 0.98;
     }
+    // blackjack: hit / stand, the same signal everyone else makes
+    const e0 = this.emote;
+    const bjg = !act && e0 && (e0.kind === 'bjhit' || e0.kind === 'bjstand') ? this.cast.bjGesture(m, this.seat, { kind: e0.kind, t: e0.t, dur: e0.dur }, tR) : null;
+    if (bjg) { tR = bjg.target; curlR = bjg.curl; thumbR = bjg.thumb; pinned = bjg.w > 0.9; }
     const pL = this._spring(this.st.L, tL, dt, false);
     const pR = this._spring(this.st.R, tR, dt, pinned);
     m.reach('L', pL, V(0.8, -1, -0.3).normalize());
@@ -74,6 +78,7 @@ export class Hand3D {
     if (e.spread > 0.05) { m.rot('handL', 0, 0, -e.spread * 1.2); m.rot('handR', 0, 0, e.spread * 1.2); }
     m.fingers('L', [0.12, 0.15, 0.18, 0.2], 0.1, 0.3);
     if (e.knock > 0.001) { curlR = [1.4, 1.5, 1.5, 1.4]; thumbR = 0.9; }
+    if (bjg) m.rot('handR', bjg.pitch, 0, bjg.roll);
     m.fingers('R', curlR, thumbR, 0.2);
     // hands that shake a little when the money is all on one card
     if (act && act.kind === 'peek') {
