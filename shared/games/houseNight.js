@@ -46,6 +46,7 @@ export class HouseNight {
     const e = this.e;
     while (this.handNo < this.hands && e.alive().length > 0) {
       this.handNo++;
+      this.result = null;      // last hand's verdict goes with it
       this.minBet = minBetFor(this.handNo);
       e.round = this.handNo;
       e.ante = this.minBet;

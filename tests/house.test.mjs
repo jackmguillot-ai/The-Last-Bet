@@ -585,6 +585,27 @@ await test('house night: a dead player is settled; survivors walk out with what 
   for (const r of survivors) assert.equal(e.getPlayer(r.playerId).balance, r.bank);
 });
 
+await test('house games: a hand\'s verdict shows with the cards and never carries into the next hand', async () => {
+  for (const game of ['baccarat', 'blackjack']) {
+    const t = table(game, { seed: 5 });
+    begin(t, game, ['a'], 2);
+    const { e } = t;
+    let withCards = 0, stale = 0, hands = new Set();
+    await until(t, () => {
+      const s = e.snapshotFor('a')[game];
+      if (s) {
+        hands.add(s.handNo);
+        if (s.result && s.result.handNo !== s.handNo) stale++;
+        const cardsOut = game === 'baccarat' ? s.player.cards.length >= 2 : s.dealer && s.dealer.cards.length >= 2;
+        if (s.result && cardsOut) withCards++;
+      }
+      return hands.size >= 3;
+    }, 20 * 60000, 50);
+    assert.equal(stale, 0, game + ': no stale verdict');
+    assert.ok(withCards > 0, game + ': the verdict is in the state while the cards are still on the felt');
+  }
+});
+
 await test('a house game can be started by one player alone; hold\'em still needs two', () => {
   const t = table('blackjack');
   t.e.addPlayer({ id: 'a', username: 'Pa' }); t.e.sit('a', 0);

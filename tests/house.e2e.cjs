@@ -36,7 +36,7 @@ async function route(ctx) {
 const errorsOf = new Map();
 async function open(ctx, name, hash = '') {
   const page = await ctx.newPage();
-  await page.setViewportSize({ width: 960, height: 540 });
+  await page.setViewportSize({ width: 800, height: 450 });
   errorsOf.set(page, []);
   page.on('pageerror', (e) => { errorsOf.get(page).push(name + ': ' + e.message); console.log(`  ! ${name} page error: ${e.message}`, (e.stack || '').split('\n').slice(1, 4).join(' | ')); });
   page.on('console', (m) => { if (m.type() === 'error' && !/ws|WebSocket|ERR_FAILED|404/.test(m.text())) errorsOf.get(page).push(name + ' console: ' + m.text()); });
@@ -47,7 +47,17 @@ async function open(ctx, name, hash = '') {
   await page.waitForFunction(() => window.__lastbet.app.mode === 'menu' && window.__lastbet.network.transport, null, { timeout: 60000 });
   await page.waitForFunction(() => window.__lastbet.room.building === 0, null, { timeout: 600000 });
   await sleep(1500);
+  // Several tabs drawing 3D on one software-GL CPU are slow enough to miss a
+  // 15 s betting window. Draw only for screenshots (shot()); the game's
+  // state, HUD and animation still run every frame.
+  await page.evaluate(() => { const R = window.__lastbet.renderer; R._render = R.render; R.render = () => { if (window.__draw) R._render(); }; });
   return page;
+}
+async function shot(page, file) {
+  await page.evaluate(() => { window.__draw = true; });
+  await sleep(700);
+  await page.screenshot({ path: SHOTS + file });
+  await page.evaluate(() => { window.__draw = false; });
 }
 const st = (page) => page.evaluate(() => {
   const s = window.__lastbet.session;
@@ -58,13 +68,18 @@ async function play(page, game) {
   await page.click('.game-card.g-' + game);
   await page.waitForFunction(() => window.__lastbet.session.state && window.__lastbet.app.mode === 'table' && !window.__lastbet.app.transitioning, null, { timeout: 60000 });
 }
+// wait for a condition in the page; a condition that throws (the state is
+// not there yet) is simply not met yet
 async function until(page, fn, arg, timeout = 30000) {
-  try { await page.waitForFunction(fn, arg, { timeout }); return true; } catch { return false; }
+  try {
+    await page.waitForFunction(([src, a]) => { try { return (0, eval)('(' + src + ')')(a); } catch { return false; } }, [fn.toString(), arg], { timeout });
+    return true;
+  } catch { return false; }
 }
+const where = async (page) => page.evaluate(() => { const s = window.__lastbet.session.state; const k = s && (s.blackjack || s.baccarat); return JSON.stringify({ phase: s && s.phase, hand: k && k.handNo, kphase: k && k.phase, betting: k && k.betting, bets: k && k.bets, players: s && s.players.map((p) => [p.username, p.status, p.connected, p.balance]) }); });
 const meOf = (s) => s && s.players.find((p) => p.id === s.meId);
 const clk = (page, sel, i = 0) => page.evaluate(([sel, i]) => { const b = document.querySelectorAll(sel)[i]; if (b && !b.disabled) { b.click(); return true; } return false; }, [sel, i]);
 // everything a table shows, without the parts that tick on their own
-const bjSig = (s) => { const k = s.blackjack; return JSON.stringify({ hand: k.handNo, dealer: k.dealer.cards, seats: k.seats.map((x) => [x.seat, x.hands.map((h) => [h.cards, h.bet, h.status])]) }); };
 
 async function pair(browser, game, wrongPick) {
   const ctx = await browser.newContext();
@@ -91,29 +106,31 @@ async function pair(browser, game, wrongPick) {
   await B.evaluate(() => window.__lastbet.session.sit(3));
   await until(B, () => window.__lastbet.session.state.players.every((p) => p.seat != null));
   for (const p of [A, B]) await p.evaluate(() => window.__lastbet.session.setReady(true));
-  const betting = () => { const s = window.__lastbet.session.state; return s.blackjack && s.blackjack.betting && window.__lastbet.session.me.status === 'playing'; };
-  ok(await until(A, betting, null, 90000) && await until(B, betting, null, 30000), 'the night starts: both tabs are taking bets');
+  // (software GL makes these tabs slow: wait for a window with time to bet in)
+  const betting = (g) => { const s = window.__lastbet.session.state, H = window.__lastbet.hud; return s[g] && s[g].betting && H.awaitEnd - performance.now() > 8000 && window.__lastbet.session.me.status === 'playing' && !s[g].bets.some((b) => b.playerId === window.__lastbet.session.meId); };
+  ok(await until(B, betting, 'blackjack', 150000), 'the night starts: B is asked for a bet');
+  if (!(await until(A, () => !!document.querySelector('.house-act.betting'), null, 5000))) console.log('    A:', await where(A));
   sb = await st(B);
   const bBank = meOf(sb).balance;
 
   console.log('\n[2] bets: the authority checks every chip');
-  await B.evaluate(() => window.__lastbet.session.house('blackjack', 'bet', { bet: { amount: -500 }, confirm: true }));
-  await B.evaluate(() => window.__lastbet.session.house('blackjack', 'bet', { bet: { amount: 1e9 }, confirm: true }));
-  await B.evaluate(() => window.__lastbet.session.house('blackjack', 'hit', { hand: 0 }));
-  await sleep(1500);
+  // B bets with the real controls: a $25 chip on the spot twice
+  await clk(B, '.chip-btn.c25');
+  await clk(B, '.btn.spot'); await sleep(100); await clk(B, '.btn.spot');
+  ok(await until(A, () => { const b = window.__lastbet.session.state.blackjack.bets.find((x) => x.seat === 3); return b && b.amount === 50 && !b.confirmed; }, null, 8000), 'B\'s chips land on A\'s table as B places them ($50)');
+  // forged bets straight to the authority
+  await B.evaluate(() => { const S = window.__lastbet.session; S.house('blackjack', 'bet', { bet: { amount: -500 }, confirm: true }); S.house('blackjack', 'bet', { bet: { amount: 1e9 }, confirm: true }); S.house('blackjack', 'bet', { bet: { amount: 'all' }, confirm: true }); S.house('blackjack', 'hit', { hand: 0 }); });
+  await sleep(700);
   sa = await st(A);
   const bBetA = sa.blackjack.bets.find((x) => x.seat === 3);
-  ok(!bBetA || (!bBetA.confirmed && !(bBetA.amount > bBank)), 'negative, oversized and out-of-turn moves are refused');
-  // B bets with the real controls: a $25 chip on the spot twice, then DEAL ME IN
-  await clk(B, '.chip-btn.c25');
-  await sleep(200);
-  await clk(B, '.btn.spot'); await sleep(250); await clk(B, '.btn.spot');
-  ok(await until(A, () => { const b = window.__lastbet.session.state.blackjack.bets.find((x) => x.seat === 3); return b && b.amount === 50; }, null, 10000), 'B\'s chips land on A\'s table as B places them ($50)');
-  await B.screenshot({ path: SHOTS + 'bj_bet_B.png' });
+  ok(bBetA && bBetA.amount === 50 && !bBetA.confirmed && meOf(sa) && sa.players.find((p) => p.seat === 3).balance === bBank - 50, 'negative, oversized, junk and out-of-turn moves are refused');
+  await shot(B, 'bj_bet_B.png');
   await clk(B, '.house-act .btn.primary');
   await A.evaluate(() => window.__lastbet.session.house('blackjack', 'bet', { bet: { amount: 25 }, confirm: true }));
   const dealt = () => { const k = window.__lastbet.session.state.blackjack; return k && !k.betting && k.seats.length === 2 && k.seats.every((x) => x.hands[0].cards.length === 2) && k.dealer.cards.length === 2; };
-  ok(await until(A, dealt, null, 30000) && await until(B, dealt, null, 15000), 'both confirmed: the window closes early and the cards are dealt');
+  const wasDealt = await until(A, dealt, null, 30000) && await until(B, dealt, null, 15000);
+  ok(wasDealt, 'both confirmed: the window closes early and the cards are dealt');
+  if (!wasDealt) console.log('    A:', await where(A), '\n    B:', await where(B));
   sa = await st(A); sb = await st(B);
   ok(sa.blackjack.seats.find((x) => x.seat === 3).hands[0].bet === 50 && sa.blackjack.seats.find((x) => x.seat === 0).hands[0].bet === 25, 'bets as placed: B $50, A $25');
   ok(sa.blackjack.dealer.cards[1].hidden === true && sb.blackjack.dealer.cards[1].hidden === true, 'the hole card is hidden on every tab (the host\'s too)');
@@ -131,7 +148,7 @@ async function pair(browser, game, wrongPick) {
   const aPlays = await until(A, myTurn, null, 2000);
   if (bPlays) {
     const before = (await st(A)).blackjack.seats.find((x) => x.seat === 3).hands[0].cards.length;
-    await B.screenshot({ path: SHOTS + 'bj_turn_B.png' });
+    await shot(B, 'bj_turn_B.png');
     ok(await clk(B, '[data-hk="h"]'), 'B presses HIT');
     ok(await until(A, (n) => { const s = window.__lastbet.session.state.blackjack.seats.find((x) => x.seat === 3); return s.hands[0].cards.length > n; }, before, 10000), 'A sees B\'s new card without having acted (no waiting for turns)');
     sb = await st(B);
@@ -148,15 +165,23 @@ async function pair(browser, game, wrongPick) {
   } else ok(true, 'B had nothing to decide (blackjack or the dealer\'s blackjack)');
   if (aPlays) await clk(A, '[data-hk="s"]');
   const reveal = () => { const k = window.__lastbet.session.state.blackjack; return k && k.dealer.revealed; };
-  ok(await until(A, reveal, null, 45000) && await until(B, reveal, null, 15000), 'once everyone is done the hole card turns over');
-  const settled = () => { const k = window.__lastbet.session.state.blackjack; return k && (k.phase === 'settle' || k.phase === 'idle' || k.handNo > 1 || k.seats.every((x) => x.hands.every((h) => h.result))); };
+  const revealed = await until(A, reveal, null, 45000) && await until(B, reveal, null, 15000);
+  ok(revealed, 'once everyone is done the hole card turns over');
+  if (!revealed) console.log('    A:', await where(A));
+  // each tab notes what it saw the moment the hand settled (the table is
+  // cleared a few seconds later)
+  const settled = () => {
+    const S = window.__lastbet.session, k = S.state.blackjack;
+    if (!(k && k.seats.length && k.dealer && k.seats.every((x) => x.hands.every((h) => h.result)))) return false;
+    window.__settled = { dealer: k.dealer.cards, seats: k.seats.map((x) => [x.seat, x.hands.map((h) => [h.cards, h.bet, h.result])]), balances: S.state.players.map((p) => p.username + ' $' + p.balance) };
+    return true;
+  };
   ok(await until(A, settled, null, 45000) && await until(B, settled, null, 15000), 'the hand settles');
-  await sleep(600);
-  await B.screenshot({ path: SHOTS + 'bj_settle_B.png' });
-  sa = await st(A); sb = await st(B);
-  ok(sa.blackjack.dealer.cards.every((c) => !c.hidden) && JSON.stringify(sa.blackjack.dealer.cards) === JSON.stringify(sb.blackjack.dealer.cards), 'the dealer\'s cards are the same on both tabs: ' + sa.blackjack.dealer.cards.map((c) => c.rank + c.suit).join(' '));
-  ok(bjSig(sa) === bjSig(sb), 'every hand is identical on both tabs');
-  ok(sa.players.map((p) => p.balance).join() === sb.players.map((p) => p.balance).join(), 'balances agree: ' + sa.players.map((p) => p.username + ' $' + p.balance).join(', '));
+  await shot(B, 'bj_settle_B.png');
+  const va = await A.evaluate(() => window.__settled), vb = await B.evaluate(() => window.__settled);
+  ok(va.dealer.every((c) => !c.hidden) && JSON.stringify(va.dealer) === JSON.stringify(vb.dealer), 'the dealer\'s cards are the same on both tabs: ' + va.dealer.map((c) => c.rank + c.suit).join(' '));
+  ok(JSON.stringify(va.seats) === JSON.stringify(vb.seats), 'every hand and result is identical on both tabs: ' + vb.seats.map(([s, hs]) => 'seat ' + s + ' ' + hs.map((h) => h[2]).join('/')).join(', '));
+  ok(va.balances.join() === vb.balances.join(), 'balances agree: ' + va.balances.join(', '));
   ok(await until(B, () => window.__lastbet.session.state.blackjack.handNo >= 2, null, 45000), 'hand 2 begins');
   await ctx.close();
 
@@ -168,29 +193,32 @@ async function pair(browser, game, wrongPick) {
   await P.evaluate(() => window.__lastbet.session.sit(1)); await Q.evaluate(() => window.__lastbet.session.sit(4));
   await until(Q, () => window.__lastbet.session.state.players.every((p) => p.seat != null));
   for (const p of [P, Q]) await p.evaluate(() => window.__lastbet.session.setReady(true));
-  const bacBet = () => { const s = window.__lastbet.session.state; return s.baccarat && s.baccarat.betting && window.__lastbet.session.me.status === 'playing'; };
-  ok(await until(P, bacBet, null, 90000) && await until(Q, bacBet, null, 30000), 'both tabs are taking bets');
+  ok(await until(Q, betting, 'baccarat', 150000), 'the night starts: Q is asked for a bet');
   // Q: $25 on PLAYER and $5 on TIE with the controls; P bets BANKER directly
-  await clk(Q, '.chip-btn.c25'); await sleep(200); await clk(Q, '.btn.spot', 0); await sleep(250);
-  await clk(Q, '.chip-btn.c5'); await sleep(200); await clk(Q, '.btn.spot', 2);
+  await clk(Q, '.chip-btn.c25'); await clk(Q, '.btn.spot', 0);
+  await clk(Q, '.chip-btn.c5'); await clk(Q, '.btn.spot', 2);
   ok(await until(P, () => { const b = window.__lastbet.session.state.baccarat.bets.find((x) => x.seat === 4); return b && b.player === 25 && b.tie === 5; }, null, 10000), 'P sees Q\'s chips on PLAYER and TIE');
   await clk(Q, '.house-act .btn.primary');
   await P.evaluate(() => window.__lastbet.session.house('baccarat', 'bet', { bet: { banker: 50 }, confirm: true }));
   await Q.evaluate(() => window.__lastbet.session.house('baccarat', 'bet', { bet: { player: -10, banker: 'x' }, confirm: true }));
   const hidden = () => { const k = window.__lastbet.session.state.baccarat; return k && !k.betting && k.player.cards.length >= 2 && k.player.cards.some((c) => c.hidden); };
   ok(await until(Q, hidden, null, 30000), 'cards go out face down: Q cannot see them before the reveal');
-  const result = () => { const k = window.__lastbet.session.state.baccarat; return k && k.result && k.result.winner; };
+  const result = () => {
+    const k = window.__lastbet.session.state.baccarat;
+    // the verdict outlives the cards: catch it while they are still on the felt
+    if (!(k && k.result && k.result.winner && k.result.handNo === k.handNo && k.player.cards.length >= 2 && k.banker.cards.length >= 2 && k.bets.length)) return false;
+    window.__coup = { cards: [k.player.cards, k.banker.cards], result: { ...k.result, paid: undefined }, totals: [k.player.total, k.banker.total], q: k.bets.find((x) => x.seat === 4) || null };
+    return true;
+  };
   ok(await until(P, result, null, 60000) && await until(Q, result, null, 15000), 'the coup is decided');
-  await sleep(800);
-  await Q.screenshot({ path: SHOTS + 'bac_result_Q.png' });
-  sp = await st(P); sq = await st(Q);
-  const cardsOf = (s) => JSON.stringify([s.baccarat.player.cards, s.baccarat.banker.cards, s.baccarat.result]);
-  ok(cardsOf(sp) === cardsOf(sq), `same coup on both tabs: ${sp.baccarat.result.winner} (${sp.baccarat.player.total} v ${sp.baccarat.banker.total})`);
-  const qb = sp.baccarat.bets.find((x) => x.seat === 4);
-  ok(qb && qb.player === 25 && qb.tie === 5 && !qb.banker, 'Q\'s malformed second bet was refused; the confirmed bet stands');
+  await shot(Q, 'bac_result_Q.png');
+  const cp = await P.evaluate(() => window.__coup), cq = await Q.evaluate(() => window.__coup);
+  ok(JSON.stringify([cp.cards, cp.result]) === JSON.stringify([cq.cards, cq.result]) && cp.cards.flat().length >= 4 && cp.cards.flat().every((c) => !c.hidden), `same coup on both tabs, every card turned: ${cp.result.winner} (${cp.totals[0]} v ${cp.totals[1]})`);
+  ok(cp.q && cp.q.player === 25 && cp.q.tie === 5 && !cp.q.banker, 'Q\'s malformed second bet was refused; the confirmed bet stands');
   ok(await until(Q, () => window.__lastbet.session.state.baccarat.handNo >= 2, null, 45000), 'coup 2 begins');
-  sp = await st(P); sq = await st(Q);
-  ok(sp.players.map((p) => p.balance).join() === sq.players.map((p) => p.balance).join(), 'balances agree: ' + sp.players.map((p) => p.username + ' $' + p.balance).join(', '));
+  const money = (page) => page.evaluate(() => window.__lastbet.session.state.players.map((p) => p.username + ' $' + p.balance).join(', '));
+  const mp = await money(P);
+  ok(await until(Q, (m) => window.__lastbet.session.state.players.map((p) => p.username + ' $' + p.balance).join(', ') === m, mp, 10000), 'balances agree after the payout: ' + mp);
   await ctx2.close();
 
   const errs = [...errorsOf.values()].flat();

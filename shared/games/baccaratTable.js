@@ -99,13 +99,16 @@ export class BaccaratNight extends HouseNight {
     this.phase = 'result';
     const verdict = { winner: c.winner, playerTotal: c.playerTotal, bankerTotal: c.bankerTotal, natural: c.natural };
     this.history.push(c.winner);
+    // the verdict shows at once; the payouts fill in as they are made
+    const paid = [];
+    this.result = { handNo: this.handNo, ...verdict, paid };
+    e._markDirty();
     e._emit({ type: 'bac_result', ...verdict, handNo: this.handNo });
     await e._sayWait(c.winner === 'tie' ? 'bacTie' : c.winner === 'player' ? 'bacPlayerWins' : 'bacBankerWins',
       { total: c.winner === 'banker' ? c.bankerTotal : c.playerTotal, other: c.winner === 'banker' ? c.playerTotal : c.bankerTotal }, null, token);
 
     // the payouts: losing chips are raked in, winning ones paid beside them
     this.phase = 'payout';
-    const paid = [];
     for (const p of this.inHand()) {
       const b = this.bets.get(p.id);
       const s = settleBets(b, c.winner);
@@ -115,8 +118,8 @@ export class BaccaratNight extends HouseNight {
       e._markDirty();
       await e._wait(320, token);
     }
-    this.result = { handNo: this.handNo, ...verdict, paid };
     for (const p of e.alive()) p.roundsSurvived = this.handNo;
+    e._markDirty();
     const big = paid.filter((x) => x.net > 0).sort((a, b) => b.net - a.net)[0];
     if (big && big.net >= this.minBet * 4) await e._sayWait('houseBigWin', { name: this._name(big.playerId), amount: money(big.net) }, big.seat, token);
     await e._wait(2200, token);

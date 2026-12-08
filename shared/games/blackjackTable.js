@@ -355,6 +355,10 @@ export class BlackjackNight extends HouseNight {
     this.phase = 'settle';
     const dc = this.dealer.cards;
     const paid = [];
+    const v = handValue(dc);
+    // the verdict on the dealer's hand shows at once; the payouts fill in
+    this.result = { handNo: this.handNo, dealer: { total: v.total, bust: v.total > 21, blackjack: isBlackjack(dc) }, paid };
+    e._markDirty();
     for (const s of [...this.seats.values()].sort((a, b) => a.seat - b.seat)) {
       const p = e.getPlayer(s.id);
       let back = 0, staked = 0;
@@ -373,9 +377,8 @@ export class BlackjackNight extends HouseNight {
       e._markDirty();
       await e._wait(380, token);
     }
-    const v = handValue(dc);
-    this.result = { handNo: this.handNo, dealer: { total: v.total, bust: v.total > 21, blackjack: isBlackjack(dc) }, paid };
     for (const p of e.alive()) p.roundsSurvived = this.handNo;
+    e._markDirty();
     const big = paid.filter((x) => x.net > 0).sort((a, b) => b.net - a.net)[0];
     if (big && big.net >= this.minBet * 4) await e._sayWait('houseBigWin', { name: this._name(big.playerId), amount: money(big.net) }, big.seat, token);
     await e._wait(2400, token);
