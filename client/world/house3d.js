@@ -33,7 +33,7 @@ const chipsFor = (amount) => Math.max(1, Math.min(9, Math.round(Math.log2(Math.m
 // where things are, in metres on the felt (the dealer stands at -z)
 const DEALER_HAND = { x: 0, z: -0.5 };       // blackjack: his cards, a row before him
 const RACK = { x: 0, z: -0.74 };              // the house's chips
-const SHOE = { x: 0.4, z: -0.62 };
+const SHOE = { x: 0.3, z: -0.71 };   // tucked beside the rack, out of the near seats' view
 const BAC = { player: { x: -0.2, z: -0.3 }, banker: { x: 0.2, z: -0.3 } };
 const DEAL_GAP = 0.24;                         // seconds between cards leaving his hand
 
@@ -88,15 +88,15 @@ export class House3D {
     const g = new THREE.Group();
     const wood = new THREE.MeshStandardMaterial({ color: 0x2a1610, roughness: 0.6 });
     const brass = new THREE.MeshStandardMaterial({ color: 0x8a6a2a, roughness: 0.35, metalness: 0.8 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.07, 0.19), wood);
-    body.position.y = 0.035; body.castShadow = true; body.receiveShadow = true;
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.012, 0.03), brass);
-    lip.position.set(0, 0.03, 0.1);
-    const ramp = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 0.06), new THREE.MeshStandardMaterial({ map: cardTexture(null), roughness: 0.6 }));
-    ramp.rotation.x = -Math.PI / 2 + 0.5; ramp.position.set(0, 0.06, 0.07);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.05, 0.15), wood);
+    body.position.y = 0.025; body.castShadow = true; body.receiveShadow = true;
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.01, 0.025), brass);
+    lip.position.set(0, 0.022, 0.08);
+    const ramp = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.05), new THREE.MeshStandardMaterial({ map: cardTexture(null), roughness: 0.6 }));
+    ramp.rotation.x = -Math.PI / 2 + 0.5; ramp.position.set(0, 0.043, 0.055);
     g.add(body, lip, ramp);
     g.position.set(SHOE.x, TT, SHOE.z);
-    g.rotation.y = -0.5;
+    g.rotation.y = -0.6;
     g.visible = false;
     this.shoe = g;
     this.group.add(g);
@@ -532,6 +532,11 @@ export class House3D {
 
   update(dt, t) {
     this.time = t;
+    // cards and chips keep the table's own clock: on a slow machine the frame
+    // step is clamped, but the server's hand does not wait for us
+    const now = performance.now();
+    if (this._last != null) dt = Math.max(dt, Math.min(0.35, (now - this._last) / 1000));
+    this._last = now;
     if (!this.kind) { for (const [id, cm] of this.meshes) { this.group.remove(cm.group); this.meshes.delete(id); } return; }
     for (const b of this.bets.values()) b.v += (b.target - b.v) * Math.min(1, dt * 6);
     for (const f of this.flying) {

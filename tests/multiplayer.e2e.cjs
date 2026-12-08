@@ -59,8 +59,10 @@ const st = (page) => page.evaluate(() => {
   const s = window.__lastbet.session;
   return s.state ? JSON.parse(JSON.stringify({ ...s.state, meId: s.meId })) : null;
 });
-async function play(page) {
+async function play(page, game = 'holdem') {
   await page.click('.menu-item[data-action="play"]');
+  // PLAY asks which game: the host's choice sets the table's
+  await page.click('.game-card.g-' + game);
   await page.waitForFunction(() => window.__lastbet.session.state && window.__lastbet.app.mode === 'table' && !window.__lastbet.app.transitioning, null, { timeout: 60000 });
 }
 async function until(page, fn, arg, timeout = 30000) {
