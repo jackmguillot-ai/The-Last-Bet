@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server/server.js",
     "build:html": "node tools/build-html.mjs",
-    "test": "node tests/engine.test.mjs && node tests/holdem.test.mjs && node tests/holdemTable.test.mjs && node tests/money.test.mjs",
+    "test": "node tests/engine.test.mjs && node tests/holdem.test.mjs && node tests/holdemTable.test.mjs && node tests/money.test.mjs && node tests/house.test.mjs",
     "test:e2e": "node tests/multiplayer.e2e.cjs"
   },
   "engines": {

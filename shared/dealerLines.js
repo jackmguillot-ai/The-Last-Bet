@@ -184,6 +184,122 @@ export const LINES = {
   timeout: [
     { text: 'Too slow. I\'ll turn it for you.', gesture: 'reach' },
   ],
+
+  // ---- the house games: baccarat and blackjack
+  programBaccarat: [
+    { text: 'Tonight, the house deals baccarat. You do not play each other. You play me.', gesture: 'present' },
+  ],
+  rulesBaccarat: [
+    { text: 'Player. Banker. Tie. Put your money where you think fate is.', gesture: 'tap' },
+    { text: 'Closest to nine wins. Banker pays ninety-five cents on the dollar. A tie pays eight to one.', gesture: 'point' },
+    { text: 'Ten hands. The minimum climbs. Run dry... and you are settled.', gesture: 'lean' },
+  ],
+  programBlackjack: [
+    { text: 'Tonight, the house deals blackjack. Each of you against me. Alone.', gesture: 'present' },
+  ],
+  rulesBlackjack: [
+    { text: 'Twenty-one. Get closer than I do, without going over.', gesture: 'tap' },
+    { text: 'Blackjack pays three to two. I hit sixteen. I stand on seventeen. Always.', gesture: 'point' },
+    { text: 'Ten hands. The minimum climbs. Run dry... and you are settled.', gesture: 'lean' },
+  ],
+  houseForced: [
+    { text: '{name} hesitated. The house bets {amount} for you.', gesture: 'reach' },
+    { text: 'Nobody sits a hand out. {amount} for {name}.', gesture: 'tap' },
+  ],
+  houseLastHand: [
+    { text: 'The last hand. Minimum {amount}. Make it count.', gesture: 'lean' },
+    { text: 'Hand {hand}. The last one. {amount} to play.', gesture: 'tilt' },
+  ],
+  houseBigWin: [
+    { text: '{name} takes {amount} from the house. Enjoy it.', gesture: 'point' },
+    { text: '{amount} to {name}. The house remembers.', gesture: 'tilt' },
+  ],
+  houseSurvivors: [
+    { text: 'The tenth hand is paid. Whoever still breathes... walks out.', gesture: 'door' },
+  ],
+  houseSurvivor: [
+    { text: '{name} walks out with {amount}.', gesture: 'present' },
+  ],
+  houseNobody: [
+    { text: 'Nobody walks out tonight.', gesture: 'lean' },
+  ],
+  bacHand: [
+    { text: 'Hand {hand}. Minimum {amount}. Place your bets.', gesture: 'tap' },
+    { text: 'Hand {hand}. {amount} to play. Player, Banker... or Tie.', gesture: 'present' },
+    { text: 'Hand {hand}. Bets, please. {amount} at least.', gesture: 'reach' },
+  ],
+  bacShoe: [
+    { text: 'A fresh shoe. Six decks. Fresh luck... or so you think.', gesture: 'reach' },
+  ],
+  bacDeal: [
+    { text: 'No more bets.', gesture: 'reach' },
+    { text: 'Bets are closed. The cards.', gesture: 'reach' },
+  ],
+  bacShows: [
+    { text: '{side}... {total}.', gesture: 'tap' },
+    { text: '{side} shows {total}.', gesture: 'point' },
+  ],
+  bacNatural: [
+    { text: 'A natural. {total}. Nobody draws.', gesture: 'present' },
+  ],
+  bacPlayerDraws: [
+    { text: 'Player has {total}. Player draws.', gesture: 'reach' },
+  ],
+  bacBankerDraws: [
+    { text: 'Banker has {total}. Banker draws.', gesture: 'reach' },
+  ],
+  bacPlayerWins: [
+    { text: 'Player wins. {total} over {other}.', gesture: 'point' },
+    { text: 'Player. {total} to {other}.', gesture: 'tap' },
+  ],
+  bacBankerWins: [
+    { text: 'Banker wins. {total} over {other}.', gesture: 'point' },
+    { text: 'The bank takes it. {total} to {other}.', gesture: 'laugh' },
+  ],
+  bacTie: [
+    { text: 'A tie. {total} each. How rare.', gesture: 'tilt' },
+  ],
+  bjHand: [
+    { text: 'Hand {hand}. Minimum {amount}. Bets.', gesture: 'tap' },
+    { text: 'Hand {hand}. {amount} to sit with me.', gesture: 'present' },
+    { text: 'Hand {hand}. Put {amount} down. Or more.', gesture: 'reach' },
+  ],
+  bjShuffle: [
+    { text: 'A fresh deck. The old one knew too much.', gesture: 'reach' },
+  ],
+  bjDeal: [
+    { text: 'No more bets.', gesture: 'reach' },
+    { text: 'Cards.', gesture: 'reach' },
+  ],
+  bjBlackjack: [
+    { text: 'Blackjack, {name}. Three to two.', gesture: 'point' },
+    { text: '{name}. Twenty-one. Clean.', gesture: 'tilt' },
+  ],
+  bjInsurance: [
+    { text: 'An ace. Insurance? Half your bet says I have it.', gesture: 'tap' },
+  ],
+  bjDealerBlackjack: [
+    { text: 'Blackjack. The house.', gesture: 'laugh' },
+    { text: 'I have twenty-one. I am sorry. I am not.', gesture: 'laugh' },
+  ],
+  bjNoBlackjack: [
+    { text: 'Nothing underneath. Play on.', gesture: 'tap' },
+  ],
+  bjPlay: [
+    { text: 'Your hands. Take your time. Not too much.', gesture: 'present' },
+    { text: 'Hit. Stand. Choose.', gesture: 'tap' },
+  ],
+  bjTimeout: [
+    { text: '{name} stands. I decided for you.', gesture: 'point' },
+  ],
+  bjDealerBust: [
+    { text: '{total}. The house breaks.', gesture: 'tilt' },
+    { text: '{total}. Too many. Even I go over sometimes.', gesture: 'laugh' },
+  ],
+  bjDealerStands: [
+    { text: 'The house stands on {total}.', gesture: 'tap' },
+    { text: '{total}.', gesture: 'lean' },
+  ],
 };
 
 export function fillTemplate(text, params = {}) {

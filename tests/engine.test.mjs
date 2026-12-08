@@ -187,7 +187,7 @@ await test('host passes to the next connected human; controls are host-only', as
   assert.ok(e.setSeats('a', 3).ok);
   e.disconnect('a');
   assert.equal(e.hostId, 'b');
-  assert.equal(e.selectGame('b', 'baccarat').error, 'Baccarat is not yet offered.');
+  assert.equal(e.selectGame('b', 'roulette').error, 'Roulette is not yet offered.');
   assert.ok(e.selectGame('b', 'high-card').ok);
   assert.ok(e.selectGame('b', 'holdem').ok);
   assert.ok(e.addBot('b').player);

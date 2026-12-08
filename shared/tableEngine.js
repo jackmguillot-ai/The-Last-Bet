@@ -12,7 +12,7 @@
 import { TABLE, STATUS, PHASE, EMOTE_IDS } from './constants.js';
 import { LINES, fillTemplate, lineDuration } from './dealerLines.js';
 import { createRng, makeId } from './rng.js';
-import { getGame } from './games/registry.js';
+import { getGame, minSeatsFor } from './games/registry.js';
 import { pickBotIdentity, sanitizeProfile, cleanMoney } from './bots.js';
 import { HoldemNight } from './games/holdemTable.js';
 import { ABORT } from './abort.js';
@@ -158,7 +158,9 @@ export class TableEngine {
   // Times are sent as "ms remaining" so clients with different clocks agree.
   snapshotFor(viewerId) {
     const now = this.now();
-    const poker = this.night ? this.night.snapshot(viewerId) : null;
+    const ns = this.night ? this.night.snapshot(viewerId) : null;
+    const kind = this.night ? this.night.kind || 'holdem' : null;
+    const poker = kind === 'holdem' ? ns : null;
     return {
       id: this.id,
       code: this.code,
@@ -175,6 +177,10 @@ export class TableEngine {
       awaiting: this.awaiting ? { action: this.awaiting.action, left: Math.max(0, this.awaiting.deadline - now) } : null,
       chat: this.chat.slice(),
       poker: poker,
+      // the house games: everything here is public (the dealer's hole card
+      // and baccarat's unturned cards are masked until they are turned)
+      baccarat: kind === 'baccarat' ? ns : null,
+      blackjack: kind === 'blackjack' ? ns : null,
       players: this.players.map((p) => this._playerSnap(p, viewerId, poker)),
     };
   }
@@ -529,7 +535,8 @@ export class TableEngine {
     const seated = this.seated();
     const host = this.getPlayer(byId);
     if (!host || host.seat == null) return { error: 'Take a chair first.' };
-    if (seated.length < TABLE.MIN_SEATS) return { error: 'At least two players must be seated.' };
+    const need = minSeatsFor(this.gameId);
+    if (seated.length < need) return { error: need === 1 ? 'Take a chair first.' : 'At least two players must be seated.' };
     const unready = seated.filter((p) => !p.ready && p.id !== byId);
     if (unready.length) return { error: unready.map((p) => p.username).join(', ') + ' not ready.' };
     host.ready = true; host.status = STATUS.READY;
@@ -578,7 +585,9 @@ export class TableEngine {
       case 'pose': return this.pose(id, !!a.lean);
       case 'reveal': return this.action(id, { type: 'reveal' });
       case 'peek': return this.action(id, { type: 'peek' });
-      case 'poker': return this.night ? this.night.act(id, a) : { error: null };
+      case 'poker': return this.night && !this.night.kind ? this.night.act(id, a) : { error: null };
+      case 'baccarat':
+      case 'blackjack': return this.night && this.night.kind === a.type ? this.night.act(id, a) : { error: null };
       case 'next': return this.night ? this.night.ready(id) : { error: null };
       case 'start': return this.start(id);
       case 'add_bot': return this.addBot(id);
@@ -624,6 +633,7 @@ export class TableEngine {
     const entry = getGame(this.gameId) || getGame('holdem');
     const game = entry.impl;
     const holdem = entry.id === 'holdem';
+    const house = !!entry.house;
     try {
       this.phase = PHASE.INTRO;
       this.round = 0;
@@ -644,7 +654,7 @@ export class TableEngine {
         p.cards = null;
         p.shown = false;
       }
-      this.night = holdem ? new HoldemNight(this) : null;
+      this.night = entry.night ? new entry.night(this) : holdem ? new HoldemNight(this) : null;
       this._emit({ type: 'phase', phase: this.phase });
       await this._wait(600, token);
 
@@ -660,8 +670,9 @@ export class TableEngine {
       }
       this._emit({ type: 'program', games: [] });
       await this._sayWait('program', {}, null, token);
-      await this._sayWait(holdem ? 'programHoldem' : 'programRitual', {}, null, token);
-      for (const line of LINES[holdem ? 'rulesHoldem' : 'rules']) {
+      const prog = { holdem: ['programHoldem', 'rulesHoldem'], baccarat: ['programBaccarat', 'rulesBaccarat'], blackjack: ['programBlackjack', 'rulesBlackjack'] }[entry.id] || ['programRitual', 'rules'];
+      await this._sayWait(prog[0], {}, null, token);
+      for (const line of LINES[prog[1]]) {
         const d = lineDuration(line.text);
         this._emit({ type: 'dealer', key: 'rules', text: line.text, gesture: line.gesture, target: null, duration: d });
         await this._wait(d, token);
@@ -670,10 +681,13 @@ export class TableEngine {
       this.phase = PHASE.PLAYING;
       this._emit({ type: 'phase', phase: this.phase });
 
-      if (holdem) await this.night.run(token);
+      if (this.night) await this.night.run(token);
       else while (this.alive().length > 1) await this._playRound(game, token);
 
-      const winner = this.alive()[0] || null;
+      // the house games: everyone still breathing after the last hand walks
+      // out with what is in front of them, richest first
+      if (house) await this._houseSurvivors(token);
+      const winner = house ? null : this.alive()[0] || null;
       if (winner) {
         winner.status = STATUS.WINNER;
         winner.place = 1;
@@ -696,13 +710,31 @@ export class TableEngine {
         rounds: this.round,
         results: this.seated()
           .sort((a, b) => (a.place || 99) - (b.place || 99))
-          .map((p) => ({ playerId: p.id, username: p.username, place: p.place, rounds: p.roundsSurvived, balance: p.balance, stake: p.stake, bank: p.bank })),
+          .map((p) => ({ playerId: p.id, username: p.username, place: p.place, rounds: p.roundsSurvived, balance: p.balance, stake: p.stake, bank: p.bank, survived: p.status === STATUS.WINNER })),
       });
       await this._wait(2500, token);
       await this._sayWait('rematch', {}, null, token);
       this._resetToLobby();
     } catch (e) {
       if (e !== ABORT) throw e;
+    }
+  }
+
+  async _houseSurvivors(token) {
+    const alive = this.alive().sort((a, b) => b.balance - a.balance || a.seat - b.seat);
+    if (!alive.length) { await this._sayWait('houseNobody', {}, null, token); return; }
+    await this._sayWait('houseSurvivors', {}, null, token);
+    alive.forEach((p, i) => {
+      p.status = STATUS.WINNER;
+      p.place = i + 1;
+      p.bank = cleanMoney(p.balance);
+      p.stake = null;
+      p.wins += 1;
+    });
+    for (const p of alive) {
+      this._emit({ type: 'winner', playerId: p.id, seat: p.seat, username: p.username, amount: p.balance, survived: true, game: this.gameId });
+      await this._wait(700, token);
+      await this._sayWait('houseSurvivor', { name: p.username, amount: dollars(p.balance) }, p.seat, token);
     }
   }
 
