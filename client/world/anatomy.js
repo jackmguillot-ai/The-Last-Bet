@@ -927,7 +927,9 @@ export function* buildCharacter(id, look, q = 1) {
   _pt('eyes', t0); t0 = performance.now();
   // hands: sculpt the right once, mirror it for the left
   const { sc: hs, G } = sculptHand(spec);
-  const gHand = yield* meshSculpt(hs, [-0.075, -0.045, -0.06], [0.075, 0.035, 0.24 * (id === 'dealer' ? 1.25 : 1)], 0.0019 * res);
+  // the box reaches well past the thumb's side (+x): a thumb cut off by the
+  // box's wall turns into a flat, needle-pointed blade
+  const gHand = yield* meshSculpt(hs, [-0.075, -0.05, -0.06], [0.075 + 0.045 * G.k, 0.035, 0.24 * (id === 'dealer' ? 1.25 : 1)], 0.0019 * res);
   for (const side of ['R', 'L']) {
     const g = cloneGeo(gHand);
     // remap canonical bones to this side's skeleton

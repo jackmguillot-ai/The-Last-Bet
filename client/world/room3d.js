@@ -28,6 +28,9 @@ export const CCTV = [
   { pos: [1.3, 2.65, ROOM.z1 - 0.2], look: [-0.1, 1.25, -1.4], fov: 62 },            // CAM 03  THE HOUSE
 ];
 
+// how far under the head a seated player's nameplate stands (its foot, m)
+const PLATE_DROP = -0.5;
+
 export class Room3D {
   constructor(world, { seating, dealerView, items, deathCam }) {
     this.world = world;
@@ -86,9 +89,12 @@ export class Room3D {
       return { x: 240, y: 252, world: [w.x, w.y, w.z] };
     }
     const head = this._seatHead(key);
-    // an empty chair's plate hangs just over its back, not over a head
-    if (part === 'plate' && !this.seating.slots.some((s) => s.key === key && s.player)) head.y -= 0.3;
-    const w = part === 'body' ? head.clone().add(V(0, -0.35, 0)) : part === 'plate' ? head.clone().add(V(0, 0.16, 0)) : head;
+    // a player's plate rides their body, not their head: its foot sits at
+    // the waist, where they meet the table, so the face is never covered.
+    // An empty chair's plate hangs just over its back.
+    const seated = this.seating.slots.some((s) => s.key === key && s.player);
+    const w = part === 'body' ? head.clone().add(V(0, -0.35, 0))
+      : part === 'plate' ? head.clone().add(V(0, seated ? PLATE_DROP : -0.14, 0)) : head;
     const p = this.world.projectRef(w);
     return { x: p.x, y: p.y, behind: p.behind, world: [w.x, w.y, w.z] };
   }
