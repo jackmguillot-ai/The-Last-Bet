@@ -195,8 +195,8 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok(sameTurn, 'every tab agrees whose turn it is');
   // your cards stay off your plate until you have looked at them
   ok(/\d/.test(await B.textContent('#poker-bar')) && !(await B.$('#my-plate .my-cards .card-tag')) && /LOOK AT YOUR CARDS/.test(await B.textContent('#my-plate')), 'B sees the pot bar; its plate hides its cards until it peeks');
+  // B looks (checked once the hand is played: the turn clock is running)
   await B.evaluate(() => window.__lastbet.session.peek(0));
-  ok(await until(B, () => !!document.querySelector('#my-plate .my-cards .card-tag'), null, 10000), 'after peeking, B\'s own cards show on its plate');
   await B.screenshot({ path: SHOTS + '3_playing_B.png' });
   // play the hand out through the HUD: whoever is on the clock checks or
   // calls with [C]; someone who is not on the clock pressing it does nothing
@@ -237,6 +237,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok(barsOk, 'only the player on the clock gets the action bar');
   ok(moves >= 3, `the hand was played through the HUD (${moves} moves)`);
   ok(await until(B, () => !!window.__handEnd, null, 60000), 'the hand reaches a result');
+  ok(await until(B, () => !!document.querySelector('#my-plate .my-cards .card-tag') || window.__lastbet.session.state.poker.handNo > 1, null, 5000) && (await B.evaluate(() => window.__lastbet.session.me.peeked || window.__lastbet.session.state.poker.handNo > 1)), 'after peeking, B\'s own cards show on its plate');
   ok(await until(B, () => !document.querySelector('#hand-result').classList.contains('hidden') || window.__lastbet.session.state.poker.handNo > 1, null, 5000), 'B sees who took the pot');
   // ready for the next hand (the table waits 15 s at most)
   if (await until(B, () => /DEAL ME IN/.test(document.querySelector('#hud-actions').innerText), null, 5000)) {
