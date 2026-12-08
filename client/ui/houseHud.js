@@ -155,7 +155,11 @@ export class HouseHUD {
     const [kind, s] = this.of(state);
     if (!kind || !s.handNo) return null;
     const b = this.mine(s, me);
-    const inFront = b ? b.total : this._total(this.draft);
+    // what is on the felt: splits and doubles add to the bet, insurance beside it;
+    // once the hand is paid nothing is down any more
+    const bjSeat = kind === 'blackjack' ? this.seatOf(s, me.id) : null;
+    const settled = s.result && s.result.handNo === s.handNo && (s.result.paid || []).some((x) => x.playerId === me.id);
+    const inFront = settled ? 0 : bjSeat ? bjSeat.hands.reduce((m, h) => m + h.bet, 0) + (bjSeat.insurance || 0) : b ? b.total : this._total(this.draft);
     let pb = money(me.balance) + (inFront ? `  ·  down ${money(inFront)}` : '');
     let st = 'BET THE MINIMUM OR MORE';
     let cards = null;

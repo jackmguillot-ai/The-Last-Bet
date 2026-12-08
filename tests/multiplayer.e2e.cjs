@@ -193,7 +193,10 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok(new Set(holes).size === 6, 'six different hole cards across the three tabs');
   const sameTurn = sa.poker.turn.playerId === sb.poker.turn.playerId && sb.poker.turn.playerId === sc.poker.turn.playerId;
   ok(sameTurn, 'every tab agrees whose turn it is');
-  ok(/\d/.test(await B.textContent('#poker-bar')) && !!(await B.$('#my-plate .my-cards .card-tag')), 'B sees the pot bar and its own cards on its plate');
+  // your cards stay off your plate until you have looked at them
+  ok(/\d/.test(await B.textContent('#poker-bar')) && !(await B.$('#my-plate .my-cards .card-tag')) && /LOOK AT YOUR CARDS/.test(await B.textContent('#my-plate')), 'B sees the pot bar; its plate hides its cards until it peeks');
+  await B.evaluate(() => window.__lastbet.session.peek(0));
+  ok(await until(B, () => !!document.querySelector('#my-plate .my-cards .card-tag'), null, 10000), 'after peeking, B\'s own cards show on its plate');
   await B.screenshot({ path: SHOTS + '3_playing_B.png' });
   // play the hand out through the HUD: whoever is on the clock checks or
   // calls with [C]; someone who is not on the clock pressing it does nothing
