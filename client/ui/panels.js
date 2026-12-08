@@ -1,13 +1,23 @@
-// Side panels: CHARACTER, LEADERBOARD, STATISTICS, SETTINGS, PRIVATE TABLE.
+// Side panels: PLAY (choose a game), CHARACTER, LEADERBOARD, STATISTICS,
+// SETTINGS, PRIVATE TABLE.
 import { $, h, money, ordinal } from './dom.js';
 import { CHARACTERS, getCharacter } from '../../shared/characters.js';
 import { TABLE, STATUS_LABEL } from '../../shared/constants.js';
-import { GAMES } from '../../shared/games/registry.js';
+import { GAMES, getGame } from '../../shared/games/registry.js';
+
+// the games a player picks from (menus); High Card stays a host's choice
+const PICK = ['holdem', 'baccarat', 'blackjack'];
+const HOW = {
+  holdem: 'Against each other. Two cards each, five on the felt. Bluff, raise, survive.',
+  baccarat: 'Against the house. Player, Banker or Tie: closest to nine. The dealer turns them slowly.',
+  blackjack: 'Against the house. Twenty-one, your own hand, his one hidden card. 3:2 on a blackjack.',
+};
 import { paintPortrait } from './portrait.js';
 
 export class Panels {
-  constructor({ ui, players, settings, network, session, onClose, onPrivateCreate, onPrivateJoin, getStatus }) {
-    Object.assign(this, { ui, players, settings, network, session, onClose, onPrivateCreate, onPrivateJoin, getStatus });
+  constructor({ ui, players, settings, network, session, onClose, onPrivateCreate, onPrivateJoin, onPlay, getStatus }) {
+    Object.assign(this, { ui, players, settings, network, session, onClose, onPrivateCreate, onPrivateJoin, onPlay, getStatus });
+    this.game = 'holdem';  // the game picked for a new private table
     this.el = $('#panel');
     this.title = $('#panel-title');
     this.body = $('#panel-body');
@@ -24,8 +34,8 @@ export class Panels {
     this.el.classList.remove('hidden');
     document.getElementById('ui-root').classList.add('panel-open');
     this.el.style.animation = 'none'; void this.el.offsetWidth; this.el.style.animation = '';
-    const builders = { character: this._character, leaderboard: this._leaderboard, stats: this._stats, settings: this._settings, private: this._private };
-    this.title.textContent = { character: 'CHARACTER', leaderboard: 'LEADERBOARD', stats: 'STATISTICS', settings: 'SETTINGS', private: 'PRIVATE TABLE' }[kind];
+    const builders = { play: this._play, character: this._character, leaderboard: this._leaderboard, stats: this._stats, settings: this._settings, private: this._private };
+    this.title.textContent = { play: 'CHOOSE YOUR GAME', character: 'CHARACTER', leaderboard: 'LEADERBOARD', stats: 'STATISTICS', settings: 'SETTINGS', private: 'PRIVATE TABLE' }[kind];
     builders[kind].call(this);
   }
   close() {
@@ -34,6 +44,26 @@ export class Panels {
     this.el.classList.add('hidden');
     document.getElementById('ui-root').classList.remove('panel-open');
     this.onClose && this.onClose();
+  }
+
+  // ------------------------------------------------------------ play
+  // Three tables in the same room, the same dealer behind each.
+  _play() {
+    const caps = this.network.caps || {};
+    const arka = caps.kind === 'arka' || caps.kind === 'arka-test';
+    const cards = PICK.map((id) => {
+      const g = getGame(id);
+      return h('button', { class: 'game-card g-' + id, onclick: () => this.onPlay && this.onPlay(id) },
+        h('div', { class: 'gc-name' }, g.name.toUpperCase()),
+        h('div', { class: 'gc-sub' }, g.subtitle),
+        h('div', { class: 'gc-how' }, HOW[id]),
+        h('div', { class: 'gc-go' }, 'SIT DOWN ▸'));
+    });
+    this._fill(
+      h('div', { class: 'small-text muted' }, 'The same room. The same dealer. Choose how you would like to lose.'),
+      h('div', { class: 'game-cards' }, cards),
+      arka ? h('div', { class: 'small-text muted', style: { marginTop: '3px' } }, 'On Arka the room shares one table: if a night is already set there, you sit at its game. The host can change it in the lobby.') : null,
+    );
   }
 
   // ------------------------------------------------------------ character
@@ -224,6 +254,10 @@ export class Panels {
       seatBtns.append(h('button', { class: 'btn small', 'data-n': n, onclick: () => { seats = n; renderSeats(); } }, `${n} CHAIRS`));
     }
     renderSeats();
+    const gameBtns = h('div', { class: 'btn-row' });
+    const renderGames = () => [...gameBtns.children].forEach((b) => b.classList.toggle('selected', b.dataset.g === this.game));
+    for (const id of PICK) gameBtns.append(h('button', { class: 'btn small', 'data-g': id, title: getGame(id).subtitle, onclick: () => { this.game = id; renderGames(); } }, getGame(id).short || getGame(id).name.toUpperCase()));
+    renderGames();
     const code = h('input', { type: 'text', class: 'code', maxlength: 4, placeholder: '····', spellcheck: 'false', 'aria-label': 'Table code' });
     code.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') join(); });
     const join = () => {
@@ -238,7 +272,9 @@ export class Panels {
       h('div', { class: 'section-label' }, 'OPEN A TABLE'),
       h('div', { class: 'small-text' }, 'How many chairs?'),
       seatBtns,
-      h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: () => this.onPrivateCreate(seats) }, 'OPEN TABLE')),
+      h('div', { class: 'small-text' }, 'Which game? (you can change it in the lobby)'),
+      gameBtns,
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: () => this.onPrivateCreate(seats, this.game) }, 'OPEN TABLE')),
       h('div', { class: 'section-label' }, 'JOIN BY CODE'),
       code,
       h('div', { class: 'btn-row' }, h('button', { class: 'btn', disabled: !online, onclick: join }, 'KNOCK')),

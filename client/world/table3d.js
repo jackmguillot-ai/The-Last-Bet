@@ -24,7 +24,7 @@ const DENOMS = [[500, 1], [100, 0], [25, 3], [5, 2]];
 // where the board lies: a row across the middle, nearer the dealer
 const BOARD_Z = -0.08, BOARD_GAP = CARD_W * 1.16;
 const MUCK_AT = { x: 0.34, z: -0.6 }, BURN_AT = { x: -0.34, z: -0.6 };
-const MAX_CHIPS = 400;
+const MAX_CHIPS = 900;
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
@@ -163,6 +163,8 @@ export class Table3D {
     this.meshes = new Map();   // 'seat:index' -> CardMesh
     this.actions = new Map();  // seat -> what the owner's hand is doing (see action())
     this.dealing = null;       // the card in the air, if any: { seat, k }
+    this.maxChips = MAX_CHIPS;
+    this.house = null;         // world/house3d.js, when a house game is on the felt
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(1, 1, 1); this._p = new THREE.Vector3(); this._c = new THREE.Color();
     this._e = new THREE.Euler();
   }
@@ -296,6 +298,8 @@ export class Table3D {
       if (!this._btnInit) { b.set(bs.x, TT, bs.z); this._btnInit = true; }
       b.x += (bs.x - b.x) * 0.08; b.z += (bs.z - b.z) * 0.08; b.y = TT;
     }
+    // the house games' chips: the rack, the boxes, the payouts (world/house3d.js)
+    if (this.house) n = this.house.chips(n, this);
     this.chips.count = n;
     this.chips.instanceMatrix.needsUpdate = true;
     if (this.chips.instanceColor) this.chips.instanceColor.needsUpdate = true;

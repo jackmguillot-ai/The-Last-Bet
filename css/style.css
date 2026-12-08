@@ -425,3 +425,96 @@ body.over-card, body.over-card #screen { cursor: pointer; }
 #hud.on-camera #hud-rank { top: auto; right: auto; left: 62px; bottom: 8px; }
 /* panels opened at the table (the ♛ leaderboard) sit above the HUD and chat */
 #panel { z-index: 40; }
+
+/* ------------------------------------------------------------ the house games (baccarat, blackjack) */
+.card-tag.back { background: repeating-linear-gradient(45deg, #5a1414 0 2px, #3a0a0a 2px 4px); color: transparent; min-width: 9px; }
+/* top centre: the dealer's hand / Player against Banker */
+.poker-bar.house { min-width: 120px; padding: 2px 6px 2px; }
+.hb-row { font-size: 11px; line-height: 1; white-space: nowrap; }
+.hb-total { color: #ffd07a; font-size: 12px; }
+.hb-total.bust { color: #ff4a3a; }
+.hb-total.bj { color: #ffe9a0; text-shadow: 0 0 5px rgba(255, 200, 80, 0.9), 1px 1px 0 #000; }
+.hb-duel { display: flex; align-items: center; gap: 5px; }
+.hb-side { padding: 0 2px 1px; border: 1px solid transparent; }
+.hb-side.player .hb-name { color: #9ab4e0; }
+.hb-side.banker .hb-name { color: #e0786a; }
+.hb-side.won { border-color: #c89a3a; box-shadow: 0 0 6px rgba(255, 190, 80, 0.6); background: rgba(60, 40, 10, 0.4); }
+.hb-name { font-family: 'Silkscreen', monospace; font-size: 8px; letter-spacing: 1px; transform: scale(0.85); white-space: nowrap; }
+.hb-vs { font-family: 'Rye', serif; font-size: 9px; color: #6a3a2a; }
+.hb-road { display: flex; gap: 1px; justify-content: center; margin-top: 2px; }
+.bead { width: 7px; height: 7px; border-radius: 50%; font-size: 6px; line-height: 7px; text-align: center; color: #000; }
+.bead.player { background: #6a8ac8; } .bead.banker { background: #c83a2a; } .bead.tie { background: #5aa05a; }
+
+/* bottom right: chips, the boxes, the moves */
+.house-act { min-width: 150px; }
+.chip-row { gap: 3px !important; }
+.chip-btn {
+  width: 19px; height: 19px; border-radius: 50%; font-size: 9px; line-height: 15px; text-align: center; padding: 0;
+  border: 2px dashed rgba(255,255,255,0.75); color: #fff; text-shadow: 1px 1px 0 #000; box-shadow: 0 0 0 1px #000, 1px 2px 0 rgba(0,0,0,0.7);
+}
+.chip-btn.c5 { background: #c8b898; color: #1a0c08; text-shadow: none; border-color: rgba(60,30,20,0.7); }
+.chip-btn.c25 { background: #2a3a5a; }
+.chip-btn.c100 { background: #7a1414; }
+.chip-btn.c500 { background: #1a1a1c; }
+.chip-btn.selected { transform: translateY(-2px); box-shadow: 0 0 0 1px #000, 0 0 6px 1px rgba(255, 200, 90, 0.95); }
+.chip-btn:disabled { opacity: 0.3; cursor: default; }
+.chip-btn:hover:not(:disabled) { filter: brightness(1.3); }
+.bet-spots { gap: 2px !important; }
+.btn.spot { display: flex; flex-direction: column; align-items: center; min-width: 44px; padding: 2px 3px 1px; line-height: 1; }
+.btn.spot .sp-l { font-family: 'Silkscreen', monospace; font-size: 8px; transform: scale(0.85); }
+.btn.spot .sp-v { font-size: 10px; color: #8a7e72; }
+.btn.spot.has .sp-v { color: #ffd07a; }
+.btn.spot-player { border-color: #3a5a8a; } .btn.spot-player .sp-l { color: #9ab4e0; }
+.btn.spot-banker { border-color: #8a2a1a; } .btn.spot-banker .sp-l { color: #e0786a; }
+.btn.spot-tie { border-color: #2a6a2a; } .btn.spot-tie .sp-l { color: #8ac87a; }
+.btn.spot-amount { min-width: 92px; }
+.btn.spot.has { box-shadow: 0 0 0 1px #000, 0 0 5px rgba(255, 190, 80, 0.5); }
+
+/* plates */
+.plate.h-betting .ps { color: #8a7e72; animation: blink-soft 1.2s steps(2) infinite; }
+.plate.h-won .ps { color: #ffd07a; }
+.plate.h-lost .ps { color: #b02a20; }
+.plate.h-bj { border-color: #ffd07a; box-shadow: 0 0 0 1px #000, 0 0 8px rgba(255, 200, 80, 0.8); }
+.plate.h-bust .ps { color: #ff4a3a; }
+.plate .bj-tags { max-width: 120px; }
+.plate .bj-tags .split-gap { color: #c89a3a; font-size: 10px; padding: 0 1px; }
+.my-plate .bj-mine { gap: 5px; }
+.my-plate .bj-hand { display: flex; gap: 1px; padding: 1px; border: 1px solid transparent; }
+.my-plate .bj-hand.active { border-color: #ffcf9a; box-shadow: 0 0 6px rgba(255, 190, 110, 0.7); }
+.my-plate .bj-hand.folded { opacity: 0.45; }
+.hr-line.up .hr-who { color: #ffd07a; }
+.hr-line.down .hr-who { color: #d86a5a; text-shadow: 1px 1px 0 #000; }
+
+/* the announcements: across the middle of the room */
+.announce {
+  position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%) scale(0.6); text-align: center; pointer-events: none;
+  opacity: 0; transition: opacity 160ms steps(3), transform 220ms cubic-bezier(.2, 1.6, .4, 1); z-index: 8; white-space: nowrap;
+}
+.announce.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.announce .an-big { font-family: 'Rye', serif; font-size: 30px; line-height: 1; color: #ffd07a; letter-spacing: 1px;
+  text-shadow: 0 0 10px rgba(255, 170, 50, 0.85), 2px 2px 0 #000, -1px -1px 0 #000; }
+.announce .an-small { font-size: 14px; color: #f0e0c8; text-shadow: 1px 1px 0 #000, 0 0 6px #000; margin-top: 2px; }
+.announce.bust .an-big { color: #ff3a2a; text-shadow: 0 0 12px rgba(255, 30, 10, 0.95), 2px 2px 0 #000, -1px -1px 0 #000; animation: an-shake 0.4s steps(6) 1; }
+.announce.bac-player .an-big { color: #a8c4f0; text-shadow: 0 0 10px rgba(110, 150, 230, 0.9), 2px 2px 0 #000; }
+.announce.bac-banker .an-big { color: #ff6a50; text-shadow: 0 0 10px rgba(230, 60, 30, 0.9), 2px 2px 0 #000; }
+.announce.bac-tie .an-big { color: #9ae08a; text-shadow: 0 0 10px rgba(90, 200, 80, 0.9), 2px 2px 0 #000; }
+.announce.push .an-big { color: #d8ccb0; text-shadow: 0 0 6px rgba(0,0,0,0.9), 2px 2px 0 #000; font-size: 24px; }
+.announce.natural .an-big { font-size: 24px; color: #fff0c0; }
+.announce.bj-win .an-big { animation: an-glow 0.6s ease-in-out infinite alternate; }
+@keyframes an-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-3px); } 40% { transform: translateX(3px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(2px); } }
+@keyframes an-glow { from { filter: brightness(1); } to { filter: brightness(1.35); } }
+#hud.dying .announce, #hud.on-camera .announce { visibility: hidden; }
+
+/* the menu: choose your game */
+.game-cards { display: flex; flex-direction: column; gap: 3px; margin-top: 3px; }
+.game-card {
+  display: block; width: 100%; text-align: left; padding: 2px 5px 1px; background: linear-gradient(90deg, rgba(40, 8, 6, 0.85), rgba(10, 3, 3, 0.85));
+  border: 1px solid #4a1410; box-shadow: 0 0 0 1px #000; cursor: pointer;
+}
+.game-card:hover, .game-card:focus-visible { border-color: #c8302a; background: linear-gradient(90deg, rgba(80, 14, 10, 0.95), rgba(20, 4, 4, 0.9)); }
+.gc-name { font-family: 'Rye', serif; font-size: 13px; color: #ffd07a; line-height: 1; }
+.g-baccarat .gc-name { color: #e8a088; } .g-blackjack .gc-name { color: #e8dcc8; }
+.gc-sub { font-size: 10px; color: #c83a2a; line-height: 1; margin-top: 1px; }
+.gc-how { font-size: 9px; color: #a89e92; line-height: 0.9; margin-top: 1px; }
+.gc-go { font-family: 'Silkscreen', monospace; font-size: 8px; color: #8a3a2a; text-align: right; transform: scale(0.85); transform-origin: right; }
+.game-card:hover .gc-go { color: #ff8a5e; }

@@ -10,6 +10,7 @@ import { TableEngine } from '../shared/tableEngine.js';
 import { MSG, TABLE, PHASE, VERSION } from '../shared/constants.js';
 import { createRng, makeId, makeTableCode } from '../shared/rng.js';
 import { sanitizeProfile, cleanMoney } from '../shared/bots.js';
+import { getGame } from '../shared/games/registry.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 8080;
@@ -49,7 +50,7 @@ const tables = new Map();   // id -> TableEngine
 const codes = new Map();    // code -> tableId
 const clients = new Map();  // connId -> client
 
-function createTable({ isPrivate, seats }) {
+function createTable({ isPrivate, seats, game }) {
   let code = null;
   if (isPrivate) { do { code = makeTableCode(rng); } while (codes.has(code)); }
   const engine = new TableEngine({
@@ -57,6 +58,7 @@ function createTable({ isPrivate, seats }) {
     code,
     isPrivate,
     seats,
+    gameId: game,
     autoStart: true,          // starts when every seated player is ready
     allowBots: isPrivate,     // only a private host may invite labelled HOUSE players
     onEvent: (e) => broadcast(engine, { t: MSG.EVENT, e }),
@@ -163,13 +165,15 @@ function handle(client, msg) {
     }
     case MSG.QUICKPLAY: {
       if (msg.profile) client.profile = sanitizeProfile(msg.profile);
-      let target = [...tables.values()].find((t) => !t.isPrivate && t.canJoin() && !t.isFull());
-      if (!target) target = createTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS });
+      // a public table playing the game asked for (poker if none is named)
+      const game = getGame(msg.game) && getGame(msg.game).status === 'ready' ? msg.game : 'holdem';
+      let target = [...tables.values()].find((t) => !t.isPrivate && t.gameId === game && t.canJoin() && !t.isFull());
+      if (!target) target = createTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS, game });
       return joinTable(client, target);
     }
     case MSG.CREATE_PRIVATE: {
       if (msg.profile) client.profile = sanitizeProfile(msg.profile);
-      const t = createTable({ isPrivate: true, seats: msg.seats });
+      const t = createTable({ isPrivate: true, seats: msg.seats, game: msg.game });
       return joinTable(client, t);
     }
     case MSG.JOIN_PRIVATE: {

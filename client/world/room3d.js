@@ -6,6 +6,7 @@ import * as THREE from '../vendor/three/three.module.js';
 import { Builder } from './builder.js';
 import { Cast } from './cast.js';
 import { Table3D } from './table3d.js';
+import { House3D } from './house3d.js';
 import { Hand3D } from './hand3d.js';
 import { Smoke } from './smoke.js';
 import { BloodFX } from './gore.js';
@@ -37,6 +38,9 @@ export class Room3D {
     this.cast = new Cast(world, this.builder, { seating, dealerView, smoke: this.smoke });
     this.table = new Table3D(world, items, seating, this.cast);
     this.cast.table = this.table;
+    // baccarat and blackjack: their felt, cards and chips
+    this.house = new House3D(world, this.table, seating);
+    this.table.house = this.house;
     this.hand = new Hand3D(world, this.cast, this.table);
     // the revolver on the felt, and what it does
     this.blood = new BloodFX(world);
@@ -140,6 +144,7 @@ export class Room3D {
     this.items.update(dt, t);
     // the felt first: the cast's hands go where the cards are this frame
     this.table.update(dt, t);
+    this.house.update(dt, t);
     const e = S.meEmote;
     this.hand.update(dt, t, { seat: S.fpSeated ? S.meSeat : null, emote: e ? { ...e, dur: EMOTE_DUR[e.kind] || 1.2 } : null, lean: S._meLean || 0 });
     // the camera: where you are and what you're doing

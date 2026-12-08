@@ -35,6 +35,7 @@ const FONTS = { title: 'Rye, Georgia, serif' };
 const MENU_LINES = {
   welcome: [{ text: 'Ah. Come in out of the rain.', gesture: 'present' }, { text: 'Another guest. Sit, when you are ready.', gesture: 'point' }],
   play: [{ text: 'Good. Your chair is warm.', gesture: 'point' }, { text: 'Then let us begin.', gesture: 'present' }],
+  choose: [{ text: 'Cards against each other... or against me?', gesture: 'tilt' }, { text: 'Choose your game. They all end the same.', gesture: 'present' }],
   private: [{ text: 'A private table. Bring friends. Or don\'t.', gesture: 'tilt' }],
   character: [{ text: 'Show me who you are tonight.', gesture: 'lean' }],
   stats: [{ text: 'The ledger remembers everything.', gesture: 'tap' }],
@@ -77,6 +78,14 @@ async function boot() {
       if (seat == null && !items.boardBusy) { renderer.suspenseTarget = 0; if (session.state && session.state.poker && session.state.poker.board.length === 5) renderer.fx.shake = Math.max(renderer.fx.shake, 0.25); }
     }
   };
+  // the house games' cards (baccarat, blackjack) sound from the middle
+  room.house.onCard = (kind, seat) => {
+    const pan = seat == null ? 0 : seat === seating.meSeat && seating.fpSeated ? 0.12 : seatPan(seat);
+    if (kind === 'deal') audio.cardDeal(pan);
+    else if (kind === 'squeeze') audio.cardPeek(pan);
+    else if (kind === 'roll') audio.cardFlip(pan);
+    else if (kind === 'slap') audio.cardSlap(pan);
+  };
   const title = paintTitle(FONTS.title);
   const titleSmall = scaleTitle(title, 0.72);
 
@@ -109,7 +118,8 @@ async function boot() {
   const panels = new Panels({
     ui, players, settings, network, session,
     onClose: () => menu.setActive(null),
-    onPrivateCreate: (seats) => enterTable(() => session.createPrivate(seats)),
+    onPrivateCreate: (seats, game) => enterTable(() => session.createPrivate(seats, game)),
+    onPlay: (game) => playGame(game),
     onPrivateJoin: (code) => enterTable(() => session.joinPrivate(code)),
     getStatus: () => (session.active ? (session.me ? (STATUS_TEXT[session.me.status] || 'Seated') : 'Seated') : 'In the lobby, dry for now'),
   });
@@ -241,7 +251,7 @@ async function boot() {
       if (back && network.online && app.mode === 'menu') {
         ui.toast('Back to your table...', 2500);
         if (back.kind === 'code' && back.code) enterTable(() => session.joinPrivate(back.code));
-        else enterTable(() => session.quickPlay());
+        else enterTable(() => session.quickPlay(back.game));
       } else rejoin.clear();
     });
   }
@@ -260,16 +270,27 @@ async function boot() {
   function onMenuAction(action) {
     if (app.mode !== 'menu' || app.transitioning) return;
     if (action === 'play') {
-      panels.close();
-      dealer.say(pick(MENU_LINES.play));
-      const room = network.caps.room;
-      if (room && !room.isPublic && network.mode === 'arka') ui.toast(`Joining the table in Arka room ${room.code}.`, 3500);
-      return enterTable(() => session.quickPlay());
+      // first, which game: poker, baccarat or blackjack
+      menu.setActive(panels.current === 'play' ? null : 'play');
+      panels.open('play');
+      if (panels.current) dealer.say(pick(MENU_LINES.choose));
+      return;
     }
     menu.setActive(panels.current === action ? null : action);
     panels.open(action);
     if (panels.current) dealer.say(pick(MENU_LINES[action]));
   }
+
+  function playGame(game) {
+    if (app.mode !== 'menu' || app.transitioning) return;
+    panels.close();
+    dealer.say(pick(MENU_LINES.play));
+    const room = network.caps.room;
+    if (room && network.mode === 'arka') ui.toast(`Joining the table in Arka room ${room.isPublic ? '(public)' : room.code}. If a night is already set, you play its game.`, 4000);
+    lastGame = game;
+    return enterTable(() => session.quickPlay(game));
+  }
+  let lastGame = null;
 
   async function enterTable(join) {
     if (app.transitioning) return;
@@ -312,7 +333,7 @@ async function boot() {
 
   // ---------------------------------------------------------------- session → world
   session.on('joined', (info) => {
-    if (network.online) rejoin.set(info.isPrivate && network.mode === 'server' ? { kind: 'code', code: info.code } : { kind: 'quick' });
+    if (network.online) rejoin.set(info.isPrivate && network.mode === 'server' ? { kind: 'code', code: info.code } : { kind: 'quick', game: lastGame });
     if (info.isPrivate && info.code && info.code !== 'SOLO' && info.code !== 'LOCAL') ui.toast(`Table code: ${info.code} — share it with those you trust.`, 5000);
   });
   session.on('left', () => publishMoney());
@@ -327,6 +348,7 @@ async function boot() {
     if (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN) room.exec.reset();
     seating.setTable({ seats: state.seats, players: state.players, meId: session.meId });
     items.syncState(state);
+    room.house.sync(state);
     // the authority says what you carry: save it (die, and it is $1000 again)
     const meNow = state.players.find((p) => p.id === session.meId);
     if (meNow && !meNow.isBot && meNow.bank != null) players.setMoney(meNow.bank);
@@ -361,6 +383,8 @@ async function boot() {
   ex.on('slump', (j) => audio.bodySlump(seatPan(j.seat)));
   ex.on('down', () => audio.gunDown(-0.3));
   session.on('event', (e) => {
+    room.house.onEvent(e);
+    houseEvent(e);
     switch (e.type) {
       case 'dealer': {
         const target = e.target != null ? seating.seatScreenPoint(e.target, 'head') : null;
@@ -476,7 +500,8 @@ async function boot() {
       case 'game_over': {
         const me = e.results.find((r) => r.playerId === session.meId);
         if (me) {
-          const won = me.place === 1;
+          // a house game: everyone still breathing walks out
+          const won = me.survived != null ? me.survived : me.place === 1;
           const result = { won, place: me.place || e.results.length, players: e.results.length, rounds: me.rounds, balance: me.balance, stake: me.stake };
           players.recordGame(result);
           setTimeout(() => app.mode === 'table' && hud.showResults(result), 1800);
@@ -486,6 +511,70 @@ async function boot() {
       default: break;
     }
   });
+
+  // ---------------------------------------------------------------- the house games
+  // Baccarat and blackjack: the sounds, the dread, and the announcements.
+  const nameOf = (id) => ((session.state && session.state.players.find((p) => p.id === id)) || {}).username || '';
+  function houseEvent(e) {
+    const H = hud.house, mine = e.playerId != null && e.playerId === session.meId;
+    const pan = e.seat != null ? (mine ? 0.1 : seatPan(e.seat)) : 0;
+    switch (e.type) {
+      case 'house_hand': hud.clearHandResult(); H.clearAnnounce(); renderer.suspenseTarget = 0; audio.setTension(0.1); break;
+      case 'shuffle': for (let i = 0; i < 6; i++) setTimeout(() => audio.cardDeal(-0.2 + Math.random() * 0.1), i * 70); break;
+      case 'house_bet': audio.chips(Math.min(8, 2 + Math.round(Math.log2(e.total / 5 + 1))), pan); if (e.forced && mine) ui.toast('Too slow. The house put your bet down for you.', 3000); break;
+      case 'bets_closed': audio.knock(0); dealerView.stare(0.6); break;
+      case 'bac_deal': case 'bj_deal': audio.setTension(0.35); break;
+      case 'bac_reveal':
+        dealerView.stare(e.slow >= 2.5 ? 1 : 0.5);
+        if (e.slow >= 2.5) { renderer.suspenseTarget = 0.9; audio.heartbeat(4); audio.setTension(0.9); }
+        break;
+      case 'bac_natural': setTimeout(() => H.announce('A NATURAL', e.side === 'both' ? 'Both sides' : e.side === 'player' ? 'The Player' : 'The Banker', 'natural', 1900), 300); break;
+      case 'bac_result': {
+        renderer.suspenseTarget = 0; audio.setTension(0.2);
+        const big = e.winner === 'tie' ? 'TIE' : e.winner === 'player' ? 'PLAYER WINS' : 'BANKER WINS';
+        H.announce(big, `${e.playerTotal} — ${e.bankerTotal}`, 'bac-' + e.winner, 2600);
+        renderer.fx.shake = Math.max(renderer.fx.shake, 0.3);
+        audio.stinger();
+        break;
+      }
+      case 'bj_blackjack':
+        if (mine) { H.announce('BLACKJACK', 'Three to two', 'bj-win', 2400); audio.winner(); renderer.fx.shake = Math.max(renderer.fx.shake, 0.4); }
+        else hud._bubbleAt(e.playerId, 'BLACKJACK', 2400, 'gesture act mv-raise');
+        break;
+      case 'bj_act':
+        if (!mine && (e.move === 'hit' || e.move === 'stand')) seating.emote(e.playerId, e.move === 'hit' ? 'knock' : 'shake');
+        if (e.move === 'hit') setTimeout(() => audio.knock(pan), 120);
+        if (!mine) hud._bubbleAt(e.playerId, (e.auto && e.move === 'stand' ? 'TIMED OUT · ' : '') + e.move.toUpperCase(), 1500, 'gesture act mv-' + (e.move === 'stand' ? 'check' : e.move === 'double' || e.move === 'split' ? 'raise' : 'call'));
+        break;
+      case 'bj_double': case 'bj_split': audio.chips(5, pan); break;
+      case 'bj_bust':
+        if (mine) { H.announce('BUST', String(e.total), 'bust', 2000); audio.heartbeat(2); renderer.fx.shake = Math.max(renderer.fx.shake, 0.5); renderer.blackout(0.25, 0.1); }
+        else hud._bubbleAt(e.playerId, 'BUST ' + e.total, 2000, 'gesture act mv-allin');
+        break;
+      case 'bj_turn': if (mine) { audio.readyTick(0.1); audio.setTension(0.5); } break;
+      case 'bj_insurance': if (!mine) hud._bubbleAt(e.playerId, e.amount ? 'INSURANCE' : 'NO INSURANCE', 1600, 'gesture act'); else if (e.amount) audio.chips(3, 0.1); break;
+      case 'bj_peek': dealerView.stare(1); audio.heartbeat(3); audio.setTension(0.8); renderer.suspenseTarget = 0.6; break;
+      case 'bj_hole': dealerView.stare(1); renderer.suspenseTarget = 0.85; audio.heartbeat(3); audio.setTension(0.85); setTimeout(() => { renderer.suspenseTarget = 0.3; }, 2200); break;
+      case 'bj_dealer_card': audio.setTension(0.9); break;
+      case 'bj_dealer_blackjack': H.announce('DEALER BLACKJACK', 'The house wins', 'bust', 2600); audio.stinger(); renderer.fx.shake = Math.max(renderer.fx.shake, 0.6); renderer.suspenseTarget = 0; break;
+      case 'bj_dealer_bust': H.announce('DEALER BUSTS', String(e.total), 'bj-win', 2400); audio.winner(); renderer.suspenseTarget = 0; break;
+      case 'house_payout':
+        hud.showHousePayout(e);
+        audio.chips(e.net > 0 ? 9 : 5, pan);
+        if (mine && e.net !== 0 && e.game === 'blackjack') H.announce(e.net > 0 ? 'YOU WIN' : 'YOU LOSE', (e.net > 0 ? '+' : '−') + '$' + Math.abs(e.net).toLocaleString('en-US'), e.net > 0 ? 'bj-win' : 'bust', 2200);
+        else if (mine && e.game === 'blackjack' && e.back > 0) H.announce('PUSH', 'Your bet comes back', 'push', 1800);
+        else if (mine && e.net > 0) setTimeout(() => H.announce('+$' + e.net.toLocaleString('en-US'), 'Paid', 'bj-win', 1800), 1200);
+        if (mine) audio.setTension(0);
+        break;
+      case 'winner':
+        if (e.survived && e.playerId === session.meId) H.announce('YOU WALK OUT', '$' + Math.round(e.amount).toLocaleString('en-US'), 'bj-win', 3200);
+        else if (e.survived) hud._bubbleAt(e.playerId, 'WALKS OUT', 2600, 'gesture act');
+        break;
+      case 'awaiting': if (e.action === 'bet' && session.me && session.me.status === 'playing') audio.readyTick(0); break;
+      default: break;
+    }
+    void nameOf;
+  }
 
   // ---------------------------------------------------------------- input
   // the arrow keys turn your head at the table (held: room3d eases it)

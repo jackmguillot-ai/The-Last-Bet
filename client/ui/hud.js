@@ -6,9 +6,10 @@
 import { $, h, money, ordinal } from './dom.js';
 import { getCharacter } from '../../shared/characters.js';
 import { PHASE, STATUS, STATUS_LABEL, TABLE, EMOTES, cardLabel } from '../../shared/constants.js';
-import { GAMES, getGame } from '../../shared/games/registry.js';
+import { GAMES, getGame, minSeatsFor } from '../../shared/games/registry.js';
 import { paintPortrait } from './portrait.js';
 import { bestHand, madeHand } from '../../shared/games/holdem.js';
+import { HouseHUD } from './houseHud.js';
 
 const LOBBY_PHASES = new Set([PHASE.LOBBY, PHASE.ENDED]);
 const EMOTE_BY_ID = Object.fromEntries(EMOTES.map((e) => [e.id, e]));
@@ -49,6 +50,8 @@ export class TableHUD {
     this._sentTurn = null;     // the turn we already answered (no double sends)
     this._resultHand = null;   // the hand the result banner is showing
     this._payLines = [];
+    // baccarat and blackjack
+    this.house = new HouseHUD(this);
 
     $('#hud-menu').addEventListener('click', () => this.togglePause());
     this.rankBtn = $('#hud-rank');
@@ -118,7 +121,10 @@ export class TableHUD {
     this.hostOpen = this.gameOpen = false;
     this.state = null;
     this.setDeathStage(null);
+    this.house.clearAnnounce();
   }
+  // rebuild the controls now (a chip picked up, a move sent)
+  refreshActions() { this._actionsKey = null; if (this.state) this.renderActions(this.state, this.me); }
   get visible() { return !this.el.classList.contains('hidden'); }
   togglePause(force) {
     const show = force ?? this.pause.classList.contains('hidden');
@@ -145,6 +151,8 @@ export class TableHUD {
     if (state.awaiting) { this.awaiting = state.awaiting.action; this.awaitEnd = performance.now() + (state.awaiting.left || 0); }
     else if (state.phase !== PHASE.PLAYING) { this.awaiting = null; this.awaitEnd = 0; }
     if (state.phase !== prevPhase) { this.hostOpen = this.hostOpen && LOBBY_PHASES.has(state.phase); this.gameOpen = false; }
+    this.house.onState(state, this.me);
+    const houseOn = !!(state.baccarat || state.blackjack);
     const pk = state.poker;
     const turn = pk && pk.turn;
     if (turn) {
@@ -154,7 +162,7 @@ export class TableHUD {
     } else { this._turnId = null; this.turnEnd = 0; }
     // joined (or came back) between hands: show how the last one went
     if (pk && pk.result && pk.next && !turn && pk.result.handNo !== this._resultHand && state.phase === PHASE.PLAYING) this.showHandResult(pk.result);
-    if (!pk || state.phase !== PHASE.PLAYING) this.clearHandResult();
+    if ((!pk && !houseOn) || state.phase !== PHASE.PLAYING) this.clearHandResult();
 
     // once the table has reset, let the results card fade out on its own
     if (state.phase === PHASE.LOBBY && !this.results.classList.contains('hidden') && !this._resultsTimer) {
@@ -201,7 +209,8 @@ export class TableHUD {
       case PHASE.COUNTDOWN: phase = `The doors lock in ${Math.max(1, Math.ceil((this.countdownEnd - performance.now()) / 1000))}...`; break;
       case PHASE.INTRO: phase = 'The house explains itself'; break;
       case PHASE.PLAYING:
-        if (state.poker) {
+        if (this.house.phaseText(state)) phase = this.house.phaseText(state);
+        else if (state.poker) {
           const pk = state.poker;
           phase = pk.handNo ? `Hand ${pk.handNo} · Blinds ${money(pk.sb)}/${money(pk.bb)}` : 'The cards come out';
         } else phase = `Round ${state.round} · Ante ${money(state.ante)} · Pot ${money(state.pot)}`;
@@ -216,9 +225,10 @@ export class TableHUD {
       const txt = `${btn.dataset.timer} · ${s}`;
       if (btn.textContent !== txt) btn.textContent = txt;
     }
-    // hold'em: the clock of whoever is to act
-    if (this.turnEnd) {
-      const s = Math.max(0, Math.ceil((this.turnEnd - performance.now()) / 1000));
+    // hold'em: the clock of whoever is to act (blackjack: your own)
+    const turnEnd = this.turnEnd || this.house.turnEnd;
+    if (turnEnd) {
+      const s = Math.max(0, Math.ceil((turnEnd - performance.now()) / 1000));
       for (const el of this.actions.querySelectorAll('[data-clock]')) {
         const txt = `${el.dataset.clock} · ${s}s`;
         if (el.textContent !== txt) el.textContent = txt;
@@ -366,8 +376,9 @@ export class TableHUD {
       const ps = pk ? pk.seats.find((s) => s.playerId === p.id) : null;
       const onClock = !!(pk && pk.turn && pk.turn.playerId === p.id);
       const wonHand = !!(pk && pk.result && !pk.turn && pk.result.winners.some((w) => w.playerId === p.id));
-      const cls = ['plate', p.status === STATUS.ELIMINATED && 'eliminated', (p.status === STATUS.WINNER || wonHand) && 'winner', !p.connected && 'away', p.ready && lobby && 'is-ready',
-        ps && ps.folded && 'folded', ps && ps.allIn && 'all-in', onClock && 'turn'].filter(Boolean).join(' ');
+      const plateCls = [];
+      const cls = () => ['plate', ...plateCls, p.status === STATUS.ELIMINATED && 'eliminated', (p.status === STATUS.WINNER || wonHand) && 'winner', !p.connected && 'away', p.ready && lobby && 'is-ready',
+        ps && ps.folded && 'folded', ps && ps.allIn && 'all-in', onClock && 'turn'].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' ');
       let statusText = !p.connected ? 'AWAY' : (STATUS_LABEL[p.status] || p.status);
       if (ps && p.connected) {
         const took = wonHand ? pk.result.winners.filter((w) => w.playerId === p.id).reduce((m, w) => m + w.amount, 0) : 0;
@@ -379,9 +390,13 @@ export class TableHUD {
         else if (ps.lastAction) statusText = MOVE_LABEL[ps.lastAction] + (ps.bet > 0 && ps.lastAction !== 'check' ? ' ' + money(ps.bet) : '');
         else statusText = ps.bet > 0 ? `IN ${money(ps.bet)}` : '';
       }
+      // baccarat / blackjack: what they have down, what they are doing, how it went
+      const hp = !lobby && state.phase === PHASE.PLAYING ? this.house.plate(state, p) : null;
+      if (hp && p.connected && p.status !== STATUS.ELIMINATED) statusText = hp.text;
+      if (hp) for (const k of hp.cls) plateCls.push(k === 'turn' ? 'turn' : k === 'winner' ? 'winner' : 'h-' + k);
       const pos = pk && p.seat != null ? [p.seat === pk.buttonSeat && 'D', p.seat === pk.sbSeat && 'SB', p.seat === pk.bbSeat && 'BB'].filter(Boolean).join('·') : '';
       const shown = pk && p.cards && p.revealedCards ? p.cards.filter((c, i) => p.revealedCards[i] && !c.hidden) : [];
-      const plate = h('div', { class: cls, style, 'data-player': p.id, 'data-seat': a.seat, 'data-fixed': fixed, onclick: (e) => {
+      const plate = h('div', { class: cls(), style, 'data-player': p.id, 'data-seat': a.seat, 'data-fixed': fixed, onclick: (e) => {
         e.stopPropagation();
         const cur = (this.state && this.state.players.find((x) => x.id === p.id)) || p;
         this.showCard(cur, parseFloat(plate.style.left) || a.x, parseFloat(plate.style.top) || a.y);
@@ -394,6 +409,8 @@ export class TableHUD {
         !pk && p.card && p.revealed ? cardTag(p.card) : null,
         shown.length ? h('div', { class: 'card-tags' }, shown.map((c) => cardTag(c)), p.handName ? h('div', { class: 'hand-tag' }, p.handName) : null) : null,
         onClock ? h('div', { class: 'turn-bar', 'data-tid': pk.turn.turnId, style: { animationDuration: `${Math.max(0.1, (this.turnEnd - performance.now()) / 1000)}s` } }) : null,
+        hp && hp.cards && hp.cards.some((c) => c.length) ? h('div', { class: 'card-tags bj-tags' }, hp.cards.map((cs, j) => [j ? h('span', { class: 'split-gap' }, '|') : null, ...cs.map((c) => cardTag(c))]).flat().filter(Boolean)) : null,
+        hp && hp.timer && hp.timer.id != null ? h('div', { class: 'turn-bar', 'data-tid': hp.timer.id, style: { animationDuration: `${Math.max(0.1, (hp.timer.left || 0) / 1000)}s` } }) : null,
       );
       nodes.push(plate);
     }
@@ -416,7 +433,9 @@ export class TableHUD {
     if (me.seat != null && LOBBY_PHASES.has(state.phase)) st = `CHAIR ${me.seat + 1} · ${me.ready ? '✓ READY' : 'NOT READY'}`;
     const pk = state.phase === PHASE.PLAYING && state.poker && state.poker.handNo ? state.poker : null;
     const seat = pk ? pk.seats.find((s) => s.playerId === me.id) : null;
-    const hole = seat && me.cards ? me.cards.filter((c) => c && !c.hidden) : [];
+    // your hole cards show here only once you have looked at them (or shown them)
+    const looked = !!(me.peeked || (me.revealedCards || []).some(Boolean));
+    const hole = seat && me.cards && looked ? me.cards.filter((c) => c && !c.hidden) : [];
     let pb = money(me.balance);
     if (pk) {
       if (seat && seat.bet > 0) pb += `  ·  in ${money(seat.bet)}`;
@@ -425,13 +444,23 @@ export class TableHUD {
         const all = [...hole, ...(pk.board || [])];
         st = (all.length >= 5 ? bestHand(all) : madeHand(all)).name.toUpperCase();
         if (seat.allIn) st = 'ALL IN · ' + st;
-      } else if (!seat) st = 'SITTING OUT';
+      } else if (seat && me.cards && me.cards.length && !looked) st = 'LOOK AT YOUR CARDS [P]';
+      else if (!seat) st = 'SITTING OUT';
+    }
+    const hl = state.phase === PHASE.PLAYING ? this.house.myLine(state, me) : null;
+    let houseCards = null;
+    if (hl) {
+      pb = hl.pb; st = hl.st;
+      if (hl.cards && hl.cards.some((x) => x.cards.length)) {
+        houseCards = h('div', { class: 'my-cards bj-mine' }, hl.cards.map((x) => h('div', { class: 'bj-hand' + (x.active ? ' active' : '') + (x.bust ? ' folded' : '') }, x.cards.map((c) => cardTag(c, 'big')))));
+      }
     }
     this.myPlate.append(cv, h('div', {},
       h('div', { class: 'pn' }, me.username + (isHost ? ' ◆ HOST' : '')),
       h('div', { class: 'pb' }, pb + (!pk && me.card && !me.card.hidden && (me.peeked || me.revealed) ? '  ·  ' + cardLabel(me.card) : '')),
-      h('div', { class: `ps st-${me.status}` + (pk ? ' hand-st' : '') }, st)),
-      ...(hole.length ? [h('div', { class: 'my-cards' + (seat.folded ? ' folded' : '') }, hole.map((c) => cardTag(c, 'big')))] : []));
+      h('div', { class: `ps st-${me.status}` + (pk || hl ? ' hand-st' : '') }, st)),
+      ...(hole.length ? [h('div', { class: 'my-cards' + (seat.folded ? ' folded' : '') }, hole.map((c) => cardTag(c, 'big')))] : []),
+      ...(houseCards ? [houseCards] : []));
     this.myPlate.onclick = (e) => { e.stopPropagation(); this.showCard(me, 60, 200); };
   }
 
@@ -536,7 +565,9 @@ export class TableHUD {
     const A = this.actions;
     // a hold'em decision is kept while it is the same decision: the raise
     // slider must not be swapped out from under a drag
-    const pkKey = me && state.phase === PHASE.PLAYING && state.poker ? this._pokerKey(state, me) : null;
+    const houseOn = !!(state.baccarat || state.blackjack);
+    const pkKey = me && state.phase === PHASE.PLAYING && state.poker ? this._pokerKey(state, me)
+      : me && state.phase === PHASE.PLAYING && houseOn && me.seat != null ? this.house.key(state, me) : null;
     if (pkKey && pkKey === this._actionsKey && A.children.length) { this._renderPhase(); return; }
     this._actionsKey = pkKey;
     A.innerHTML = '';
@@ -565,10 +596,11 @@ export class TableHUD {
       A.append(btn(me.ready ? 'NOT READY' : 'READY', me.ready ? '' : 'primary pulse', () => S.setReady(!me.ready), { title: '[SPACE]' }));
       if (isHost) {
         const others = c.seated.filter((p) => p.id !== me.id);
-        const canStart = c.seated.length >= TABLE.MIN_SEATS && others.every((p) => p.ready && p.connected);
+        const canStart = c.seated.length >= minSeatsFor(state.game) && others.every((p) => p.ready && p.connected);
         A.append(btn('BEGIN NOW', canStart ? 'pulse' : '', () => S.start(), { disabled: !canStart, title: 'Start without waiting for your own READY' }));
       }
-      if (c.seated.length < TABLE.MIN_SEATS) hint(state.isPrivate ? 'Share the code. Two chairs must be filled.' : 'Waiting for another player to sit...');
+      if (c.seated.length < minSeatsFor(state.game)) hint(state.isPrivate ? 'Share the code. Two chairs must be filled.' : 'Waiting for another player to sit...');
+      else if (minSeatsFor(state.game) === 1 && c.seated.length === 1 && !me.ready) hint('You play the house alone. Others may still sit.');
       else if (!me.ready) hint('The night begins when everyone seated is ready.');
       else {
         const waiting = c.seated.filter((p) => !p.ready).map((p) => p.username);
@@ -581,6 +613,8 @@ export class TableHUD {
       if (!seated) hint('You are watching from the rail.');
       else if (me.status === STATUS.ELIMINATED) hint('You have been settled. Watch, or leave.');
       else if (state.poker && state.phase === PHASE.PLAYING) this._pokerActions(state, me, { btn, row, hint, leanBtn });
+      else if (houseOn && state.phase === PHASE.PLAYING) this.house.actions(state, me, A, { btn, row, hint, leanBtn });
+      else if (houseOn || state.game === 'baccarat' || state.game === 'blackjack') { hint(state.phase === PHASE.INTRO ? 'Listen.' : 'The house prepares the table.'); row(leanBtn()); }
       else {
         const holding = me.card && !me.revealed && me.status === STATUS.PLAYING;
         const peek = () => (this.onPeek ? this.onPeek() : S.peek());
@@ -721,6 +755,7 @@ export class TableHUD {
   // F fold, C check / call, R raise, P peek, − / + size the raise.
   pokerKey(key) {
     const st = this.state;
+    if (st && (st.baccarat || st.blackjack) && st.phase === PHASE.PLAYING && !this.paused) return this.house.hotkey(key);
     if (!st || !st.poker || st.phase !== PHASE.PLAYING || this.paused) return false;
     const k = key.toLowerCase();
     if ((k === '-' || k === '+' || k === '=' || k === '_') && this._nudgeRaise && this.actions.querySelector('.pa-slider')) {
@@ -748,6 +783,15 @@ export class TableHUD {
   _renderPokerBar(state) {
     const pk = state.poker;
     const B = this.pokerBar;
+    // baccarat / blackjack: the dealer's hand, or Player against Banker
+    const hb = state.phase === PHASE.PLAYING ? this.house.bar(state) : null;
+    B.classList.toggle('house', !!hb);
+    if (hb) {
+      const key = hb.outerHTML;
+      if (key !== this._pokerBarKey) { this._pokerBarKey = key; B.replaceChildren(hb); }
+      B.classList.remove('hidden');
+      return;
+    }
     if (!pk || state.phase !== PHASE.PLAYING || !pk.handNo) { B.classList.add('hidden'); this._pokerBarKey = null; return; }
     // side pots exist only where someone is all in for less than the others
     const levels = [...new Set(pk.seats.filter((s) => s.allIn && !s.folded).map((s) => s.committed))].sort((a, b) => a - b);
@@ -800,6 +844,18 @@ export class TableHUD {
     this._payLines = result.winners.slice();
     this._paintResult(result.handNo, result.winners.map((w) => this._resultLine(w, result.pots.length, result)));
   }
+  // baccarat / blackjack: each seat's payout as the dealer makes it
+  showHousePayout(e) {
+    const s = this.state && (this.state.baccarat || this.state.blackjack);
+    const hand = s ? s.handNo : null;
+    if (this._resultHand !== hand) this._payLines = [];
+    this._resultHand = hand;
+    this._payLines.push(e);
+    // yours first, then by size
+    const mine = this.session.meId;
+    const lines = this._payLines.slice().sort((a, b) => (b.playerId === mine) - (a.playerId === mine) || Math.abs(b.net) - Math.abs(a.net)).slice(0, 4);
+    this._paintResult(hand, lines.map((x) => this.house.payoutLine(x, this.state)));
+  }
   clearHandResult() {
     if (!this.handResult) return;
     this.handResult.classList.add('hidden');
@@ -821,7 +877,7 @@ export class TableHUD {
     R.append(
       h('div', { class: 'big' + (won ? ' win' : '') }, won ? 'YOU WALK OUT' : 'SETTLED'),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Finish'), h('span', { class: 'value' }, `${ordinal(place || players)} of ${players}`)),
-      h('div', { class: 'row' }, h('span', { class: 'label' }, this.state && this.state.game === 'holdem' ? 'Hands survived' : 'Rounds survived'), h('span', { class: 'value' }, String(rounds))),
+      h('div', { class: 'row' }, h('span', { class: 'label' }, this.state && this.state.game !== 'high-card' ? 'Hands survived' : 'Rounds survived'), h('span', { class: 'value' }, String(rounds))),
       h('div', { class: 'row' }, h('span', { class: 'label' }, won ? 'You keep' : 'You lost'), h('span', { class: 'value' + (won ? ' money' : ' st-eliminated') }, won ? money(balance) : money(stake || 0))),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Money saved'), h('span', { class: 'value money' }, money(won ? balance : TABLE.STARTING_BALANCE))),
       h('div', { class: 'small-text muted', style: { textAlign: 'center' } }, won ? 'Saved. It comes with you to the next table.' : `The house stakes you ${money(TABLE.STARTING_BALANCE)} again.`),

@@ -51,8 +51,9 @@ export class TableSession extends Emitter {
 
   // intents — everything at the table goes through one ACTION message and
   // is validated by the authority (server, Arka host, or offline engine).
-  quickPlay() { this.net.send(MSG.QUICKPLAY, { profile: this.players.tableProfile() }); }
-  createPrivate(seats) { this.net.send(MSG.CREATE_PRIVATE, { seats, profile: this.players.tableProfile() }); }
+  // `game`: the game you came to play (holdem, baccarat, blackjack)
+  quickPlay(game) { this.net.send(MSG.QUICKPLAY, { game, profile: this.players.tableProfile() }); }
+  createPrivate(seats, game) { this.net.send(MSG.CREATE_PRIVATE, { seats, game, profile: this.players.tableProfile() }); }
   joinPrivate(code) { this.net.send(MSG.JOIN_PRIVATE, { code, profile: this.players.tableProfile() }); }
   leave() { this.net.send(MSG.LEAVE); }
   act(action) { this.net.send(MSG.ACTION, { action }); }
@@ -70,6 +71,8 @@ export class TableSession extends Emitter {
   unseat(target) { this.act({ type: 'unseat', target }); }
   setSeats(seats) { this.act({ type: 'seats', seats }); }
   selectGame(game) { this.act({ type: 'game', game }); }
+  // baccarat / blackjack: bet, confirm, hit, stand, double, split, insurance
+  house(game, move, extra = {}) { this.act({ ...extra, type: game, move }); }
   // Hold'em: a decision for the turn you were given (a late or repeated
   // click carries an old turn and is ignored by the authority)
   poker(move, amount, turn) { this.act({ type: 'poker', move, amount, turn }); }

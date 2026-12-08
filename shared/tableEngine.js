@@ -53,6 +53,7 @@ export class TableEngine {
     this.ante = 0;
     this.pot = 0;
     this.gameId = 'holdem';
+    if (opts.gameId) this.preferGame(opts.gameId, { force: true });
     this.night = null;        // the running game's own state (Hold'em: HoldemNight)
     this.awaiting = null;
     this.countdownEnd = 0;
@@ -470,6 +471,18 @@ export class TableEngine {
     return { ok: true };
   }
 
+  // The game someone came to play (quick play, a new table): taken up while
+  // the room is empty of other living players. Public tables keep the game
+  // they were opened for.
+  preferGame(gameId, { force = false } = {}) {
+    const g = getGame(gameId);
+    if (!g || g.status !== 'ready' || g.id === this.gameId) return false;
+    if (!force && (!inLobby(this.phase) || this.humans().some((p) => p.connected))) return false;
+    this.gameId = g.id;
+    if (!force) this._emit({ type: 'game', game: g.id, name: g.name });
+    return true;
+  }
+
   unseat(byId, targetId) {
     const bad = this._hostCheck(byId); if (bad) return bad;
     if (!inLobby(this.phase)) return { error: 'Not now.' };
@@ -544,11 +557,12 @@ export class TableEngine {
     return { ok: true };
   }
 
-  // Automatic start: at least two seated, every seated player ready and here.
+  // Automatic start: enough seated for the game (two for poker, one against
+  // the house), every seated player ready and here.
   _checkAutoStart() {
     if (!this.autoStart || this.phase !== PHASE.LOBBY) return;
     const seated = this.seated();
-    if (seated.length < TABLE.MIN_SEATS) return;
+    if (seated.length < minSeatsFor(this.gameId)) return;
     if (!seated.some((p) => !p.isBot)) return;
     if (seated.every((p) => p.ready && p.connected)) this._beginCountdown();
   }

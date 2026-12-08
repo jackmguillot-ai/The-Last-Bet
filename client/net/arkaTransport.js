@@ -144,6 +144,7 @@ export class ArkaTransport extends Emitter {
       case MSG.HELLO: this.profile = msg.profile || {}; break;
       case MSG.QUICKPLAY: case MSG.CREATE_PRIVATE: case MSG.JOIN_PRIVATE:
         if (msg.profile) this.profile = msg.profile;
+        this.game = msg.game || null;
         this.wantMember = true;
         this._hello();
         break;
@@ -166,6 +167,7 @@ export class ArkaTransport extends Emitter {
       key: this.key,
       profile: { characterId: p.characterId, wins: p.wins, gamesPlayed: p.gamesPlayed, money: p.money },
       seat: this.lastSeat,
+      game: this.game || null,
     });
   }
 
@@ -317,6 +319,8 @@ export class ArkaTransport extends Emitter {
 
     const profile = { ...(d.profile || {}), id: key, username: cleanName(from.name) };
     const known = !!e.getPlayer(key);
+    // the first living player into an empty room chooses what it plays
+    if (!known && typeof d.game === 'string') e.preferGame(d.game);
     const res = e.addPlayer(profile);
     if (res.error) return this._reply(from.id, T.ERR, { message: res.error });
     // after a host hand-over, put people back in the chair they had

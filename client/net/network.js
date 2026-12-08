@@ -38,12 +38,13 @@ export class LocalTransport extends Emitter {
   publishMoney({ money, name, characterId }) {
     this._deliver({ t: MSG.LEADERBOARD, scope: 'offline', entries: [{ id: this.playerId, name: name || 'You', money: cleanMoney(money), characterId, me: true }] });
   }
-  _openTable({ isPrivate, seats }) {
+  _openTable({ isPrivate, seats, game }) {
     this._closeTable();
     const engine = new TableEngine({
       rng: createRng(),
       isPrivate,
       seats,
+      gameId: game,
       code: isPrivate ? 'SOLO' : null,
       autoStart: !isPrivate,
       autoSeat: true,
@@ -67,8 +68,8 @@ export class LocalTransport extends Emitter {
     const err = (r) => r && r.error && this._deliver({ t: MSG.ERROR, message: r.error });
     switch (msg.t) {
       case MSG.HELLO: this.profile = msg.profile || {}; break;
-      case MSG.QUICKPLAY: if (msg.profile) this.profile = msg.profile; this._openTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS }); break;
-      case MSG.CREATE_PRIVATE: if (msg.profile) this.profile = msg.profile; this._openTable({ isPrivate: true, seats: msg.seats }); break;
+      case MSG.QUICKPLAY: if (msg.profile) this.profile = msg.profile; this._openTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS, game: msg.game }); break;
+      case MSG.CREATE_PRIVATE: if (msg.profile) this.profile = msg.profile; this._openTable({ isPrivate: true, seats: msg.seats, game: msg.game }); break;
       case MSG.JOIN_PRIVATE: this._deliver({ t: MSG.ERROR, message: 'Offline. The house plays alone tonight — start the server to join friends.' }); break;
       case MSG.LEAVE: this._closeTable(); this._deliver({ t: MSG.LEFT }); break;
       case MSG.ACTION: e && err(e.handle(this.playerId, msg.action || {})); break;
