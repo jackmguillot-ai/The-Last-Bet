@@ -25,8 +25,10 @@ import { MainMenu } from './ui/menu.js';
 import { Panels } from './ui/panels.js';
 import { TableHUD } from './ui/hud.js';
 import { DialogueBox } from './ui/dialogue.js';
+import { VaultPanel } from './ui/vaultPanel.js';
+import { deposit as vaultDeposit, withdraw as vaultWithdraw, VAULT } from '../shared/vault.js';
 import { $ } from './ui/dom.js';
-import { PHASE, STATUS, TABLE, EMOTES } from '../shared/constants.js';
+import { PHASE, STATUS, TABLE } from '../shared/constants.js';
 import { lineDuration } from '../shared/dealerLines.js';
 
 const FONTS = { title: 'Rye, Georgia, serif' };
@@ -41,6 +43,10 @@ const MENU_LINES = {
   stats: [{ text: 'The ledger remembers everything.', gesture: 'tap' }],
   leaderboard: [{ text: 'Everyone here, by what they carry. Richest first.', gesture: 'present' }, { text: 'Money keeps. People... less so.', gesture: 'tilt' }],
   settings: [{ text: 'Adjust what you like. The room stays the same.', gesture: 'tilt' }],
+  deposit: [{ text: 'Your case. Six, six, six... I never forget a combination.', gesture: 'tilt' }, { text: 'Put some away. The dead cannot spend it.', gesture: 'present' }],
+  depositIn: [{ text: 'Sensible. Greed keeps longer in leather.', gesture: 'tilt' }, { text: 'Into the case it goes.', gesture: 'present' }],
+  depositOut: [{ text: 'Back into the light, is it?', gesture: 'lean' }, { text: 'Money wants to be lost. Go on.', gesture: 'tilt' }],
+  depositShut: [{ text: 'Locked. It will be here.', gesture: 'tap' }],
   idle: [{ text: 'The clock has not moved in years.', gesture: 'tilt' }, { text: 'Rain. Always rain.', gesture: 'idle' }, { text: 'The cameras see you. So do I.', gesture: 'lean' }],
 };
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -60,7 +66,7 @@ async function boot() {
   const dealerView = new DealerView();
   const items = new TableItemsView(seating);
   const deathCam = new DeathCam({ audio, settings });
-  const room = new Room3D(renderer, { seating, dealerView, items, deathCam });
+  const room = new Room3D(renderer, { seating, dealerView, items, deathCam, audio });
   const hand = room.hand;
   setPortraitService(new Portraits(renderer.r, room.builder));
   // every card on the felt makes its own sounds, from where it is
@@ -269,6 +275,7 @@ async function boot() {
   // ---------------------------------------------------------------- menu
   function onMenuAction(action) {
     if (app.mode !== 'menu' || app.transitioning) return;
+    if (action === 'deposit') { openVault(); return; }
     if (action === 'play') {
       // first, which game: poker, baccarat or blackjack
       menu.setActive(panels.current === 'play' ? null : 'play');
@@ -279,6 +286,64 @@ async function boot() {
     menu.setActive(panels.current === action ? null : action);
     panels.open(action);
     if (panels.current) dealer.say(pick(MENU_LINES[action]));
+  }
+
+  // ---------------------------------------------------------------- the briefcase
+  // The camera closes in on the felt, the case drops, dials 666, opens.
+  // Bills fall in as you put money away and lift out as you take it back;
+  // closing it locks it and sends it back up out of sight.
+  const vaultPanel = new VaultPanel({
+    sound: () => audio.click(),
+    onClose: () => closeVault(),
+    onDeposit: (amount) => {
+      const r = vaultDeposit(players.money, players.vault, amount);
+      if (r.ok) {
+        players.setVault(r.money, r.vault);
+        room.vault.addBills(Math.round(amount / VAULT.BILL));
+        if (Math.random() < 0.5) dealer.say(pick(MENU_LINES.depositIn));
+      }
+      return r;
+    },
+    onWithdraw: (amount) => {
+      const r = vaultWithdraw(players.money, players.vault, amount);
+      if (r.ok) {
+        players.setVault(r.money, r.vault);
+        room.vault.addBills(-Math.round(amount / VAULT.BILL));
+        if (Math.random() < 0.5) dealer.say(pick(MENU_LINES.depositOut));
+      }
+      return r;
+    },
+  });
+  const refreshVault = () => vaultPanel.update(players.money, players.vault);
+  players.on('vault', refreshVault);
+  players.on('money', refreshVault);
+  async function openVault() {
+    if (app.mode !== 'menu' || app.transitioning) return;
+    app.transitioning = true;
+    panels.close();
+    menu.setActive(null);
+    menu.hide();
+    app.mode = 'vault';
+    room.setMode('vault');
+    dealer.say(pick(MENU_LINES.deposit));
+    refreshVault();
+    vaultPanel.show();
+    vaultPanel.setReady(false);
+    await room.vault.open(Math.round(players.vault / VAULT.BILL));
+    vaultPanel.setReady(true);
+    app.transitioning = false;
+  }
+  async function closeVault() {
+    if (app.mode !== 'vault' || app.transitioning) return;
+    app.transitioning = true;
+    vaultPanel.hide();
+    await room.vault.close();
+    room.setMode('menu');
+    app.mode = 'menu';
+    menu.show();
+    refreshPlayer();
+    if (Math.random() < 0.6) dealer.say(pick(MENU_LINES.depositShut));
+    app.transitioning = false;
   }
 
   function playGame(game) {
@@ -403,11 +468,6 @@ async function boot() {
       case 'chat':
         hud.showSpeech(e.message);
         audio.chatBlip(seatPan(e.seat), e.message.playerId === session.meId);
-        break;
-      case 'emote':
-        seating.emote(e.playerId, e.kind);
-        hud.showEmote(e);
-        if (e.kind === 'knock') setTimeout(() => audio.knock(seatPan(e.seat)), 120);
         break;
       case 'ready': if (e.ready) audio.readyTick(); break;
       case 'host':
@@ -594,12 +654,11 @@ async function boot() {
     }
     if (app.mode === 'table' && !hud.paused && !panels.isOpen && session.active && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === 'Enter' || e.key === 't' || e.key === 'T') { e.preventDefault(); hud.focusChat(); return; }
-      const n = Number(e.key);
-      if (n >= 1 && n <= EMOTES.length) { e.preventDefault(); session.emote(EMOTES[n - 1].id); return; }
       if ((e.key === 'l' || e.key === 'L') && session.me && session.me.seat != null) { e.preventDefault(); session.lean(!session.me.lean); return; }
       // poker: F fold, C check / call, R raise (the amount in the bar), P peek
       if (hud.pokerKey && hud.pokerKey(e.key)) { e.preventDefault(); return; }
     }
+    if (e.key === 'Escape' && app.mode === 'vault') { closeVault(); audio.back(); return; }
     if (e.key === 'Escape') {
       if (panels.isOpen) { panels.close(); audio.back(); return; }
       if (app.mode === 'table') { hud.togglePause(); audio.back(); return; }

@@ -154,7 +154,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   await shot(A, '1_lobby_A.png');
   await shot(B, '1_lobby_B.png');
 
-  console.log('\n[3] chat, gestures, lean');
+  console.log('\n[3] chat, lean');
   // a slow tab can miss a short-lived bubble between two polls: count them
   await A.evaluate(() => { const H = window.__lastbet.hud; const o = H.showSpeech.bind(H); window.__speech = []; H.showSpeech = (m) => { const r = o(m); if ([...document.querySelectorAll('.bubble.speech')].some((b) => b.textContent === m.text)) window.__speech.push(m.text); return r; }; });
   await B.click('#chat-input');
@@ -164,11 +164,15 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok(await until(C, () => /evening, all/.test(document.querySelector('#chat-log').textContent)), 'C sees B\'s chat');
   ok(await until(A, () => window.__speech.some((t) => /evening/.test(t))), 'speech bubble over B on A\'s screen');
   await C.keyboard.press('Escape'); await C.keyboard.press('Escape');
-  await C.click('#emote-bar .emote-btn:nth-child(3)'); // knock
-  ok(await until(A, () => [...document.querySelectorAll('.bubble.gesture')].some((b) => /KNOCK/.test(b.textContent))), 'A sees C knock');
-  const animKnock = await A.evaluate(() => window.__lastbet.seating.slots.some((s) => s.anim && s.anim.emote && s.anim.emote.kind === 'knock'));
-  ok(animKnock, 'C\'s character plays the knock gesture on A\'s screen');
-  await shot(A, '2_chat_emote_A.png');
+  ok(await C.evaluate(() => !document.querySelector('#emote-bar, .emote-btn')), 'no emote buttons by the chat');
+  // the game's own keys (L lean, digits, C, Space) type into the chat, not the table
+  await C.keyboard.press('Enter');
+  ok(await until(C, () => document.activeElement && document.activeElement.id === 'chat-input', null, 3000), 'ENTER opens the chat');
+  await C.keyboard.type('lc 12 lol');
+  await C.keyboard.press('Enter');
+  ok(await until(A, () => /lc 12 lol/.test(document.querySelector('#chat-log').textContent)), 'A sees C\'s chat, typed with game keys in it');
+  ok(await C.evaluate(() => !window.__lastbet.session.me.lean && document.activeElement.id !== 'chat-input'), 'typing never leaned C in; ENTER closed the chat');
+  await shot(A, '2_chat_A.png');
   await B.keyboard.press('l');
   ok(await until(A, () => window.__lastbet.session.state.players.some((p) => p.username.startsWith('Tab') && p.lean)), 'B leans in, A sees the pose');
   // chat spam is rate-limited by the authority
@@ -215,6 +219,37 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok(new Set(holes).size === 6, 'six different hole cards across the three tabs');
   const sameTurn = sa.poker.turn.playerId === sb.poker.turn.playerId && sb.poker.turn.playerId === sc.poker.turn.playerId;
   ok(sameTurn, 'every tab agrees whose turn it is');
+  // the table chart (top left): everyone in chair order, money, cards; the
+  // box round the name of whoever is on the clock flashes, on every tab
+  const charts = [];
+  for (const P of [A, B, C]) {
+    await until(P, (tid) => { const r = document.querySelector('.tc-row.turn'); return !!r && r.dataset.player === tid; }, sa.poker.turn.playerId, 8000);
+    charts.push(await P.evaluate(() => {
+      const L = window.__lastbet, s = L.session.state;
+      const rows = [...document.querySelectorAll('#table-chart .tc-row')];
+      const turn = document.querySelector('.tc-row.turn .tc-name');
+      return {
+        seats: rows.map((r) => Number(r.dataset.seat)),
+        names: rows.map((r) => r.querySelector('.tc-nm').textContent),
+        moneyOk: rows.every((r) => { const p = s.players.find((x) => x.id === r.dataset.player); return r.querySelector('.tc-money').textContent === '$' + p.balance.toLocaleString('en-US'); }),
+        othersBacks: rows.filter((r) => r.dataset.player !== L.session.meId).every((r) => r.querySelectorAll('.card-tag.back').length === 2),
+        turnId: document.querySelector('.tc-row.turn') && document.querySelector('.tc-row.turn').dataset.player,
+        flashing: !!turn && getComputedStyle(turn).animationName === 'tc-flash',
+        tags: [...document.querySelectorAll('#plates .plate.name')].map((e) => e.textContent),
+        tagsPlain: [...document.querySelectorAll('#plates .plate.name')].every((e) => e.children.length === 0 && s.players.some((p) => p.username === e.textContent)),
+      };
+    }));
+  }
+  ok(charts.every((c) => c.seats.length === 3 && c.seats.every((x, i) => i === 0 || x > c.seats[i - 1])), 'the chart lists the three players in chair order: ' + charts[0].names.join(', '));
+  ok(charts.every((c) => c.moneyOk), 'the chart shows each player\'s money');
+  ok(charts.every((c) => c.othersBacks), 'the chart shows card backs for everyone else\'s hole cards');
+  ok(charts.every((c) => c.turnId === sa.poker.turn.playerId && c.flashing), 'the name on the clock flashes in the chart on every tab');
+  ok(charts.every((c) => c.tagsPlain), 'name tags over heads are just the names: ' + charts[1].tags.join(', '));
+  // hovering a name in the chart shows who they are (what clicking a plate used to)
+  await B.hover('#table-chart .tc-name >> nth=0');
+  ok(await until(B, () => !document.querySelector('#profile-card').classList.contains('hidden') && /Balance/i.test(document.querySelector('#profile-card').textContent), null, 6000), 'hovering a name on the chart shows their profile');
+  await B.mouse.move(640, 420);
+  ok(await until(B, () => document.querySelector('#profile-card').classList.contains('hidden'), null, 6000), 'moving away hides it again');
   // your cards stay off your plate until you have looked at them
   ok(/\d/.test(await B.textContent('#poker-bar')) && !(await B.$('#my-plate .my-cards .card-tag')) && /LOOK AT YOUR CARDS/.test(await B.textContent('#my-plate')), 'B sees the pot bar; its plate hides its cards until it peeks');
   // B looks (checked once the hand is played: the turn clock is running)
@@ -333,8 +368,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok(!(await guestPage.$('.host-tools')) && !(await guestPage.$('#lobby-info .btn.tiny:has-text("HOST TOOLS")')), 'guest has no host tools');
   await hostPage.click('.host-tools .btn:has-text("+ HOUSE")');
   ok(await until(guestPage, () => window.__lastbet.session.state.players.some((p) => p.isBot)), 'host seats a house player; guest sees it labelled');
-  const tag = await guestPage.textContent('#plates');
-  ok(/HOUSE/.test(tag), 'house player is clearly tagged HOUSE');
+  ok(await until(guestPage, () => /HOUSE/.test(document.querySelector('#table-chart').textContent), null, 8000), 'house player is clearly tagged HOUSE on the table chart');
   await shot(hostPage, '4_host_tools.png');
   await hostPage.click('.host-tools .btn:has-text("− HOUSE")');
   ok(await until(guestPage, () => !window.__lastbet.session.state.players.some((p) => p.isBot)), 'host removes the house player');

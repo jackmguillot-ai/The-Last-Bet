@@ -66,7 +66,6 @@ export class TableSession extends Emitter {
   sit(seat) { this.act({ type: 'sit', seat }); }
   stand() { this.act({ type: 'stand' }); }
   chat(text) { this.act({ type: 'chat', text }); }
-  emote(kind) { this.act({ type: 'emote', kind }); }
   lean(on) { this.act({ type: 'pose', lean: !!on }); }
   unseat(target) { this.act({ type: 'unseat', target }); }
   setSeats(seats) { this.act({ type: 'seats', seats }); }

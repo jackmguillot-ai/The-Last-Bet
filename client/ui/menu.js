@@ -1,4 +1,4 @@
-// MainMenu: PLAY / PRIVATE TABLE / CHARACTER / LEADERBOARD / STATISTICS / SETTINGS
+// MainMenu: PLAY / PRIVATE TABLE / DEPOSIT / CHARACTER / LEADERBOARD / STATISTICS / SETTINGS
 // shown over the live gambling room.
 import { $, $$ } from './dom.js';
 import { ListNav } from './ui.js';

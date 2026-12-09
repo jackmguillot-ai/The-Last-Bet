@@ -16,6 +16,7 @@ import { lathe, glow } from './geom.js';
 import { TABLE, SLOT_ANG, ROOM, seatFrame } from './layout3d.js';
 import { CHARACTERS } from '../../shared/characters.js';
 import { EMOTE_DUR } from '../room/seatingView.js';
+import { Vault3D, VAULT_VIEW, LOCK_VIEW } from './vault3d.js';
 
 const TT = TABLE.top;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -28,11 +29,12 @@ export const CCTV = [
   { pos: [1.3, 2.65, ROOM.z1 - 0.2], look: [-0.1, 1.25, -1.4], fov: 62 },            // CAM 03  THE HOUSE
 ];
 
-// how far under the head a seated player's nameplate stands (its foot, m)
-const PLATE_DROP = -0.5;
+// how far over the head's centre a seated player's name floats (its foot, m):
+// clear of the crown and the tallest hat
+const PLATE_RISE = 0.27;
 
 export class Room3D {
-  constructor(world, { seating, dealerView, items, deathCam }) {
+  constructor(world, { seating, dealerView, items, deathCam, audio }) {
     this.world = world;
     this.seating = seating; this.dealerView = dealerView; this.items = items; this.deathCam = deathCam;
     this.builder = new Builder();
@@ -58,6 +60,8 @@ export class Room3D {
     this.smokeDensity = 1;
     this.eye = world.eye;
     this._clutter();
+    // your briefcase (the vault, from the menu)
+    this.vault = new Vault3D(world, { audio });
     // anchors for the 2D UI
     seating.geomFor = (key) => this._geom(key);
     seating.pointFor = (key, part) => this._point(key, part);
@@ -89,12 +93,24 @@ export class Room3D {
       return { x: 240, y: 252, world: [w.x, w.y, w.z] };
     }
     const head = this._seatHead(key);
-    // a player's plate rides their body, not their head: its foot sits at
-    // the waist, where they meet the table, so the face is never covered.
-    // An empty chair's plate hangs just over its back.
+    // a player's name floats just above their head (text only, nothing
+    // covers the face). An empty chair's plate hangs just over its back.
     const seated = this.seating.slots.some((s) => s.key === key && s.player);
+    if (part === 'plate' && seated) {
+      // the neighbours at your elbows have their heads out of frame: their
+      // name slides down their body to the first spot that is on screen
+      let first = null;
+      for (const dy of [PLATE_RISE, 0.12, -0.05, -0.22, -0.4, -0.55]) {
+        const w = head.clone().add(V(0, dy, 0));
+        const p = this.world.projectRef(w);
+        const r = { x: p.x, y: p.y, behind: p.behind, world: [w.x, w.y, w.z] };
+        if (!first) first = r;
+        if (!p.behind && p.x > 8 && p.x < 472 && p.y > 22 && p.y < 262) return r;
+      }
+      return first;
+    }
     const w = part === 'body' ? head.clone().add(V(0, -0.35, 0))
-      : part === 'plate' ? head.clone().add(V(0, seated ? PLATE_DROP : -0.14, 0)) : head;
+      : part === 'plate' ? head.clone().add(V(0, -0.14, 0)) : head;
     const p = this.world.projectRef(w);
     return { x: p.x, y: p.y, behind: p.behind, world: [w.x, w.y, w.z] };
   }
@@ -165,6 +181,7 @@ export class Room3D {
     this.ember.material.color.setRGB(2 + k * 3, 0.5 + k * 0.6, 0.15);
     if (Math.random() < dt * 5) { const p = new THREE.Vector3(); this.ember.getWorldPosition(p); this.smoke.emit(p, 1); }
     this.smoke.update(dt, t, fx, this.smokeDensity);
+    this.vault.update(dt);
   }
 
   // the arrow keys: held, they turn your head; it stays where you leave it.
@@ -214,6 +231,13 @@ export class Room3D {
     if (this.mode === 'splash') {
       // the door's view: the whole room, drifting
       W.setView({ pos: [1.5 + Math.sin(t * 0.07) * 0.2, 1.75, 2.05], look: [-0.2, 1.15, -1.2], fov: 54 });
+      this.cast.camEye.copy(W.view.pos);
+    } else if (this.mode === 'vault') {
+      // closing in on the felt where the briefcase lands
+      // (held steady: no pointer parallax, the controls sit beside the case)
+      const v = this.vault;
+      W.fixed = true;
+      W.setView(v.state === 'unlocking' || (v.state === 'dropping' && v.t > 0.8) ? LOCK_VIEW : VAULT_VIEW);
       this.cast.camEye.copy(W.view.pos);
     } else if (this.mode === 'menu') {
       W.setView({ pos: [0.55, 1.62, 1.85], look: [-0.05, 1.18, -1.1], fov: 52 });

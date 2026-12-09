@@ -3,13 +3,13 @@
 // (client/net/arkaTransport.js) and offline (LocalTransport).
 //
 // It owns the room's members (seated or standing), seats, readiness, chat,
-// emotes, host controls, the dealer's script, rounds, payouts and
+// host controls, the dealer's script, rounds, payouts and
 // eliminations. Clients only ever send *intents* through handle(); every
 // outcome (cards, winnings, eliminations) is decided here.
 //
 // Transports subscribe to onEvent / onState and forward to clients.
 
-import { TABLE, STATUS, PHASE, EMOTE_IDS } from './constants.js';
+import { TABLE, STATUS, PHASE } from './constants.js';
 import { LINES, fillTemplate, lineDuration } from './dealerLines.js';
 import { createRng, makeId } from './rng.js';
 import { getGame, minSeatsFor } from './games/registry.js';
@@ -427,14 +427,6 @@ export class TableEngine {
     return { ok: true };
   }
 
-  emote(id, kind) {
-    const p = this.getPlayer(id);
-    if (!p || p.isBot) return { error: 'Unknown player.' };
-    if (!EMOTE_IDS.includes(kind)) return { error: 'Unknown gesture.' };
-    if (!this._rate(p, 'emote', 1100)) return { error: null };
-    this._emit({ type: 'emote', playerId: id, seat: p.seat, kind, username: p.username });
-    return { ok: true };
-  }
 
   pose(id, lean) {
     const p = this.getPlayer(id);
@@ -599,7 +591,6 @@ export class TableEngine {
       case 'stand': return this.stand(id);
       case 'ready': return this.setReady(id, !!a.ready);
       case 'chat': return this.chatSay(id, a.text);
-      case 'emote': return this.emote(id, a.kind);
       case 'pose': return this.pose(id, !!a.lean);
       case 'reveal': return this.action(id, { type: 'reveal' });
       case 'peek': return this.action(id, { type: 'peek' });

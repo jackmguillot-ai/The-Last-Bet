@@ -29,6 +29,7 @@
         <nav class="menu-list" role="menu">
           <button class="menu-item" data-action="play" role="menuitem">PLAY</button>
           <button class="menu-item" data-action="private" role="menuitem">PRIVATE TABLE</button>
+          <button class="menu-item" data-action="deposit" role="menuitem">DEPOSIT</button>
           <button class="menu-item" data-action="character" role="menuitem">CHARACTER</button>
           <button class="menu-item" data-action="leaderboard" role="menuitem">LEADERBOARD</button>
           <button class="menu-item" data-action="stats" role="menuitem">STATISTICS</button>
@@ -50,20 +51,22 @@
 
       <!-- In-room HUD -->
       <section id="hud" class="screen hidden">
-        <div class="hud-top-left"><div id="hud-table"></div><div id="hud-phase"></div></div>
+        <div class="hud-left">
+          <div class="hud-top-left"><div id="hud-table"></div><div id="hud-phase"></div></div>
+          <div id="lobby-info" class="lobby-info hidden"></div>
+          <div id="table-chart" class="table-chart hidden" aria-label="Who is at the table"></div>
+        </div>
         <button id="hud-menu" class="btn small hud-top-right" aria-label="Pause">≡ MENU</button>
         <button id="hud-rank" class="btn small hud-top-right hud-rank" aria-label="Leaderboard" title="Who is richest right now">♛ RANK</button>
         <div id="plates"></div>
         <div id="poker-bar" class="poker-bar hidden"></div>
         <div id="hand-result" class="hand-result hidden" aria-live="polite"></div>
         <div id="bubbles" aria-live="polite"></div>
-        <div id="lobby-info" class="lobby-info hidden"></div>
         <div id="chat" class="chat">
           <div id="chat-log" class="chat-log" role="log" aria-label="Table chat"></div>
           <div class="chat-row">
             <input id="chat-input" type="text" maxlength="120" placeholder="Say something... [ENTER]" spellcheck="false" autocomplete="off" aria-label="Chat message">
           </div>
-          <div id="emote-bar" class="emote-bar" aria-label="Gestures"></div>
         </div>
         <div id="my-plate" class="my-plate"></div>
         <div id="cam-bar" class="cam-bar hidden">
@@ -86,6 +89,9 @@
         </div>
         <div id="profile-card" class="profile-card hidden"></div>
       </section>
+
+      <!-- The briefcase: deposit / withdraw beside it -->
+      <section id="vault" class="vault hidden" aria-label="Your briefcase"></section>
 
       <!-- Dealer dialogue -->
       <div id="dialogue" class="dialogue hidden" aria-live="polite">

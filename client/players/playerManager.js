@@ -10,6 +10,7 @@ import { Emitter } from '../core/events.js';
 import { CHARACTER_IDS, getCharacter } from '../../shared/characters.js';
 import { TABLE } from '../../shared/constants.js';
 import { cleanMoney } from '../../shared/bots.js';
+import { cleanVault } from '../../shared/vault.js';
 
 const DEFAULT_STATS = {
   gamesPlayed: 0, wins: 0, timesSettled: 0, roundsSurvived: 0, bestFinish: null,
@@ -31,6 +32,8 @@ export class PlayerManager extends Emitter {
     this.stats.lastVisit = Date.now();
     this.identity = 'local';
     this.wallets = storage.get('wallets', null) || {};
+    // the briefcase: money put away, per identity like the wallet
+    this.vaults = storage.get('vaults', null) || {};
     this.save();
   }
   // whose wallet: 'arka:<name>' on Arka, 'local' anywhere else
@@ -39,6 +42,7 @@ export class PlayerManager extends Emitter {
     if (key === this.identity) return;
     this.identity = key;
     this.emit('money', this.money);
+    this.emit('vault', this.vault);
   }
   get money() {
     const v = this.wallets[this.identity];
@@ -54,6 +58,15 @@ export class PlayerManager extends Emitter {
     storage.set('stats', this.stats);
     this.emit('money', v);
     return true;
+  }
+  // what is in your briefcase
+  get vault() { return cleanVault(this.vaults[this.identity] || 0); }
+  // move money between your pocket and the case together (both saved at once)
+  setVault(money, vault) {
+    this.vaults[this.identity] = cleanVault(vault);
+    storage.set('vaults', this.vaults);
+    if (!this.setMoney(money)) this.emit('money', this.money);
+    this.emit('vault', this.vault);
   }
   save() {
     storage.set('profile', this.profile);

@@ -18,16 +18,6 @@ export const TABLE = Object.freeze({
   CHAT_HISTORY: 30,
 });
 
-// Emotes a player can make at the table (synced to everyone).
-export const EMOTES = Object.freeze([
-  { id: 'nod', label: 'NOD', icon: '▲' },
-  { id: 'shake', label: 'SHAKE HEAD', icon: '✕' },
-  { id: 'knock', label: 'KNOCK', icon: '♦' },
-  { id: 'laugh', label: 'LAUGH', icon: '☻' },
-  { id: 'glare', label: 'GLARE', icon: '◉' },
-  { id: 'shrug', label: 'SHRUG', icon: '?' },
-]);
-export const EMOTE_IDS = EMOTES.map((e) => e.id);
 
 // Player status at the table.
 export const STATUS = Object.freeze({

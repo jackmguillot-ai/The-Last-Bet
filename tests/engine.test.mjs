@@ -154,13 +154,12 @@ await test('chat is sanitized, length-capped, rate-limited and kept as history',
   assert.equal(e.chat.length, TABLE.CHAT_HISTORY);
 });
 
-await test('emotes and poses are whitelisted and broadcast', async () => {
+await test('emotes are gone (refused, nothing broadcast); the lean pose still syncs', async () => {
   const { e, ofType } = table();
   e.addPlayer({ id: 'a' }); e.sit('a', 0);
-  assert.ok(e.handle('a', { type: 'emote', kind: 'knock' }).ok);
-  assert.equal(e.handle('a', { type: 'emote', kind: '<script>' }).error, 'Unknown gesture.');
+  assert.ok(!(e.handle('a', { type: 'emote', kind: 'knock' }) || {}).ok);
   e.handle('a', { type: 'pose', lean: true });
-  assert.equal(ofType('emote').length, 1);
+  assert.equal(ofType('emote').length, 0);
   assert.equal(e.getPlayer('a').lean, true);
 });
 

@@ -477,6 +477,55 @@ export class AudioEngine {
     }
   }
 
+  // ------------------------------------------------------------ the briefcase
+  // a leather case landing on felt-covered wood (or its lid shutting: softer)
+  caseThud(level = 1) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.18);
+    const g = ctx.createGain(); this._env(g, t, 0.002, 0.55 * level, 0.28);
+    o.connect(g); this._out(g, 'sfx', 0, 0.45); o.start(t); o.stop(t + 0.35);
+    const n = this._noise();
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700;
+    const g2 = ctx.createGain(); this._env(g2, t, 0.001, 0.35 * level, 0.09);
+    n.connect(f).connect(g2); this._out(g2, 'sfx', 0, 0.3); n.start(t, Math.random()); n.stop(t + 0.14);
+  }
+  // the latches springing (or snapping shut): two bright metal clicks
+  latch() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    for (let i = 0; i < 2; i++) {
+      const t = ctx.currentTime + i * 0.045;
+      const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = 3200 - i * 500;
+      const g = ctx.createGain(); this._env(g, t, 0.0005, 0.09, 0.05);
+      o.connect(g); this._out(g, 'sfx', i ? 0.35 : -0.35, 0.2); o.start(t); o.stop(t + 0.08);
+      const n = this._noise();
+      const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 3500;
+      const ng = ctx.createGain(); this._env(ng, t, 0.0005, 0.12, 0.025);
+      n.connect(f).connect(ng); this._out(ng, 'sfx', i ? 0.35 : -0.35, 0.15); n.start(t, Math.random()); n.stop(t + 0.04);
+    }
+  }
+  // the lid's hinges, slow
+  lidCreak() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(190, t); o.frequency.linearRampToValueAtTime(260, t + 0.5); o.frequency.linearRampToValueAtTime(170, t + 0.9);
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 6;
+    const g = ctx.createGain(); this._env(g, t, 0.18, 0.05, 0.75);
+    o.connect(f).connect(g); this._out(g, 'sfx', 0, 0.3); o.start(t); o.stop(t + 1.1);
+  }
+  // a bill landing on the stack: a soft paper slap
+  billDrop() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const n = this._noise();
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2200 + Math.random() * 900; f.Q.value = 1.2;
+    const g = ctx.createGain(); this._env(g, t, 0.003, 0.07, 0.06);
+    n.connect(f).connect(g); this._out(g, 'sfx', (Math.random() - 0.5) * 0.4, 0.12); n.start(t, Math.random()); n.stop(t + 0.09);
+  }
+
   // ------------------------------------------------------------ UI
   // Knuckles on felt-covered wood: two dull, low knocks.
   knock(pan = 0) {
