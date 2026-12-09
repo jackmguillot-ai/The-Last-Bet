@@ -60,6 +60,11 @@ export const LINES = {
     { text: 'You begin with {amount}. Lose it all, and you are... settled.', gesture: 'tap' },
     { text: 'The last one breathing walks out that door.', gesture: 'door' },
   ],
+  skipped: [
+    { text: 'Impatient. Very well... we begin.', gesture: 'tap' },
+    { text: 'You know the rules already? We shall see.', gesture: 'lean' },
+    { text: 'Enough talk, then. Sit still.', gesture: 'present' },
+  ],
   program: [
     { text: 'The cards. The wheel. The chamber. All in time.', gesture: 'reach' },
   ],

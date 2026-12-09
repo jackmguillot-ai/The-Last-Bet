@@ -41,6 +41,7 @@ const v3 = {
   len: (a) => Math.hypot(a[0], a[1], a[2]),
   norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
   lerp: (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
 };
 const MX = (p) => [-p[0], p[1], p[2]];
 
@@ -650,8 +651,8 @@ export function handGeometry(spec) {
     null,
     [0.029 * k, 0.003, palmL], [0.009 * k, 0.004, palmL + 0.004 * k], [-0.011 * k, 0.003, palmL - 0.001], [-0.029 * k, 0.0, palmL - 0.011 * k],
   ];
-  const lens = [[0.042, 0.032, 0.026], [0.043, 0.025, 0.02], [0.048, 0.029, 0.021], [0.045, 0.027, 0.02], [0.034, 0.02, 0.018]].map((a) => a.map((v) => v * k * fl));
-  const rad = [[0.0115, 0.0105, 0.009], [0.0093, 0.0086, 0.0076], [0.0097, 0.009, 0.0078], [0.0092, 0.0084, 0.0074], [0.0082, 0.0074, 0.0066]].map((a) => a.map((v) => v * k * fat));
+  const lens = [[0.033, 0.028, 0.024], [0.043, 0.025, 0.02], [0.048, 0.029, 0.021], [0.045, 0.027, 0.02], [0.034, 0.02, 0.018]].map((a, f) => a.map((v) => v * k * (f === 0 ? Math.pow(fl, 0.35) : fl)));  // the house's long fingers; a thumb only a little long
+  const rad = [[0.0128, 0.0118, 0.0106], [0.0093, 0.0086, 0.0076], [0.0097, 0.009, 0.0078], [0.0092, 0.0084, 0.0074], [0.0082, 0.0074, 0.0066]].map((a, f) => a.map((v) => v * k * (f === 0 ? Math.max(fat, 0.9) : fat)));
   // joint positions with a relaxed curl and a slight fan
   const J = [];
   const curl = [0.12, 0.2, 0.18];
@@ -669,9 +670,12 @@ export function handGeometry(spec) {
   }
   // thumb: from the base of the palm, out and forward, rolled palm-down
   {
-    const base = [0.024 * k, -0.008, 0.024 * k];
-    const d1 = v3.norm([0.7, -0.12, 0.7]), d2 = v3.norm([0.42, -0.1, 0.9]), d3 = v3.norm([0.22, -0.12, 0.97]);
-    const p1 = v3.add(base, v3.mul(d1, 0.045 * k)), p2 = v3.add(p1, v3.mul(d2, lens[0][0])), p3 = v3.add(p2, v3.mul(d3, lens[0][1]));
+    // the CMC joint sits low on the heel of the palm; the metacarpal runs
+    // out and forward under the palm's edge, the two phalanges turn back in
+    // toward the index (the tip reaches about the index's first knuckle)
+    const base = [0.021 * k, -0.008, 0.012 * k];
+    const d1 = v3.norm([0.72, -0.1, 0.68]), d2 = v3.norm([0.42, -0.03, 0.9]), d3 = v3.norm([0.2, 0.0, 0.98]);
+    const p1 = v3.add(base, v3.mul(d1, 0.046 * k)), p2 = v3.add(p1, v3.mul(d2, lens[0][0])), p3 = v3.add(p2, v3.mul(d3, lens[0][1]));
     J[0] = [base, p1, p2, p3];
   }
   return { k, fl, fat, palmL, palmW, J, lens, rad };
@@ -714,28 +718,44 @@ function sculptHand(spec) {
       // thumb metacarpal, buried in the thenar
       sc.add(limb(P[0], P[1], 0.012 * k * G.fat, 0.0115 * k * G.fat), S(1, { k: 0.01 }));
     }
+    // the thumb is turned on its axis: its nail faces out and up, its pad in
+    // toward the fingers; the other fingers' nails face straight up
+    const up = fi === 0 ? v3.norm([0.62, 0.78, 0]) : [0, 1, 0];
+    const at = (p, s) => v3.add(p, v3.mul(up, s));
     segs.forEach(([a, b], si) => {
       const ra = rad[fi][si], rb = rad[fi][Math.min(2, si + 1)] * 0.94;
       const bone = bone0 + si;
       const dir = v3.norm(v3.sub(b, a));
-      sc.add(flatLimb(a, b, ra, rb, 1.12, [0, 1, 0]), S(bone, { k: 0.0035 }));
+      const side = v3.norm(v3.cross(up, dir));
+      const segL = v3.len(v3.sub(b, a));
+      sc.add(flatLimb(a, b, ra, rb, fi === 0 ? 1.06 : 1.12, up), S(bone, { k: 0.0035 }));
       // knuckle on the back of each joint
-      sc.add(ellipsoid(v3.add(a, [0, ra * 0.45, 0]), [ra * 0.85, ra * 0.62, ra * 0.7]), S(bone, { k: 0.003, boneW: 0.6 }));
-      // the pad underneath
-      sc.add(ellipsoid(v3.add(v3.lerp(a, b, 0.55), [0, -ra * 0.35, 0]), [ra * 0.92, ra * 0.62, v3.len(v3.sub(b, a)) * 0.42], frameAlong(dir, [0, 1, 0])), S(bone, { k: 0.003 }));
+      const kn = fi === 0 ? 0.72 : 1;   // the thumb's joints are smooth, not knobbed
+      sc.add(ellipsoid(at(a, ra * 0.45 * kn), [ra * 0.85 * kn, ra * 0.62 * kn, ra * 0.7], frameAlong(dir, up)), S(bone, { k: fi === 0 ? 0.005 : 0.003, boneW: 0.6 }));
+      // the pad underneath (the thumb's are fuller)
+      const padK = fi === 0 ? 1.12 : 1;
+      sc.add(ellipsoid(at(v3.lerp(a, b, 0.55), -ra * 0.35 * padK), [ra * 0.92 * padK, ra * 0.62 * padK, segL * 0.42], frameAlong(dir, up)), S(bone, { k: 0.003 }));
       // crease lines at the joints (palm side)
-      sc.paint(limb(v3.add(a, [-ra, -ra * 0.75, 0]), v3.add(a, [ra, -ra * 0.75, 0]), 0.0007, 0.0007), [skin(0, 0, 0)[0] * 0.6, skin(0, 0, 0)[1] * 0.45, skin(0, 0, 0)[2] * 0.42, 0.7]);
+      sc.paint(limb(v3.add(at(a, -ra * 0.75), v3.mul(side, -ra)), v3.add(at(a, -ra * 0.75), v3.mul(side, ra)), 0.0007, 0.0007), [skin(0, 0, 0)[0] * 0.6, skin(0, 0, 0)[1] * 0.45, skin(0, 0, 0)[2] * 0.42, 0.7]);
       if (si === segs.length - 1) {
-        // fingertip and nail: a raised plate on the back of the last phalanx
-        sc.add(ellipsoid(b, [rb * 0.95, rb * 0.82, rb * 0.95]), S(bone, { k: 0.003 }));
-        const nl = id === 'dealer' ? 0.6 : 0.42;
-        const nc = v3.add(v3.lerp(a, b, 0.62), [0, rb * 0.62, 0]);
+        // fingertip and nail: a raised plate on the back of the last phalanx;
+        // the thumb's tip is broad and its nail wide and short
+        sc.add(ellipsoid(b, fi === 0 ? [rb * 1.02, rb * 0.86, rb * 0.92] : [rb * 0.95, rb * 0.82, rb * 0.95], frameAlong(dir, up)), S(bone, { k: 0.003 }));
+        const nl = fi === 0 ? 0.36 : id === 'dealer' ? 0.6 : 0.42;
+        const nc = at(v3.lerp(a, b, fi === 0 ? 0.66 : 0.62), rb * 0.62);
         if (!glove) {
-          sc.add(ellipsoid(v3.add(nc, v3.mul(dir, id === 'dealer' ? 0.006 : 0)), [rb * 0.78, rb * 0.25, v3.len(v3.sub(b, a)) * nl], frameAlong(dir, [0, 1, 0])), { col: nailC, mat: M_NAIL, bone, k: 0.0012 });
-          if (id === 'debtor' || id === 'kid') sc.paint(ellipsoid(v3.add(b, [0, rb * 0.5, 0]), [rb, rb * 0.6, rb * 0.5]), [0.15, 0.1, 0.07, 0.8]);
+          sc.add(ellipsoid(v3.add(nc, v3.mul(dir, id === 'dealer' && fi > 0 ? 0.006 : 0)), [rb * (fi === 0 ? 0.86 : 0.78), rb * 0.25, segL * nl], frameAlong(dir, up)), { col: nailC, mat: M_NAIL, bone, k: 0.0012 });
+          if (id === 'debtor' || id === 'kid') sc.paint(ellipsoid(at(b, rb * 0.5), [rb, rb * 0.6, rb * 0.5]), [0.15, 0.1, 0.07, 0.8]);
         }
       }
     });
+    if (fi === 0) {
+      // the web between thumb and index: a soft fold of skin from the thumb's
+      // first joint back to the index metacarpal, so the thumb grows out of
+      // the hand instead of being stuck on its side
+      const web = v3.lerp(P[1], [J[1][0][0] * 0.85, -0.002, J[1][0][2] * 0.55], 0.5);
+      sc.add(ellipsoid(web, [0.012 * k, 0.0075 * G.fat, 0.02 * k], frameAlong(v3.norm(v3.sub(P[1], [J[1][0][0], 0, J[1][0][2] * 0.55])), [0, 1, 0])), S(1, { k: 0.009, boneW: 0.55 }));
+    }
   }
   // marks: the butcher's scars, the gent's ring, the dealer's ring
   if (id === 'gent') sc.add(torus(v3.lerp(J[4][0], J[4][1], 0.45), rad[4][0] * 1.05, 0.0018, frameAlong(v3.sub(J[4][1], J[4][0]), [0, 1, 0]).length ? mmul3(rotXYZ(Math.PI / 2, 0, 0), frameAlong(v3.sub(J[4][1], J[4][0]), [0, 1, 0])) : null), { col: [0.75, 0.58, 0.25], mat: M_METAL, bone: 1 + 4 * 3, k: 0.001 });

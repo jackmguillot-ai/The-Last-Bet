@@ -567,7 +567,11 @@ export class TableHUD {
     // slider must not be swapped out from under a drag
     const houseOn = !!(state.baccarat || state.blackjack);
     const pkKey = me && state.phase === PHASE.PLAYING && state.poker ? this._pokerKey(state, me)
-      : me && state.phase === PHASE.PLAYING && houseOn && me.seat != null ? this.house.key(state, me) : null;
+      : me && state.phase === PHASE.PLAYING && houseOn && me.seat != null ? this.house.key(state, me)
+      // while the dealer gives his directions, the bar (and the skip button)
+      // is rebuilt only when something on it changes, so no click is lost
+      : me && state.phase === PHASE.INTRO ? JSON.stringify(['intro', state.game, state.skip, me.seat, me.status, me.lean, !!me.card, me.peeked, me.revealed, this.awaiting])
+      : null;
     if (pkKey && pkKey === this._actionsKey && A.children.length) { this._renderPhase(); return; }
     this._actionsKey = pkKey;
     A.innerHTML = '';
@@ -610,6 +614,17 @@ export class TableHUD {
       if (seated) row(leanBtn(), btn('WAIT!', 'small danger', () => S.setReady(false), { title: 'Cancel your ready and stop the countdown' }));
       hint(seated ? 'No turning back soon.' : 'The doors are closing.');
     } else if (state.phase === PHASE.INTRO || state.phase === PHASE.PLAYING) {
+      // the dealer's directions: a majority of the table can skip them
+      const sk = state.phase === PHASE.INTRO ? state.skip : null;
+      if (sk && !sk.done) {
+        const label = `SKIP ${sk.votes}/${sk.needed}`;
+        if (sk.canVote) {
+          A.append(btn(label, 'skip-vote' + (sk.mine ? ' voted' : ''), () => S.skipDirections(!sk.mine), {
+            title: sk.mine ? 'You voted to skip. Click to take it back.' : `Skip the dealer's directions (${sk.needed} of the table must agree)`,
+            'data-skip': '1',
+          }));
+        } else A.append(h('div', { class: 'hint skip-tally' }, label));
+      }
       if (!seated) hint('You are watching from the rail.');
       else if (me.status === STATUS.ELIMINATED) hint('You have been settled. Watch, or leave.');
       else if (state.poker && state.phase === PHASE.PLAYING) this._pokerActions(state, me, { btn, row, hint, leanBtn });
@@ -714,7 +729,8 @@ export class TableHUD {
     this.raiseTo = clamp(this.raiseTo);
     const word = L.isBet ? 'BET' : 'RAISE TO';
 
-    const box = h('div', { class: 'poker-act' });
+    // your turn: the buttons' borders flash until you have moved
+    const box = h('div', { class: 'poker-act my-turn' });
     const callAll = L.canCall && L.callAmount >= L.stack;
     box.append(h('div', { class: 'pa-clock', 'data-clock': L.canCheck ? 'YOUR MOVE' : `${money(L.toCall)} TO CALL` }, 'YOUR MOVE'));
     if (L.canRaise) {

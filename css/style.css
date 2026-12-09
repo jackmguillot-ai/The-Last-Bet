@@ -539,3 +539,24 @@ body.over-card, body.over-card #screen { cursor: pointer; }
 .card-tag, .card-tag.big, .card-tag.empty, .card-tag.back,
 .plate .card-tag, .my-plate .my-cards .card-tag, .my-plate .my-cards .card-tag.big,
 .poker-bar .card-tag, .house-bar .card-tag { text-shadow: none !important; box-shadow: none !important; }
+
+/* ---- your turn: the move buttons' borders flash a brighter ember until you
+   have moved (about once a second: noticeable, not frantic) */
+.poker-act.my-turn { animation: turn-box 1.1s ease-in-out infinite; }
+.poker-act.my-turn .btn:not(:disabled) { animation: turn-flash 1.1s ease-in-out infinite; }
+@keyframes turn-flash {
+  0%, 100% { border-color: #6a1810; box-shadow: 0 0 0 1px #000; }
+  50% { border-color: #ffc070; box-shadow: 0 0 0 1px #000, 0 0 5px rgba(255, 170, 80, 0.85); }
+}
+@keyframes turn-box {
+  0%, 100% { border-color: #4a1410; }
+  50% { border-color: #d0602a; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .poker-act.my-turn, .poker-act.my-turn .btn:not(:disabled) { animation-duration: 2.4s; }
+}
+
+/* ---- skip the dealer's directions: a vote, with the tally on the button */
+.btn.skip-vote { font-size: 9px; letter-spacing: 1px; border-color: #7a4a20; color: #e8c890; }
+.btn.skip-vote.voted { background: linear-gradient(#5a3a12, #2a1806); border-color: #e0b04a; color: #fff0c8; }
+.hint.skip-tally { color: #c8a060; }

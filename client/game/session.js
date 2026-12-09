@@ -77,4 +77,6 @@ export class TableSession extends Emitter {
   // click carries an old turn and is ignored by the authority)
   poker(move, amount, turn) { this.act({ type: 'poker', move, amount, turn }); }
   nextHand() { this.act({ type: 'next' }); }
+  // vote to skip the dealer's directions (or take the vote back)
+  skipDirections(on = true) { this.act({ type: 'skip', on: !!on }); }
 }

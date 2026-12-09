@@ -325,7 +325,7 @@ export class HouseHUD {
       this._sentTimer = setTimeout(() => { if (this._sentTurn === seat.turnId) { this._sentTurn = null; this.hud.refreshActions(); } }, 2500);
       this.hud.refreshActions();
     };
-    const box = h('div', { class: 'poker-act house-act' });
+    const box = h('div', { class: 'poker-act house-act my-turn' });
     const which = seat.hands.length > 1 ? `HAND ${seat.active + 1} OF ${seat.hands.length} · ` : '';
     const tot = (hd.soft && hd.total < 21 ? 'SOFT ' : '') + hd.total;
     box.append(h('div', { class: 'pa-clock', 'data-clock': `${which}YOU HAVE ${tot}` }, `${which}YOU HAVE ${tot}`));

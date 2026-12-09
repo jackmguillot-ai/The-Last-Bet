@@ -63,6 +63,7 @@ export class TableEngine {
     this.destroyed = false;
     this.runToken = 0;
     this.speakingUntil = 0;
+    this.skipVote = null;
     this.fillTimer = null;
     this.revealWaiter = null;
     this._dirty = false;
@@ -175,6 +176,7 @@ export class TableEngine {
       pot: this.pot,
       game: this.gameId,
       countdownLeft: this.countdownEnd ? Math.max(0, this.countdownEnd - now) : 0,
+      skip: this.skipVote && this.phase === PHASE.INTRO ? this._skipTally(viewerId) : null,
       awaiting: this.awaiting ? { action: this.awaiting.action, left: Math.max(0, this.awaiting.deadline - now) } : null,
       chat: this.chat.slice(),
       poker: poker,
@@ -300,6 +302,7 @@ export class TableEngine {
     p.graceTimer = this._timer(() => { p.graceTimer = null; if (!p.connected) this.removePlayer(id, { forfeit: true }); }, this.graceMs);
     this._reassignHost();
     this._checkRevealDone();
+    this._checkSkip();
     if (this.night) this.night.onDisconnect(id);
   }
 
@@ -341,6 +344,7 @@ export class TableEngine {
     this._reassignHost();
     if (this.phase === PHASE.COUNTDOWN) this._abortToLobby();
     this._checkRevealDone();
+    this._checkSkip();
     if (this.autoFill && this.phase === PHASE.LOBBY && this.humans().length && !this.fillTimer) {
       this._scheduleFill(this.autoFill.interval);
     }
@@ -603,6 +607,7 @@ export class TableEngine {
       case 'baccarat':
       case 'blackjack': return this.night && this.night.kind === a.type ? this.night.act(id, a) : { error: null };
       case 'next': return this.night ? this.night.ready(id) : { error: null };
+      case 'skip': return this.voteSkip(id, a.on !== false);
       case 'start': return this.start(id);
       case 'add_bot': return this.addBot(id);
       case 'remove_bot': return this.removeBot(id, a.seat == null ? null : Number(a.seat));
@@ -642,6 +647,74 @@ export class TableEngine {
     return e;
   }
 
+  // ---------------------------------------------------------------- directions
+  // The intro, the night's programme and its rules. Every line can be cut
+  // short by a skip vote; once skipped, the rest are not spoken.
+  async _directions(entry, token) {
+    const sv = this.skipVote;
+    const speak = async (key, text, gesture) => {
+      if (sv.done) return;
+      const d = lineDuration(text);
+      this.speakingUntil = this.now() + d;
+      this._emit({ type: 'dealer', key, text, gesture, target: null, duration: d });
+      await this._skippableWait(d, token);
+    };
+    for (const line of LINES.intro) {
+      const stakes = this.seated().map((p) => p.stake);
+      const same = stakes.every((v) => v === stakes[0]);
+      await speak('intro', fillTemplate(line.text, { amount: same ? dollars(stakes[0] || TABLE.STARTING_BALANCE) : 'what you carried in' }), line.gesture);
+    }
+    if (!sv.done) this._emit({ type: 'program', games: [] });
+    const pick = (key) => this._pickLine(key, {});
+    const pr = pick('program'); if (pr) await speak('program', pr.text, pr.gesture);
+    const prog = { holdem: ['programHoldem', 'rulesHoldem'], baccarat: ['programBaccarat', 'rulesBaccarat'], blackjack: ['programBlackjack', 'rulesBlackjack'] }[entry.id] || ['programRitual', 'rules'];
+    const pg = pick(prog[0]); if (pg) await speak(prog[0], pg.text, pg.gesture);
+    for (const line of LINES[prog[1]]) await speak('rules', line.text, line.gesture);
+  }
+  // a wait that a successful skip vote ends at once
+  _skippableWait(ms, token) {
+    const sv = this.skipVote;
+    if (!sv || sv.done) return this._wait(0, token);
+    return new Promise((resolve, reject) => {
+      if (this.destroyed || token !== this.runToken) return reject(ABORT);
+      const h = this._timer(() => {
+        sv.wake = null;
+        if (this.destroyed || token !== this.runToken) reject(ABORT); else resolve();
+      }, ms);
+      sv.wake = () => { sv.wake = null; this._clear(h); if (this.destroyed || token !== this.runToken) reject(ABORT); else resolve(); };
+    });
+  }
+  // Who may vote: the people (not house players) in a chair and connected.
+  // A majority of them skips: 5 at the table need 3, 2 need 2, 1 needs 1.
+  _skipTally(viewerId = null) {
+    const sv = this.skipVote;
+    if (!sv) return null;
+    const voters = this.seated().filter((p) => !p.isBot && p.connected);
+    const ids = new Set(voters.map((p) => p.id));
+    const votes = [...sv.votes].filter((id) => ids.has(id)).length;
+    return { votes, needed: Math.floor(voters.length / 2) + 1, mine: viewerId != null && sv.votes.has(viewerId), canVote: ids.has(viewerId), done: sv.done };
+  }
+  _checkSkip() {
+    const sv = this.skipVote;
+    if (!sv || sv.done || this.phase !== PHASE.INTRO) return;
+    const t = this._skipTally();
+    if (t.votes > 0 && t.votes >= t.needed) {
+      sv.done = true;
+      this._emit({ type: 'skip_directions' });
+      if (sv.wake) sv.wake();
+    }
+    this._markDirty();
+  }
+  // press (on: true) or take back (on: false) your vote to skip
+  voteSkip(id, on = true) {
+    const sv = this.skipVote, p = this.getPlayer(id);
+    if (this.phase !== PHASE.INTRO || !sv || sv.done) return { error: 'The dealer is not giving directions.' };
+    if (!p || p.isBot || p.seat == null || !p.connected) return { error: 'Only the people at the table can vote.' };
+    if (on) sv.votes.add(id); else sv.votes.delete(id);
+    this._checkSkip();
+    return { error: null };
+  }
+
   // ---------------------------------------------------------------- game
   async _runGame(token) {
     const entry = getGame(this.gameId) || getGame('holdem');
@@ -672,25 +745,16 @@ export class TableEngine {
       this._emit({ type: 'phase', phase: this.phase });
       await this._wait(600, token);
 
-      for (const key of ['intro']) {
-        for (const line of LINES[key]) {
-          const stakes = this.seated().map((p) => p.stake);
-          const same = stakes.every((v) => v === stakes[0]);
-          const text = fillTemplate(line.text, { amount: same ? dollars(stakes[0] || TABLE.STARTING_BALANCE) : 'what you carried in' });
-          const d = lineDuration(text);
-          this._emit({ type: 'dealer', key, text, gesture: line.gesture, target: null, duration: d });
-          await this._wait(d, token);
-        }
+      // the dealer's directions: a majority of the people at the table can
+      // vote to skip them (skipVote; see voteSkip)
+      this.skipVote = { votes: new Set(), done: false, wake: null };
+      this._markDirty();
+      await this._directions(entry, token);
+      if (this.skipVote.done) {
+        const d = this._say('skipped', {});
+        await this._wait(Math.min(d, 1800), token);
       }
-      this._emit({ type: 'program', games: [] });
-      await this._sayWait('program', {}, null, token);
-      const prog = { holdem: ['programHoldem', 'rulesHoldem'], baccarat: ['programBaccarat', 'rulesBaccarat'], blackjack: ['programBlackjack', 'rulesBlackjack'] }[entry.id] || ['programRitual', 'rules'];
-      await this._sayWait(prog[0], {}, null, token);
-      for (const line of LINES[prog[1]]) {
-        const d = lineDuration(line.text);
-        this._emit({ type: 'dealer', key: 'rules', text: line.text, gesture: line.gesture, target: null, duration: d });
-        await this._wait(d, token);
-      }
+      this.skipVote = null;
 
       this.phase = PHASE.PLAYING;
       this._emit({ type: 'phase', phase: this.phase });

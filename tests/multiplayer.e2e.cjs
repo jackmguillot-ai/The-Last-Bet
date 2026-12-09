@@ -331,6 +331,15 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   await until(Q, () => window.__lastbet.session.state.players.every((p) => p.seat != null));
   await P.evaluate(() => window.__lastbet.session.setReady(true)); await Q.evaluate(() => window.__lastbet.session.setReady(true));
   ok(await until(Q, () => ['countdown', 'intro', 'playing'].includes(window.__lastbet.session.state.phase), null, 15000), 'public table starts automatically when all ready');
+  // the dealer's directions: both must vote to skip (2 at the table need 2)
+  ok(await until(P, () => { const s = window.__lastbet.session.state; return s.phase === 'intro' && s.skip; }, null, 60000), 'the directions begin');
+  const skipText = (pg) => pg.evaluate(() => { const b = document.querySelector('#hud-actions .btn.skip-vote'); return b ? b.textContent : null; });
+  ok(await until(P, () => !!document.querySelector('#hud-actions .btn.skip-vote'), null, 15000) && (await skipText(P)) === 'SKIP 0/2', 'skip button reads SKIP 0/2: ' + (await skipText(P)));
+  await P.evaluate(() => document.querySelector('#hud-actions .btn.skip-vote').click());
+  ok(await until(Q, () => { const b = document.querySelector('#hud-actions .btn.skip-vote'); return b && b.textContent === 'SKIP 1/2'; }, null, 15000), 'the other player sees SKIP 1/2: ' + (await skipText(Q)));
+  ok((await st(Q)).phase === 'intro', 'one of two is not a majority');
+  await Q.evaluate(() => document.querySelector('#hud-actions .btn.skip-vote').click());
+  ok(await until(P, () => window.__lastbet.session.state.phase === 'playing', null, 20000), 'both voted: the directions are skipped and play begins');
   await Q.screenshot({ path: SHOTS + '5_public_Q.png' });
 
   const errs = [...errorsOf.values()].flat();

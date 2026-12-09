@@ -614,6 +614,65 @@ await test('a house game can be started by one player alone; hold\'em still need
   assert.ok(t.e.start('a').ok);
 });
 
+// ============================================================== skip vote
+await test('directions: a majority of the people at the table skips them (5 need 3; house players do not vote)', async () => {
+  const t = table('blackjack');
+  begin(t, 'blackjack', ['a', 'b', 'c', 'd', 'e'], 2);
+  await until(t, () => t.e.phase === PHASE.INTRO && t.e.skipVote);
+  const tally = (id) => t.e.snapshotFor(id).skip;
+  assert.deepEqual([tally('a').votes, tally('a').needed, tally('a').canVote], [0, 3, true]);
+  const bot = t.e.players.find((p) => p.isBot);
+  assert.ok(t.e.handle(bot.id, { type: 'skip' }).error, 'a house player cannot vote');
+  assert.equal(t.e.handle('a', { type: 'skip' }).error, null);
+  assert.equal(t.e.handle('a', { type: 'skip' }).error, null, 'pressing twice is still one vote');
+  t.e.handle('b', { type: 'skip' });
+  assert.deepEqual([tally('c').votes, tally('c').needed, tally('a').mine, tally('c').mine], [2, 3, true, false], 'reads Skip 2/3');
+  t.e.handle('b', { type: 'skip', on: false });
+  assert.equal(tally('c').votes, 1, 'a vote can be taken back');
+  t.e.handle('b', { type: 'skip' });
+  const linesBefore = t.ofType('dealer').length;
+  await t.c.advance(200);
+  assert.equal(t.e.phase, PHASE.INTRO, 'two of five is not enough');
+  t.e.handle('c', { type: 'skip' });
+  assert.equal(t.ofType('skip_directions').length, 1);
+  assert.equal(tally('a').done, true, 'the tally says it is done (the button goes away)');
+  await until(t, () => t.e.phase === PHASE.PLAYING, 4000, 50);
+  assert.equal(t.e.phase, PHASE.PLAYING, 'the game starts within moments');
+  assert.equal(t.e.snapshotFor('a').skip, null);
+  const spoken = t.ofType('dealer').slice(linesBefore).map((x) => x.key);
+  assert.deepEqual(spoken.filter((k) => k === 'rules' || k === 'intro'), [], 'no more directions after the skip: ' + spoken);
+  assert.ok(spoken.includes('skipped'));
+});
+
+await test('directions: one person alone skips at once; a leaver lowers the bar; without a vote they run in full', async () => {
+  const solo = table('blackjack');
+  begin(solo, 'blackjack', ['a'], 3);
+  await until(solo, () => solo.e.phase === PHASE.INTRO && solo.e.skipVote);
+  assert.deepEqual([solo.e.snapshotFor('a').skip.votes, solo.e.snapshotFor('a').skip.needed], [0, 1]);
+  solo.e.handle('a', { type: 'skip' });
+  await until(solo, () => solo.e.phase === PHASE.PLAYING, 4000, 50);
+  assert.equal(solo.e.phase, PHASE.PLAYING);
+
+  const t = table('holdem');
+  begin(t, 'holdem', ['a', 'b', 'c']);
+  await until(t, () => t.e.phase === PHASE.INTRO && t.e.skipVote);
+  t.e.handle('a', { type: 'skip' });
+  assert.deepEqual([t.e.snapshotFor('a').skip.votes, t.e.snapshotFor('a').skip.needed], [1, 2]);
+  t.e.disconnect('c');
+  // 2 connected: still needs 2
+  assert.equal(t.e.snapshotFor('a').skip.needed, 2);
+  t.e.disconnect('b');
+  assert.equal(t.ofType('skip_directions').length, 1, 'a lone voter left is a majority');
+
+  const full = table('baccarat');
+  begin(full, 'baccarat', ['a', 'b']);
+  await until(full, () => full.e.phase === PHASE.PLAYING);
+  assert.equal(full.ofType('skip_directions').length, 0);
+  const keys = full.ofType('dealer').map((x) => x.key);
+  assert.ok(keys.filter((k) => k === 'intro').length === LINES.intro.length && keys.includes('rules') && !keys.includes('skipped'));
+  assert.ok(full.e.handle('a', { type: 'skip' }).error, 'nothing to skip once play has begun');
+});
+
 for (const [s, n, err] of results) console.log(`${s === 'ok' ? '✓' : '✗'} ${n}${err ? '\n   ' + (err.stack || err).toString().split('\n').slice(0, 4).join('\n   ') : ''}`);
 const failed = results.filter((r) => r[0] !== 'ok').length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
