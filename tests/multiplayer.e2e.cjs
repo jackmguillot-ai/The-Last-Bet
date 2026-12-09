@@ -242,7 +242,16 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
     const t = s.poker && s.poker.turn;
     if (!t) { await sleep(400); continue; }
     const P = pages.get(t.playerId);
-    if (!(await until(P, (tid) => !!document.querySelector('#hud-actions .poker-act') && window.__lastbet.session.state.poker.turn && window.__lastbet.session.state.poker.turn.turnId === tid, t.turnId, 8000))) { await sleep(300); continue; }
+    if (!(await until(P, (tid) => !!document.querySelector('#hud-actions .poker-act') && window.__lastbet.session.state.poker.turn && window.__lastbet.session.state.poker.turn.turnId === tid, t.turnId, 8000))) {
+      if (!t._logged) {
+        t._logged = true;
+        console.log(`    (no action bar on ${P._name} for turn ${t.turnId} (${s.poker.street}) within 8 s):`, await P.evaluate((tid) => {
+          const L = window.__lastbet, k = L.session.state.poker, h = L.hud;
+          return JSON.stringify({ bar: document.querySelector('#hud-actions').innerText.replace(/\s+/g, ' ').slice(0, 120), turn: k.turn && { id: k.turn.turnId, mine: k.turn.playerId === L.session.meId }, want: tid, sent: h._sentTurn, awaiting: h.awaiting, key: (h._actionsKey || '').slice(0, 160) });
+        }, t.turnId));
+      }
+      await sleep(300); continue;
+    }
     for (const [id, Q] of pages) if (id !== t.playerId && await Q.$('#hud-actions .poker-act')) barsOk = false;
     if (!outOfTurnTried) {
       outOfTurnTried = true;
