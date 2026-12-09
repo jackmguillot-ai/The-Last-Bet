@@ -627,6 +627,10 @@ await test('directions: a majority of the people at the table skips them (5 need
   assert.equal(t.e.handle('a', { type: 'skip' }).error, null, 'pressing twice is still one vote');
   t.e.handle('b', { type: 'skip' });
   assert.deepEqual([tally('c').votes, tally('c').needed, tally('a').mine, tally('c').mine], [2, 3, true, false], 'reads Skip 2/3');
+  // the online transport sends one snapshot to everyone (viewer null): who
+  // may vote and who has must be in it for each screen to draw its button
+  const pub = t.e.snapshotFor(null).skip;
+  assert.deepEqual([pub.votes, pub.needed, [...pub.voted].sort(), [...pub.voters].sort()], [2, 3, ['a', 'b'], ['a', 'b', 'c', 'd', 'e']]);
   t.e.handle('b', { type: 'skip', on: false });
   assert.equal(tally('c').votes, 1, 'a vote can be taken back');
   t.e.handle('b', { type: 'skip' });

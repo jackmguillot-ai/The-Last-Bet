@@ -618,9 +618,11 @@ export class TableHUD {
       const sk = state.phase === PHASE.INTRO ? state.skip : null;
       if (sk && !sk.done) {
         const label = `SKIP ${sk.votes}/${sk.needed}`;
-        if (sk.canVote) {
-          A.append(btn(label, 'skip-vote' + (sk.mine ? ' voted' : ''), () => S.skipDirections(!sk.mine), {
-            title: sk.mine ? 'You voted to skip. Click to take it back.' : `Skip the dealer's directions (${sk.needed} of the table must agree)`,
+        const canVote = sk.voters ? sk.voters.includes(me.id) : sk.canVote;
+        const mine = sk.voted ? sk.voted.includes(me.id) : sk.mine;
+        if (canVote) {
+          A.append(btn(label, 'skip-vote' + (mine ? ' voted' : ''), () => S.skipDirections(!mine), {
+            title: mine ? 'You voted to skip. Click to take it back.' : `Skip the dealer's directions (${sk.needed} of the table must agree)`,
             'data-skip': '1',
           }));
         } else A.append(h('div', { class: 'hint skip-tally' }, label));

@@ -691,8 +691,13 @@ export class TableEngine {
     if (!sv) return null;
     const voters = this.seated().filter((p) => !p.isBot && p.connected);
     const ids = new Set(voters.map((p) => p.id));
-    const votes = [...sv.votes].filter((id) => ids.has(id)).length;
-    return { votes, needed: Math.floor(voters.length / 2) + 1, mine: viewerId != null && sv.votes.has(viewerId), canVote: ids.has(viewerId), done: sv.done };
+    const voted = [...sv.votes].filter((id) => ids.has(id));
+    // who may vote and who has are public (one snapshot can serve every
+    // viewer: the online transport sends the same one to all), so each
+    // screen works out its own button from them; mine/canVote are this
+    // viewer's, where the snapshot is made per viewer
+    return { votes: voted.length, needed: Math.floor(voters.length / 2) + 1, voters: [...ids], voted,
+      mine: viewerId != null && sv.votes.has(viewerId), canVote: ids.has(viewerId), done: sv.done };
   }
   _checkSkip() {
     const sv = this.skipVote;
