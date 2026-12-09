@@ -114,9 +114,12 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   // software GL can stall a tab mid-click; a second click on a chair you
   // already hold does nothing, so it is safe to repeat
   if (!(await until(C, () => window.__lastbet.session.state.players.some((p) => p.seat === 3), null, 8000))) {
-    console.log('    (B\'s first click did not land; clicking again)');
-    await B.click('.plate.take[data-seat="3"]');
-    await until(C, () => window.__lastbet.session.state.players.some((p) => p.seat === 3));
+    // (it may have landed and only be slow to show: click again only if the
+    // open chair is still there to click)
+    const still = await B.$('.plate.take[data-seat="3"]');
+    console.log(still ? '    (B\'s first click did not land; clicking again)' : '    (B\'s click landed; the table is slow to show it)');
+    if (still) await still.click().catch(() => {});
+    await until(C, () => window.__lastbet.session.state.players.some((p) => p.seat === 3), null, 60000);
   }
   // C tries the same chair: refused by the host
   const takenBtn = await C.$('.plate.take[data-seat="3"]');
