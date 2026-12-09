@@ -2,11 +2,14 @@
 // Baccarat and blackjack are house-banked: everyone bets against the dealer
 // (`house: true`, a `night` class, one player is enough to begin). "High
 // Card", the opening ritual, can still be chosen at a private table.
-// Roulette and The Chamber are declared so the dealer can name them, but are
-// locked (and not offered in the menus) until later stages.
+// The Chamber is a revolver auctioned pull by pull: players against each
+// other, the house only loads and supervises (a `night` class, two to begin).
+// Roulette is declared so the dealer can name it, but is locked (and not
+// offered in the menus) until a later stage.
 import { highCard } from './highCard.js';
 import { BaccaratNight } from './baccaratTable.js';
 import { BlackjackNight } from './blackjackTable.js';
+import { ChamberNight } from './chamberTable.js';
 
 export const GAMES = [
   { id: 'holdem', name: 'Texas Hold\'em', short: 'POKER', subtitle: 'Two cards. Five on the felt. Many lies.', status: 'ready', impl: null, minSeats: 2 },
@@ -14,7 +17,7 @@ export const GAMES = [
   { id: 'blackjack', name: 'Blackjack', short: 'BLACKJACK', subtitle: 'Twenty-one. The house stands on seventeen.', status: 'ready', house: true, night: BlackjackNight, minSeats: 1 },
   { id: 'high-card', name: 'High Card', short: 'HIGH CARD', subtitle: 'The opening ritual', status: 'ready', impl: highCard, minSeats: 2 },
   { id: 'roulette', name: 'Roulette', subtitle: 'The wheel remembers.', status: 'locked' },
-  { id: 'chamber', name: 'The Chamber', subtitle: 'Six chambers. One truth.', status: 'locked' },
+  { id: 'chamber', name: 'The Chamber', short: 'THE CHAMBER', subtitle: 'Six chambers. One truth.', status: 'ready', night: ChamberNight, minSeats: 2, allowance: 2000 },
 ];
 
 export function getGame(id) {

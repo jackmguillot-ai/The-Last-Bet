@@ -305,6 +305,161 @@ export const LINES = {
     { text: 'The house stands on {total}.', gesture: 'tap' },
     { text: '{total}.', gesture: 'lean' },
   ],
+  // ---- THE CHAMBER
+  introChamber: [
+    { text: 'Welcome... to The Last Bet.', gesture: 'present' },
+    { text: 'Tonight the house lends each of you two thousand. Spend it. It was never yours.', gesture: 'tap' },
+    { text: 'Whatever you brought of your own is on the table too. Die, and it stays here.', gesture: 'lean' },
+  ],
+  programChamber: [
+    { text: 'Tonight... The Chamber. Six chambers. One truth. I do not play. I load, and I watch.', gesture: 'present' },
+  ],
+  rulesChamber: [
+    { text: 'Every pull of the trigger is sold. You bid under the cup. Nobody sees. Not even me.', gesture: 'tap' },
+    { text: 'The highest bid takes the gun. The lowest is exposed. Every bid feeds the pot.', gesture: 'point' },
+    { text: 'Aim it at anyone. Aim it at yourself, and live, and the pot pays you. The worse the odds, the more.', gesture: 'lean' },
+    { text: 'Three lives each. The first two... I give back. Not as they were.', gesture: 'tilt' },
+    { text: 'My services are for sale as well. Bribes. They are paid to me, and they are not cheap.', gesture: 'reach' },
+  ],
+  chCount: [
+    { text: '{live} live. {empty} empty.', gesture: 'tap' },
+    { text: '{live} live. {empty} empty. Count them yourselves.', gesture: 'present' },
+    { text: '{live} that bite. {empty} that do not.', gesture: 'tap' },
+  ],
+  chReload: [
+    { text: 'Nothing left in there worth fearing.', gesture: 'reach' },
+    { text: 'Nothing left in there worth fearing. Again, then.', gesture: 'tilt' },
+  ],
+  chReloadEmpty: [
+    { text: 'Six chambers. All spent. Again.', gesture: 'reach' },
+    { text: 'Empty. I will fix that.', gesture: 'tilt' },
+  ],
+  chFirstBids: [
+    { text: 'The first pull is for sale. Bids under the cups.', gesture: 'present' },
+    { text: 'Who wants the gun? Bid.', gesture: 'tap' },
+  ],
+  chBids: [
+    { text: 'Bids.', gesture: 'tap' },
+    { text: 'The next pull. Under the cups.', gesture: 'present' },
+    { text: 'Bid. Or be the one it points at.', gesture: 'lean' },
+    { text: 'Again. What is it worth to you?', gesture: 'tilt' },
+  ],
+  chHolder: [
+    { text: '{name} pays {amount} for the gun.', gesture: 'point' },
+    { text: 'The gun is {name}\'s. {amount}. Cheap, for a life.', gesture: 'point' },
+    { text: '{name}. {amount}. Take it.', gesture: 'present' },
+  ],
+  chHolderFree: [
+    { text: 'Nobody paid. The cards gave it to {name}.', gesture: 'point' },
+    { text: 'Not one dollar between you. {name} takes it anyway.', gesture: 'tilt' },
+  ],
+  chTieHigh: [
+    { text: '{amount}, and {amount}. The cards will settle it. Highest takes the gun.', gesture: 'reach' },
+    { text: 'A tie at the top. Cut.', gesture: 'reach' },
+  ],
+  chTieLow: [
+    { text: 'And at the bottom, a tie. Lowest card stands in the light.', gesture: 'reach' },
+    { text: 'Two cheap ones. Cut. The low card is exposed.', gesture: 'reach' },
+  ],
+  chExposed: [
+    { text: '{name} bid the least. Stand in the light, {name}.', gesture: 'point' },
+    { text: '{name} is exposed. If the gun hesitates, it finds you.', gesture: 'point' },
+    { text: 'The cheapest life at the table: {name}.', gesture: 'lean' },
+  ],
+  chAim: [
+    { text: 'Eight seconds, {name}. Choose.', gesture: 'tap' },
+    { text: 'Aim it, {name}.', gesture: 'present' },
+  ],
+  chAimOther: [
+    { text: '{name} looks at {target}.', gesture: 'tilt' },
+    { text: 'At {target}. Of course.', gesture: 'tilt' },
+    { text: '{target}. Look down the barrel.', gesture: 'point' },
+  ],
+  chAimSelf: [
+    { text: '{name} turns it around. Brave. Or greedy.', gesture: 'lean' },
+    { text: 'At yourself, {name}? The pot is listening.', gesture: 'tilt' },
+    { text: 'The temple. Good. Hold still.', gesture: 'lean' },
+  ],
+  chAimTimeout: [
+    { text: 'Too slow, {name}. The gun finds {target}.', gesture: 'point' },
+    { text: 'You hesitated. It goes to the exposed. {target}.', gesture: 'reach' },
+  ],
+  chClick: [
+    { text: 'Click. Breathe, {name}.', gesture: 'tilt' },
+    { text: 'Empty. {shooter} paid for air.', gesture: 'laugh' },
+    { text: 'Nothing. {name} lives. For now.', gesture: 'tap' },
+  ],
+  chClickSelf: [
+    { text: 'Click. {name} takes {amount} from the pot.', gesture: 'present' },
+    { text: 'Empty. The pot pays {name} {amount}.', gesture: 'present' },
+    { text: 'You lived, {name}. {amount}. You earned it.', gesture: 'point' },
+  ],
+  chClickSelfNothing: [
+    { text: 'Click. Safe odds pay nothing, {name}.', gesture: 'tilt' },
+  ],
+  chHit: [
+    { text: '{name}.', gesture: 'lean' },
+    { text: 'There it is.', gesture: 'tilt' },
+    { text: 'Down goes {name}.', gesture: 'lean' },
+  ],
+  chRevive: [
+    { text: 'Get up, {name}. You owe me another.', gesture: 'reach' },
+    { text: 'Not yet, {name}. Sit up.', gesture: 'point' },
+    { text: 'Back you come. Less of you, this time.', gesture: 'tilt' },
+  ],
+  chReviveLast: [
+    { text: 'Up, {name}. That was the last one I give back.', gesture: 'lean' },
+    { text: 'One left, {name}. Look at you.', gesture: 'tilt' },
+  ],
+  chDeath: [
+    { text: '{name} is finished. {shooter} saw to it.', gesture: 'lean' },
+    { text: 'The third one. Goodbye, {name}.', gesture: 'tilt' },
+    { text: 'Pull a sheet over {name}. Their money stays in the pot.', gesture: 'present' },
+  ],
+  chDeathSelf: [
+    { text: '{name} bet on themselves. And lost.', gesture: 'lean' },
+    { text: 'By their own hand. Goodbye, {name}.', gesture: 'tilt' },
+  ],
+  chVoid: [
+    { text: 'Nobody holds it. It goes back on the wheel.', gesture: 'reach' },
+  ],
+  chPeek: [
+    { text: 'A look, {name}? Just one. Lean in.', gesture: 'lean' },
+    { text: 'For you, {name}. Only you.', gesture: 'lean' },
+  ],
+  chWhisper: [
+    { text: 'Come closer, {name}...', gesture: 'lean' },
+    { text: 'A word in your ear, {name}.', gesture: 'lean' },
+  ],
+  chBribeTaken: [
+    { text: 'Noted.', gesture: 'tap' },
+    { text: 'The house accepts.', gesture: 'tilt' },
+    { text: 'Thank you. You will see.', gesture: 'tap' },
+  ],
+  chPocket: [
+    { text: 'One round... gone. Do not ask which. {name} paid me not to tell.', gesture: 'reach' },
+    { text: '{name} wanted one less. It is in my pocket now.', gesture: 'reach' },
+  ],
+  chRespin: [
+    { text: 'Spin it again, {name} says. Whatever you saw is gone.', gesture: 'reach' },
+    { text: 'Again it spins. Thank {name}.', gesture: 'reach' },
+  ],
+  chVeto: [
+    { text: 'Not that way. {name} paid. It looks at {target} now.', gesture: 'reach' },
+    { text: 'Vetoed, by {name}. {target}, it is yours.', gesture: 'point' },
+  ],
+  chSecond: [
+    { text: '{name} paid for a second chamber. Twice, then.', gesture: 'laugh' },
+    { text: 'Once more after this one. {name} insisted.', gesture: 'laugh' },
+  ],
+  chLastBet: [
+    { text: 'Two of you. Only two. This... is the last bet.', gesture: 'present' },
+    { text: '{name}. {other}. Everything left in the pot goes to whoever walks out. The last bet.', gesture: 'present' },
+  ],
+  chPaid: [
+    { text: 'The pot. All of it. {amount} to {name}.', gesture: 'present' },
+    { text: '{name} walks out with {amount} of other people\'s courage.', gesture: 'point' },
+  ],
 };
 
 export function fillTemplate(text, params = {}) {

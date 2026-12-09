@@ -10,7 +10,7 @@ import { PHASE, TABLE } from './constants.js';
 import { getGame } from './games/registry.js';
 
 // the games that have their own lobbies, in the order the menus show them
-export const LOBBY_GAMES = ['holdem', 'baccarat', 'blackjack'];
+export const LOBBY_GAMES = ['holdem', 'baccarat', 'blackjack', 'chamber'];
 
 const ready = (id) => { const g = getGame(id); return !!(g && g.status === 'ready'); };
 export const lobbyGame = (id) => (ready(id) ? id : 'holdem');

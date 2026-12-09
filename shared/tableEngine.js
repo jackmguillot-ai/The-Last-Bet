@@ -16,6 +16,7 @@ import { getGame, minSeatsFor } from './games/registry.js';
 import { pickBotIdentity, sanitizeProfile, cleanMoney } from './bots.js';
 import { HoldemNight } from './games/holdemTable.js';
 import { ABORT } from './abort.js';
+import { cleanBringIn } from './games/chamber.js';
 
 const inLobby = (phase) => phase === PHASE.LOBBY || phase === PHASE.ENDED;
 const dollars = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -187,6 +188,9 @@ export class TableEngine {
       // and baccarat's unturned cards are masked until they are turned)
       baccarat: kind === 'baccarat' ? ns : null,
       blackjack: kind === 'blackjack' ? ns : null,
+      // THE CHAMBER: public, plus `mine` (this viewer's sealed bid, PEEK and
+      // WHISPER) when the snapshot is made for one viewer
+      chamber: kind === 'chamber' ? ns : null,
       players: this.players.map((p) => this._playerSnap(p, viewerId, poker)),
     };
   }
@@ -201,6 +205,7 @@ export class TableEngine {
         balance: p.balance,
         bank: p.bank,
         stake: p.stake,
+        bringIn: p.bringIn || 0,
         status: p.status,
         isBot: p.isBot,
         ready: p.ready,
@@ -263,6 +268,7 @@ export class TableEngine {
       gamesPlayed: clean.gamesPlayed,
       bank: clean.money,
       stake: null,
+      bringIn: isBot ? Math.min(this.rng.pick([0, 0, 500, 1000]), Math.floor(clean.money / 500) * 500) : 0, // THE CHAMBER: own money brought in on top of the allowance
       balance: clean.money,
       status: s == null ? STATUS.STANDING : isBot ? STATUS.READY : STATUS.WAITING,
       ready: isBot,
@@ -302,7 +308,13 @@ export class TableEngine {
     this._emit({ type: 'presence', playerId: id, connected: false, username: p.username });
     if (p.seat != null) this._sayIfQuiet('dropped', { name: p.username }, p.seat);
     this._clear(p.graceTimer);
-    p.graceTimer = this._timer(() => { p.graceTimer = null; if (!p.connected) this.removePlayer(id, { forfeit: true }); }, this.graceMs);
+    p.graceTimer = this._timer(() => {
+      p.graceTimer = null;
+      if (p.connected) return;
+      // THE CHAMBER keeps the chair: they slump in it, out of the night
+      if (this.night && this.night.onGraceOver && this.night.onGraceOver(p)) return;
+      this.removePlayer(id, { forfeit: true });
+    }, this.graceMs);
     this._reassignHost();
     this._checkRevealDone();
     this._checkSkip();
@@ -541,6 +553,20 @@ export class TableEngine {
     return { ok: true };
   }
 
+  // THE CHAMBER: your own money, brought in on top of the house's allowance.
+  // Chosen in the lobby, before you are ready.
+  setBringIn(id, amount) {
+    const p = this.getPlayer(id);
+    if (!p || p.isBot) return { error: null };
+    if (!inLobby(this.phase)) return { error: 'Not now.' };
+    if (p.ready) return { error: 'You are ready. Stand down first.' };
+    const r = cleanBringIn(amount, p.bank);
+    if (r.error) return r;
+    p.bringIn = r.amount;
+    this._emit({ type: 'bring', playerId: id, amount: r.amount });
+    return { ok: true };
+  }
+
   start(byId) {
     if (this.phase !== PHASE.LOBBY) return { error: 'Not now.' };
     if (byId !== this.hostId) return { error: 'Only the host may begin.' };
@@ -599,7 +625,9 @@ export class TableEngine {
       case 'peek': return this.action(id, { type: 'peek' });
       case 'poker': return this.night && !this.night.kind ? this.night.act(id, a) : { error: null };
       case 'baccarat':
-      case 'blackjack': return this.night && this.night.kind === a.type ? this.night.act(id, a) : { error: null };
+      case 'blackjack':
+      case 'chamber': return this.night && this.night.kind === a.type ? this.night.act(id, a) : { error: null };
+      case 'bring': return this.setBringIn(id, a.amount);
       case 'next': return this.night ? this.night.ready(id) : { error: null };
       case 'skip': return this.voteSkip(id, a.on !== false);
       case 'start': return this.start(id);
@@ -653,7 +681,7 @@ export class TableEngine {
       this._emit({ type: 'dealer', key, text, gesture, target: null, duration: d });
       await this._skippableWait(d, token);
     };
-    for (const line of LINES.intro) {
+    for (const line of (entry.id === 'chamber' ? LINES.introChamber : LINES.intro)) {
       const stakes = this.seated().map((p) => p.stake);
       const same = stakes.every((v) => v === stakes[0]);
       await speak('intro', fillTemplate(line.text, { amount: same ? dollars(stakes[0] || TABLE.STARTING_BALANCE) : 'what you carried in' }), line.gesture);
@@ -661,7 +689,7 @@ export class TableEngine {
     if (!sv.done) this._emit({ type: 'program', games: [] });
     const pick = (key) => this._pickLine(key, {});
     const pr = pick('program'); if (pr) await speak('program', pr.text, pr.gesture);
-    const prog = { holdem: ['programHoldem', 'rulesHoldem'], baccarat: ['programBaccarat', 'rulesBaccarat'], blackjack: ['programBlackjack', 'rulesBlackjack'] }[entry.id] || ['programRitual', 'rules'];
+    const prog = { holdem: ['programHoldem', 'rulesHoldem'], baccarat: ['programBaccarat', 'rulesBaccarat'], blackjack: ['programBlackjack', 'rulesBlackjack'], chamber: ['programChamber', 'rulesChamber'] }[entry.id] || ['programRitual', 'rules'];
     const pg = pick(prog[0]); if (pg) await speak(prog[0], pg.text, pg.gesture);
     for (const line of LINES[prog[1]]) await speak('rules', line.text, line.gesture);
   }
@@ -772,7 +800,7 @@ export class TableEngine {
         if (this.night) this.night.carry = 0;
         this.pot = 0;
         // the survivor walks out with everything in front of them
-        winner.bank = cleanMoney(winner.balance);
+        winner.bank = cleanMoney(this.night && this.night.bankFor ? this.night.bankFor(winner) : winner.balance);
         winner.stake = null;
         winner.wins += 1;
         this._emit({ type: 'winner', playerId: winner.id, seat: winner.seat, username: winner.username, amount: winner.balance });
