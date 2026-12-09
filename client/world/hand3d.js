@@ -8,6 +8,7 @@
 // hit() says which of your cards is under the pointer, so a click on the
 // card on the felt does the obvious thing.
 import * as THREE from '../vendor/three/three.module.js';
+import { HandLife } from './handLife.js';
 
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -21,6 +22,8 @@ export class Hand3D {
     this.time = 0;
     this.emote = null; this.lean = 0;
     this.st = { L: {}, R: {} };
+    // your fingers travel between grips and live while free, like everyone's
+    this.hl = { L: new HandLife(7), R: new HandLife(13) };
   }
 
   update(dt, t, { seat = null, emote = null, lean = 0 } = {}) {
@@ -76,10 +79,15 @@ export class Hand3D {
     m.reach('L', pL, V(0.8, -1, -0.3).normalize());
     m.reach('R', pR, V(-0.8, -1, -0.3).normalize());
     if (e.spread > 0.05) { m.rot('handL', 0, 0, -e.spread * 1.2); m.rot('handR', 0, 0, e.spread * 1.2); }
-    m.fingers('L', [0.12, 0.15, 0.18, 0.2], 0.1, 0.3);
-    if (e.knock > 0.001) { curlR = [1.4, 1.5, 1.5, 1.4]; thumbR = 0.9; }
+    const dtc = Math.min(dt, 0.05);
+    const fl = this.hl.L.step(dtc, t, [0.12, 0.15, 0.18, 0.2], 0.1, 0.3, { idle: 1 });
+    m.fingers('L', fl.curl, fl.thumb, fl.spread);
+    const knocking = this.emote && this.emote.kind === 'knock';
+    if (knocking) { curlR = [1.4, 1.5, 1.5, 1.4]; thumbR = 0.9; }
     if (bjg) m.rot('handR', bjg.pitch, 0, bjg.roll);
-    m.fingers('R', curlR, thumbR, 0.2);
+    const busy = !!(act || bjg || knocking);
+    const fr = this.hl.R.step(dtc, t, curlR, thumbR, bjg ? 0.05 : 0.2, { idle: busy ? 0 : 1, k: busy ? 1.7 : 1 });
+    m.fingers('R', fr.curl, fr.thumb, fr.spread);
     // hands that shake a little when the money is all on one card
     if (act && act.kind === 'peek') {
       const tr = ease(act.w) * 0.012;

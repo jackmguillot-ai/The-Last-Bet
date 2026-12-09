@@ -485,14 +485,19 @@ export class TableHUD {
     const rows = seated.map((p) => {
       const L = this._line(state, p, me);
       const cards = L.cards.length ? h('span', { class: 'tc-cards' }, L.cards.map((x) => x.gap ? h('span', { class: 'tc-gap' }, '|') : x.back ? h('span', { class: 'card-tag back' }, ' ') : cardTag(x.c))) : h('span', { class: 'tc-cards' });
+      // two short lines per chair, kept in the top-left corner:
+      //   seat · name [GUN|EXPOSED] ........ money
+      //          lives / cards · HOUSE · what they are doing
       return h('div', { class: ['tc-row', ...L.cls].join(' '), 'data-player': p.id, 'data-seat': p.seat },
         h('span', { class: 'tc-seat' }, String(p.seat + 1)),
-        h('span', { class: 'tc-name' }, h('span', { class: 'tc-nm' }, p.username), p.isBot ? h('i', { class: 'tc-tag house' }, 'HOUSE') : null, L.pos ? h('i', { class: 'tc-tag' + (L.pos === 'GUN' ? ' gun' : '') }, L.pos) : null,
+        h('span', { class: 'tc-name', title: p.username }, h('span', { class: 'tc-nm' }, p.username), L.pos ? h('i', { class: 'tc-tag' + (L.pos === 'GUN' ? ' gun' : '') }, L.pos) : null,
           L.exposed ? h('i', { class: 'tc-tag exposed' }, 'EXPOSED') : null,
           L.timer ? h('span', { class: 'tc-timer', 'data-tid': L.timer.id, style: { animationDuration: `${Math.max(0.1, L.timer.left / 1000)}s` } }) : null),
         h('span', { class: 'tc-money' }, money(L.chips != null ? L.chips : p.balance)),
-        L.marks ? h('span', { class: 'tc-lives', title: 'lives' }, L.marks) : cards,
-        h('span', { class: 'tc-st' + (L.move ? ' mv-' + L.move : ''), title: L.st }, L.st || ' '));
+        h('span', { class: 'tc-sub' },
+          L.marks ? h('span', { class: 'tc-lives', title: 'lives' }, L.marks) : cards,
+          p.isBot ? h('i', { class: 'tc-tag house' }, 'HOUSE') : null,
+          h('span', { class: 'tc-st' + (L.move ? ' mv-' + L.move : ''), title: L.st }, L.st || '')));
     });
     const key = rows.map((n) => n.outerHTML.replace(/ style="[^"]*"/g, '')).join('');
     if (key === this._chartKey && this.chart.children.length === rows.length) return;

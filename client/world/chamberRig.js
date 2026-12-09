@@ -16,6 +16,7 @@
 import * as THREE from '../vendor/three/three.module.js';
 import { TABLE, SLOT_ANG, seatFrame } from './layout3d.js';
 import { GRIP_PT, MUZZLE, PALM, GRIP_Q } from './execution.js';
+import { HandLife, seedOf } from './handLife.js';
 
 const TT = TABLE.top;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -458,7 +459,14 @@ export class ChamberRig {
     const q0 = b.quaternion.clone();
     m.orientHand('R', X, Y, Z);
     if (blend < 1) b.quaternion.copy(q0.slerp(b.quaternion.clone(), blend));
-    m.fingers('R', curl, thumb, 0.08);
+    // the fingers travel (the index slides onto the trigger and off it,
+    // the thumb rides the hammer back, the squeeze), with a fine tremor
+    // that grows when the barrel is on their own head
+    const HG = (rec.hlGun ||= { R: new HandLife(seedOf(id, 'gR')), L: new HandLife(seedOf(id, 'gL')), at: -9 });
+    const fresh = t - HG.at > 0.3; HG.at = t;
+    const nerve = fp ? 0 : clamp(h.selfK * 0.7 + (h.phase === 'aim' || h.phase === 'cock' || h.phase === 'hush' ? 0.2 : 0), 0, 1);
+    const fR = HG.R.step(dt, t, curl, thumb, 0.08, { k: 2.6, snap: fresh, tension: nerve });
+    m.fingers('R', fR.curl, fR.thumb, fR.spread);
     // the gun goes where the hand is
     if (ch.gun.mode === 'holder') this._attach(m);
     // ---- the support hand: cupped under the butt, or on the rail
@@ -483,7 +491,8 @@ export class ChamberRig {
         m.orientHand('L', Xm, Ym, Zm);
         bl.quaternion.copy(ql.slerp(bl.quaternion.clone(), ease((support - 0.3) / 0.7)));
       }
-      m.fingers('L', lerpArr(REST_C, [1.1, 1.2, 1.25, 1.3], support), 0.6 * support, 0.05);
+      const fL = HG.L.step(dt, t, lerpArr(REST_C, [1.1, 1.2, 1.25, 1.3], support), 0.6 * support, 0.05, { k: 2, snap: fresh });
+      m.fingers('L', fL.curl, fL.thumb, fL.spread);
     } else if (h.selfK > 0.5 && h.style === 'temple' && h.phase !== 'put' && h.phase !== 'lift') {
       // the other hand grips the edge of the table
       const f = seatFrame(SLOT_ANG[key]);
@@ -492,7 +501,8 @@ export class ChamberRig {
       const Wl = V(...m.bind.handL).lerp(toM(rail), k);
       Wl.y += 0.02 * k;
       m.reach('L', Wl, V(0.8, -1, -0.3).normalize());
-      m.fingers('L', lerpArr(REST_C, CLAW, k), 0.8 * k, 0.1);
+      const fL = HG.L.step(dt, t, lerpArr(REST_C, CLAW, k), 0.8 * k, 0.1, { k: 2, snap: fresh, tension: nerve });
+      m.fingers('L', fL.curl, fL.thumb, fL.spread);
     }
   }
 

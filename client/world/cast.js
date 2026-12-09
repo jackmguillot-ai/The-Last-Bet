@@ -8,6 +8,7 @@
 // the camera sits in it).
 import * as THREE from '../vendor/three/three.module.js';
 import { CharacterModel } from './characterModel.js';
+import { HandLife, seedOf } from './handLife.js';
 import { geometryFrom, sculptMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
 import { TABLE, SLOT_ANG, DEALER_Z, seatFrame, tableSurfaceY } from './layout3d.js';
@@ -27,6 +28,7 @@ const DEALER_SCALE = 1.1, DEALER_LIFT = 0.17;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const seg = (x, a, b) => clamp((x - a) / (b - a), 0, 1);
 const _v = V(), _w = V();
 
 // spring a vector toward a target (k stiffness, d damping)
@@ -154,7 +156,7 @@ export class Cast {
     return null;
   }
 
-  // a lit cigarette pinched in the left hand
+  // a lit cigarette held between the first two fingers of the left hand
   _cigarette(m) {
     const g = new THREE.Group();
     const paper = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0038, 0.06, 8), new THREE.MeshStandardMaterial({ color: 0xe8e0d0, roughness: 0.8 }));
@@ -163,13 +165,61 @@ export class Cast {
     filter.rotation.x = Math.PI / 2; filter.position.z = -0.016;
     const ember = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 8, 6), glow(4, 0.8, 0.2));
     ember.position.z = 0.051; ember.scale.z = 0.6;
-    g.add(paper, filter, ember);
+    const butt = new THREE.Object3D(); butt.position.z = -0.024;   // the end that goes to the lips
+    g.add(paper, filter, ember, butt);
     const bone = m.bones.find((b) => b.name === 'index2L');
     bone.add(g);
-    // lay it across between index and middle
+    // laid across between index and middle, the butt on the palm side
     g.position.set(-0.008, -0.004, 0.0);
     g.rotation.set(0, -1.2, 0.1);
-    return { g, ember, nextDrag: 4 + Math.random() * 8, drag: -1 };
+    return { g, ember, butt, base: g.rotation.clone(), nextDrag: 4 + Math.random() * 8, drag: -1, nextFlick: 2 + Math.random() * 5, flick: -1, tap: 0, exhale: 0 };
+  }
+
+  // the lips, in model space (x: toward the left corner; z: out in front of them)
+  _mouth(m, x = 0, z = 0) {
+    return V(x, 0.027, 0.106 + z).applyQuaternion(m.modelQuat('head')).add(m.modelPos('head'));
+  }
+
+  // Turn and move the smoking hand so the butt is at the corner of the
+  // mouth and the cigarette points out and down past the cheek, weighted by
+  // how far into the lift it is. Measured, not guessed: the cigarette's
+  // real ends are read back and the wrist corrected a few times.
+  _cigToLips(m, c, P, k, dt) {
+    const hb = m.bones.find((b) => b.name === 'handL');
+    const pole = V(0.7, -1, -0.4).normalize();
+    // relative to the face: wherever the head is turned, out past the left cheek
+    const hq = m.modelQuat('head');
+    const want = V(0.45, -0.3, 1).normalize().applyQuaternion(hq);
+    const I = new THREE.Quaternion();
+    for (let i = 0; i < 4; i++) {
+      const butt = this._toModel(m, c.butt.getWorldPosition(V()));
+      const tip = this._toModel(m, c.ember.getWorldPosition(V()));
+      const axis = tip.sub(butt).normalize();
+      const R = new THREE.Quaternion().setFromUnitVectors(axis, want);
+      const kr = ease(Math.min(1, k * 2.2));   // the wrist turns early, before the hand is near the face
+      R.slerp(I, 1 - kr);
+      const Qp = m.modelQuat(hb.parent.name).normalize();
+      hb.quaternion.premultiply(Qp.clone().invert().multiply(R).multiply(Qp)).normalize();
+      // then roll about the cigarette: the wrist below it, the fingers
+      // rising past the cheek and out to the side, clear of the face
+      const ax = want.clone();
+      const fd = m.modelPos('middle1L').sub(m.modelPos('handL'));
+      const up = V(0.55, 1, -0.15).applyQuaternion(hq);
+      fd.addScaledVector(ax, -fd.dot(ax)); up.addScaledVector(ax, -up.dot(ax));
+      if (fd.lengthSq() > 1e-8) {
+        fd.normalize(); up.normalize();
+        const ang = Math.atan2(fd.clone().cross(up).dot(ax), fd.dot(up)) * kr;
+        const R2 = new THREE.Quaternion().setFromAxisAngle(ax, ang);
+        const Qp2 = m.modelQuat(hb.parent.name).normalize();
+        hb.quaternion.premultiply(Qp2.clone().invert().multiply(R2).multiply(Qp2)).normalize();
+      }
+      const mouth = this._mouth(m, 0.018);
+      const b2 = this._toModel(m, c.butt.getWorldPosition(V()));
+      const q = hb.quaternion.clone();
+      P.addScaledVector(mouth.sub(b2), ease(k));
+      m.reach('L', P, pole);
+      hb.quaternion.copy(q);
+    }
   }
 
   // ------------------------------------------------------------------ frame
@@ -322,35 +372,92 @@ export class Cast {
       const h = this.cardHand(m, act, tR);
       tR = h.target; curlR = h.curl; thumbR = h.thumb;
     }
-    // smokers bring it to their lips now and then
+    // smokers: the cigarette rides between the first two fingers; now and
+    // then it goes to the lips for a draw (the hand turns, the filter meets
+    // the mouth, the ember flares, the chest fills), the smoke comes out
+    // after; between draws the thumb taps the ash off
+    let cigLift = 0, cigDraw = 0;
     if (rec.cig) {
       const c = rec.cig;
-      c.nextDrag -= dt;
-      if (c.drag < 0 && c.nextDrag <= 0) c.drag = 0;
+      c.nextDrag -= dt; c.nextFlick -= dt;
+      if (c.drag < 0 && c.flick < 0 && c.nextDrag <= 0 && !fear) c.drag = 0;
+      if (c.drag < 0 && c.flick < 0 && c.nextFlick <= 0) c.flick = 0;
+      let ember = 3 + Math.sin(t * 2 + ph) * 0.8;
       if (c.drag >= 0) {
         c.drag += dt;
-        const k = Math.sin(Math.min(1, c.drag / 3) * Math.PI);
-        const mouth = m.modelPos('head').add(V(0.03, -0.07, 0.11));
-        tL.lerp(mouth, ease(Math.min(1, k * 1.4)));
-        c.ember.material.color.setRGB(4 + k * 6, 0.8 + k * 1.2, 0.2);
-        if (c.drag > 3) { c.drag = -1; c.nextDrag = 7 + Math.random() * 10; }
-      } else c.ember.material.color.setRGB(3 + Math.sin(t * 2 + ph) * 0.8, 0.7, 0.2);
-      curlL = [0.25, 0.3, 0.9, 1.0]; thumbL = 0.4;
+        const d = c.drag;
+        cigLift = ease(seg(d, 0, 0.95)) * (1 - ease(seg(d, 2.15, 3.3)));
+        cigDraw = Math.sin(seg(d, 0.95, 2.0) * Math.PI);
+        ember += cigDraw * 7;
+        if (d > 2.05 && d < 2.1 + dt) c.exhale = 1.7;
+        if (d > 3.4) { c.drag = -1; c.nextDrag = 8 + Math.random() * 11; c.nextFlick = 2.5 + Math.random() * 3; }
+        // the wrist sits out from the mouth and a little below it
+        tL.lerp(this._mouth(m, 0.02).add(V(0.06, -0.06, 0.05)), cigLift);
+      } else if (c.flick >= 0) {
+        // the hand comes up off the felt a little, the thumb taps the filter
+        c.flick += dt;
+        const k = seg(c.flick, 0, 1.1);
+        const env = Math.sin(k * Math.PI);
+        tL.y += 0.03 * env; tL.z += 0.02 * env;
+        const tap = Math.max(0, Math.sin(seg(c.flick, 0.25, 0.85) * Math.PI * 6));
+        c.tap = tap * env;
+        c.g.rotation.x = c.base.x - tap * 0.12 * env;
+        if (c.flick > 1.1) { c.flick = -1; c.tap = 0; c.g.rotation.x = c.base.x; c.nextFlick = 6 + Math.random() * 9; }
+      }
+      c.ember.material.color.setRGB(ember, 0.7 + (ember - 3) * 0.18, 0.2);
+      // the V grip: index and middle long, ring and pinky tucked; they open a little at the lips
+      curlL = [0.18, 0.26, 1.05, 1.25].map((v, i) => v + ([-0.07, -0.09, -0.2, -0.2][i]) * cigLift);
+      thumbL = 0.32 - 0.15 * cigLift + (c.tap || 0) * 0.75;
     }
     if (fear) {
       // hands come up off the felt a little, shaking
       const sh = (k) => (Math.sin(t * 37 + k) + Math.sin(t * 23 + k * 2)) * 0.004 * fear;
       tL.add(V(sh(1), 0.035 * fear + sh(2), -0.06 * fear)); tR.add(V(sh(3), 0.035 * fear + sh(4), -0.06 * fear));
-      curlL = curlR = [0.5, 0.6, 0.7, 0.8].map((c) => c * fear + 0.15 * (1 - fear));
+      curlR = [0.5, 0.6, 0.7, 0.8].map((c) => c * fear + 0.15 * (1 - fear));
+      if (!rec.cig) curlL = curlR;
+    }
+    if (cigDraw > 0.01) {
+      m.rot('chest', -0.035 * cigDraw, 0, 0);
+      m.rot('clavL', 0, 0, 0.03 * cigDraw); m.rot('clavR', 0, 0, -0.03 * cigDraw);
+      m.lids(clamp(blink + 0.4 * cigDraw, 0, 1), clamp(blink + 0.4 * cigDraw, 0, 1));
+      m.jaw(0.02);
+    }
+    if (rec.cig && rec.cig.exhale > 0) {
+      // the smoke comes out: the head lifts a little, the mouth parts
+      const c = rec.cig;
+      c.exhale -= dt;
+      const e = Math.sin(clamp(c.exhale / 1.7, 0, 1) * Math.PI);
+      m.rot('head', -0.12 * e, 0, 0);
+      m.jaw(0.07 * e + 0.01);
+      if (pres > 0.8 && Math.random() < dt * 14 * e) {
+        const mp = m.root.localToWorld(this._mouth(m, 0, 0.025 + Math.random() * 0.03));
+        this.smoke.emit(mp, 0.35);
+      }
     }
     st.L ||= {}; st.R ||= {};
-    const pL = springV(st.L, tL, dt, 160, 22), pR = (act && act.w > 0.98) || (bjg && bjg.w > 0.9) ? pinV(st.R, tR, dt) : springV(st.R, tR, dt, 160, 22);
+    const pL = cigLift > 0.01 ? pinV(st.L, tL, dt) : springV(st.L, tL, dt, 160, 22), pR = (act && act.w > 0.98) || (bjg && bjg.w > 0.9) ? pinV(st.R, tR, dt) : springV(st.R, tR, dt, 160, 22);
     m.reach('L', pL, V(0.7, -1, -0.4).normalize());
     m.reach('R', pR, V(-0.7, -1, -0.4).normalize());
     if (spread > 0.05) { m.rot('handL', 0, 0, -spread * 1.2); m.rot('handR', 0, 0, spread * 1.2); }
-    m.fingers('L', curlL, thumbL, 0.2);
+    // the fingers travel to every pose (springs), and live while free
+    const HL = (rec.hl ||= { L: new HandLife(seedOf(rec.pid || rec.key, 'L')), R: new HandLife(seedOf(rec.pid || rec.key, 'R')) });
+    const nervy = Math.max(fear, this.chamber && this.chamber.on ? 0.3 : 0);
+    const busyR = !!(act || bjg || o.knock || o.tap);
+    const fl = HL.L.step(dt, t, curlL, thumbL, rec.cig ? 0.25 : 0.2, { idle: rec.cig ? 0 : 1 - fear, tension: nervy, snap: pres < 0.05 });
+    m.fingers('L', fl.curl, fl.thumb, fl.spread);
     if (bjg) m.rot('handR', bjg.pitch, 0, bjg.roll);
-    m.fingers('R', curlR, thumbR, 0.2);
+    const fr = HL.R.step(dt, t, curlR, thumbR, bjg ? 0.05 : 0.2, { idle: busyR ? 0 : 1 - fear, tension: nervy, snap: pres < 0.05, k: busyR ? 1.7 : 1 });
+    m.fingers('R', fr.curl, fr.thumb, fr.spread);
+    // a free hand's habit moves the wrist a little too
+    for (const [side, f] of [['L', fl], ['R', fr]]) {
+      const fd = f.fidget;
+      if (!fd || !fd.env) continue;
+      const w = fd.kind === 'tap' ? -0.12 : fd.kind === 'stretch' ? -0.18 : fd.kind === 'clench' ? 0.1 : 0;
+      if (w) m.rot('hand' + side, w * fd.env, 0, 0);
+    }
+    // the draw: the hand turned so the filter is at the lips and the
+    // cigarette points out past the cheek
+    if (rec.cig && cigLift > 0.01) this._cigToLips(m, rec.cig, pL.clone(), cigLift, dt);
     // smoke from the cigarette tip
     if (rec.cig && pres > 0.8) {
       rec.cig.ember.getWorldPosition(_w);
@@ -557,7 +664,7 @@ export class Cast {
       const flick = Math.sin(Math.min(1, deal.k * 2.2) * Math.PI);
       R = V(-0.08 + out.x * 0.22, tableY + 0.1 + flick * 0.04, rimZ + 0.22 + Math.max(0, out.z) * 0.12);
       L = V(0.12, tableY + 0.08, rimZ + 0.16);
-      poseR = 'flat'; poseL = 'hold';
+      poseR = 'deal'; poseL = 'hold';
       lean += 0.15;
     }
     // the revolver: he turns from the hips to whoever he is about to shoot
@@ -607,15 +714,35 @@ export class Cast {
     }
     m.reach('L', pLx, V(0.8, -1, -0.5).normalize());
     m.reach('R', pR, V(-0.8, -1, -0.5).normalize());
+    // the fingers: a target per pose, reached through the joint springs
+    // (so a grip closes and opens, never jumps), alive while he idles
+    D.hl ||= { L: new HandLife(seedOf('dealer', 'L')), R: new HandLife(seedOf('dealer', 'R')) };
+    const fp = {};
+    for (const [side, pose] of [['L', poseL], ['R', poseR]]) {
+      let c = [0.12, 0.15, 0.18, 0.2], th = 0.05, sp = 0.3, idle = 0, k = 1;
+      if (pose === 'ch') { const A = chp[side]; c = A.curl; th = A.thumb ?? 0.2; sp = A.spread ?? 0.15; k = 3; }
+      else if (pose === 'gun') { c = arm ? arm.curl : [0.3, 0.4, 0.5, 0.6]; th = arm ? arm.thumb : 0.2; sp = arm ? arm.spread : 0.1; k = 3; }
+      else if (pose === 'point') { c = [0, 1.5, 1.6, 1.6]; th = 0.7; sp = 0; k = 1.3; }
+      else if (pose === 'open') { c = [0.05, 0.05, 0.08, 0.1]; th = -0.1; sp = 1; idle = 0.3; }
+      else if (pose === 'hold') {
+        // the deck in the palm, the thumb pushing the top card over for the other hand
+        c = [0.55, 0.6, 0.7, 0.8]; th = 0.5 + (deal ? Math.sin(Math.min(1, deal.k * 2.2) * Math.PI) * 0.35 : 0); sp = 0.2; k = 1.5;
+      } else if (pose === 'rest') { c = [0.35, 0.42, 0.5, 0.58]; th = 0.2; sp = 0.2; idle = 1; }
+      else if (pose === 'drum') { c = [0, 1, 2, 3].map((i) => 0.1 + Math.max(0, Math.sin(t * 12 - i * 0.8)) * 0.5); th = 0.1; sp = 0.25; k = 2.4; }
+      else if (pose === 'deal') {
+        // finger and thumb close on the card, then spring open as it flies
+        const kk = deal ? deal.k : 1;
+        const rel = kk > 0.42 ? Math.min(1, (kk - 0.42) / 0.12) : 0;
+        c = [0.55 - 0.5 * rel, 0.45 - 0.35 * rel, 0.6 - 0.4 * rel, 0.7 - 0.45 * rel]; th = 0.85 - 0.7 * rel; sp = 0.1 + 0.3 * rel; k = 1.8;
+      } else idle = 0.5;
+      fp[side] = D.hl[side].step(dt, t, c, th, sp, { idle, k, tension: (a.eyeGlow || 0) * 0.3 });
+    }
     const handPose = (side, pose) => {
-      if (pose === 'ch') { const A = chp[side]; m.fingers(side, A.curl, A.thumb ?? 0.2, A.spread ?? 0.15); if (A.pinch && A.pinchK !== 0) m.thumbTo(side, 0.008); }
-      else if (pose === 'gun') m.fingers(side, arm ? arm.curl : [0.3, 0.4, 0.5, 0.6], arm ? arm.thumb : 0.2, arm ? arm.spread : 0.1);
-      else if (pose === 'point') m.fingers(side, [0, 1.5, 1.6, 1.6], 0.7, 0);
-      else if (pose === 'open') { m.fingers(side, [0.05, 0.05, 0.08, 0.1], -0.1, 1); m.rot('hand' + side, 0, 0, side === 'L' ? -0.9 : 0.9); }
-      else if (pose === 'hold') { m.fingers(side, [0.55, 0.6, 0.7, 0.8], 0.5, 0.2); m.rot('hand' + side, 0, 0, side === 'L' ? -0.6 : 0.6); }
-      else if (pose === 'rest') m.fingers(side, [0.35, 0.42, 0.5, 0.58], 0.2, 0.2);
-      else if (pose === 'drum') m.fingers(side, [0, 1, 2, 3].map((i) => 0.1 + Math.max(0, Math.sin(t * 12 - i * 0.8)) * 0.5), 0.1, 0.25);
-      else m.fingers(side, [0.12, 0.15, 0.18, 0.2], 0.05, 0.3);
+      const f = fp[side];
+      m.fingers(side, f.curl, f.thumb, f.spread);
+      if (pose === 'ch') { const A = chp[side]; if (A.pinch && A.pinchK !== 0) m.thumbTo(side, 0.008); }
+      else if (pose === 'open') m.rot('hand' + side, 0, 0, side === 'L' ? -0.9 : 0.9);
+      else if (pose === 'hold') m.rot('hand' + side, 0, 0, side === 'L' ? -0.6 : 0.6);
     };
     // a hand that is down on the table lies flat on it, fingers forward,
     // rather than following the forearm's angle into the felt

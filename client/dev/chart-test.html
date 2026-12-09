@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>chart test</title>
+<link rel="stylesheet" href="../../css/style.css">
+<style>body{margin:0;background:#301010} #ui-root{transform:scale(2)}</style></head>
+<body><div id="ui-root"><section id="hud" class="screen">
+<div class="hud-left"><div class="hud-top-left"><div id="hud-table">THE CHAMBER 1 · PRIVATE · XZDH</div><div id="hud-phase">Pull 1 · Pot $1,000</div></div>
+<div id="table-chart" class="table-chart"></div></div>
+<div class="house-bar chamber-bar" style="position:absolute;left:180px;top:4px;width:120px;height:40px;border:1px solid red"></div>
+</section></div>
+<script type="module">
+// a dev page: the chart's real markup with long names and every kind of line
+const rows = [
+  ['1','Drifter Ninety-Nine','$12,000','●●●','BID $150', 'exposed', 'turn'],
+  ['2','August Ruin','$2,850','●●○','HOUSE','gun'],
+  ['3','Bram','$2,750','●○○','→ MOTHER KELLY'],
+  ['4','Mother Kelly','$1,950','●●●','THINKING...'],
+  ['5','Old Marlowe','$980','<cards>','BB $20'],
+  ['6','Silas Crane','$25,000','●●●','DEAD','x'],
+];
+const c = document.getElementById('table-chart');
+c.innerHTML = rows.map(([s,n,m,l,st,tag,turn]) => `<div class="tc-row ${turn||''}"><span class="tc-seat">${s}</span><span class="tc-name"><span class="tc-nm">${n}</span>${tag==='gun'?'<i class="tc-tag gun">GUN</i>':''}${tag==='exposed'?'<i class="tc-tag exposed">EXPOSED</i>':''}</span><span class="tc-money">${m}</span><span class="tc-sub">${l==='<cards>'?'<span class="tc-cards"><span class="card-tag back"> </span><span class="card-tag back"> </span></span>':'<span class="tc-lives">'+l+'</span>'}${st==='HOUSE'?'<i class="tc-tag house">HOUSE</i><span class="tc-st">BID $50</span>':'<span class="tc-st">'+st+'</span>'}</span></div>`).join('');
+window.measure = () => { const r = (e) => e.getBoundingClientRect(); return { chart: r(c), rows: [...c.children].map((x) => Math.round(r(x).height)), sub: [...c.querySelectorAll('.tc-sub')].map((x) => Math.round(r(x).height)), name: [...c.querySelectorAll('.tc-name')].map((x) => Math.round(r(x).height)) }; };
+</script></body></html>
