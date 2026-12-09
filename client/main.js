@@ -39,6 +39,7 @@ const MENU_LINES = {
   play: [{ text: 'Good. Your chair is warm.', gesture: 'point' }, { text: 'Then let us begin.', gesture: 'present' }],
   choose: [{ text: 'Cards against each other... or against me?', gesture: 'tilt' }, { text: 'Choose your game. They all end the same.', gesture: 'present' }],
   private: [{ text: 'A private table. Bring friends. Or don\'t.', gesture: 'tilt' }],
+  lobbies: [{ text: 'Every table in the house. Pick your company.', gesture: 'present' }, { text: 'Some are mid-night. You may watch... until a chair frees up.', gesture: 'tilt' }],
   character: [{ text: 'Show me who you are tonight.', gesture: 'lean' }],
   stats: [{ text: 'The ledger remembers everything.', gesture: 'tap' }],
   leaderboard: [{ text: 'Everyone here, by what they carry. Richest first.', gesture: 'present' }, { text: 'Money keeps. People... less so.', gesture: 'tilt' }],
@@ -127,6 +128,8 @@ async function boot() {
     onPrivateCreate: (seats, game) => enterTable(() => session.createPrivate(seats, game)),
     onPlay: (game) => playGame(game),
     onPrivateJoin: (code) => enterTable(() => session.joinPrivate(code)),
+    onLobbyJoin: (id) => enterTable(() => session.joinTable(id)),
+    onLobbyCreate: (game) => { lastGame = game; return enterTable(() => session.createTable(game)); },
     getStatus: () => (session.active ? (session.me ? (STATUS_TEXT[session.me.status] || 'Seated') : 'Seated') : 'In the lobby, dry for now'),
   });
   const STATUS_TEXT = { standing: 'Standing, choosing a chair', waiting: 'Seated, waiting', ready: 'Seated, ready', playing: 'Alive', eliminated: 'Settled', winner: 'Survivor' };
@@ -206,6 +209,7 @@ async function boot() {
   });
   players.on('money', (m) => { refreshPlayer(); publishMoney(); network.submitRichest(m); });
   network.on('leaderboard', (lb) => { panels.refreshLeaderboard(lb); hud.setRank(lb); });
+  network.on('lobbies', () => panels.refreshLobbies());
 
   // ---------------------------------------------------------------- transitions
   function fadeTo(target, seconds) {
@@ -257,6 +261,7 @@ async function boot() {
       if (back && network.online && app.mode === 'menu') {
         ui.toast('Back to your table...', 2500);
         if (back.kind === 'code' && back.code) enterTable(() => session.joinPrivate(back.code));
+        else if (back.kind === 'table' && back.id) enterTable(() => session.joinTable(back.id));
         else enterTable(() => session.quickPlay(back.game));
       } else rejoin.clear();
     });
@@ -350,8 +355,6 @@ async function boot() {
     if (app.mode !== 'menu' || app.transitioning) return;
     panels.close();
     dealer.say(pick(MENU_LINES.play));
-    const room = network.caps.room;
-    if (room && network.mode === 'arka') ui.toast(`Joining the table in Arka room ${room.isPublic ? '(public)' : room.code}. If a night is already set, you play its game.`, 4000);
     lastGame = game;
     return enterTable(() => session.quickPlay(game));
   }
@@ -366,7 +369,8 @@ async function boot() {
     app.mode = 'table';
     room.setMode('table');
     seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
-    items.onClear();
+    items.reset();
+    room.house.sync(null);
     join();
     await new Promise((r) => setTimeout(r, 250));
     await lightsOn();
@@ -388,7 +392,8 @@ async function boot() {
     dealer.clear();
     audio.setTension(0);
     seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
-    items.onClear();
+    items.reset();
+    room.house.sync(null);
     app.mode = 'menu';
     room.setMode('menu');
     menu.show();
@@ -398,13 +403,19 @@ async function boot() {
 
   // ---------------------------------------------------------------- session → world
   session.on('joined', (info) => {
-    if (network.online) rejoin.set(info.isPrivate && network.mode === 'server' ? { kind: 'code', code: info.code } : { kind: 'quick', game: lastGame });
+    if (network.online) rejoin.set(info.isPrivate && network.mode === 'server' ? { kind: 'code', code: info.code } : { kind: 'table', id: info.tableId, game: info.game || lastGame });
     if (info.isPrivate && info.code && info.code !== 'SOLO' && info.code !== 'LOCAL') ui.toast(`Table code: ${info.code} — share it with those you trust.`, 5000);
   });
   session.on('left', () => publishMoney());
   session.on('error', (msg) => {
     ui.toast(msg);
-    if (app.mode === 'table' && !session.active) leaveTable();
+    // a join that failed (the table closed, the room is full): back to the
+    // menu, once the walk to the table has finished
+    const back = () => {
+      if (app.mode !== 'table' || session.active) return;
+      if (app.transitioning) setTimeout(back, 200); else leaveTable();
+    };
+    back();
   });
   session.on('state', (state) => {
     // the night is over and the table reset: leave the cameras, come back to the room

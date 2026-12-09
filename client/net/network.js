@@ -14,13 +14,14 @@ import { TableEngine } from '../../shared/tableEngine.js';
 import { createRng, makeId } from '../../shared/rng.js';
 import { ArkaTransport } from './arkaTransport.js';
 import { cleanMoney } from '../../shared/bots.js';
+import { nextTableName, lobbyGame } from '../../shared/lobbies.js';
 
 // ---------------------------------------------------------------- local
 export class LocalTransport extends Emitter {
   constructor() {
     super();
     this.kind = 'offline';
-    this.caps = { kind: 'offline', inGameRooms: true, room: null, invite: false, platformNames: false };
+    this.caps = { kind: 'offline', inGameRooms: true, room: null, invite: false, platformNames: false, lobbies: false, newTables: true };
     this.rng = createRng();
     this.playerId = makeId(this.rng, 10);
     this.profile = {};
@@ -46,6 +47,7 @@ export class LocalTransport extends Emitter {
       seats,
       gameId: game,
       code: isPrivate ? 'SOLO' : null,
+      name: isPrivate ? 'PRIVATE' : nextTableName(lobbyGame(game), []),
       autoStart: !isPrivate,
       autoSeat: true,
       autoFill: isPrivate ? null : { firstDelay: 1800, interval: 1700 },
@@ -55,7 +57,7 @@ export class LocalTransport extends Emitter {
     this.engine = engine;
     const res = engine.addPlayer({ ...this.profile, id: this.playerId });
     if (res.error) return this._deliver({ t: MSG.ERROR, message: res.error });
-    this._deliver({ t: MSG.JOINED, playerId: this.playerId, tableId: engine.id, code: engine.code, isPrivate, online: false });
+    this._deliver({ t: MSG.JOINED, playerId: this.playerId, tableId: engine.id, code: engine.code, isPrivate, online: false, name: engine.name, game: engine.gameId });
     this._deliver({ t: MSG.STATE, s: engine.snapshotFor(this.playerId) });
   }
   _closeTable() {
@@ -70,7 +72,10 @@ export class LocalTransport extends Emitter {
       case MSG.HELLO: this.profile = msg.profile || {}; break;
       case MSG.QUICKPLAY: if (msg.profile) this.profile = msg.profile; this._openTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS, game: msg.game }); break;
       case MSG.CREATE_PRIVATE: if (msg.profile) this.profile = msg.profile; this._openTable({ isPrivate: true, seats: msg.seats, game: msg.game }); break;
-      case MSG.JOIN_PRIVATE: this._deliver({ t: MSG.ERROR, message: 'Offline. The house plays alone tonight — start the server to join friends.' }); break;
+      case MSG.CREATE_TABLE: if (msg.profile) this.profile = msg.profile; this._openTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS, game: msg.game }); break;
+      case MSG.JOIN_PRIVATE: case MSG.JOIN_TABLE: this._deliver({ t: MSG.ERROR, message: 'Offline. The house plays alone tonight — start the server to join friends.' }); break;
+      // offline, nobody else keeps a table: the list is empty
+      case MSG.LOBBIES: this._deliver({ t: MSG.LOBBY_LIST, lobbies: [], scope: 'offline' }); break;
       case MSG.LEAVE: this._closeTable(); this._deliver({ t: MSG.LEFT }); break;
       case MSG.ACTION: e && err(e.handle(this.playerId, msg.action || {})); break;
       default: break;
@@ -90,7 +95,7 @@ export class WsTransport extends Emitter {
   constructor(url) {
     super();
     this.kind = 'server';
-    this.caps = { kind: 'server', inGameRooms: true, room: null, invite: false, platformNames: false };
+    this.caps = { kind: 'server', inGameRooms: true, room: null, invite: false, platformNames: false, lobbies: true, newTables: true };
     this.url = url;
     this.ws = null;
   }
@@ -132,6 +137,7 @@ export class Network extends Emitter {
     this.notice = '';
     this.leaderboard = { entries: [], scope: 'offline' }; // online players, richest first
     this.myMoney = null;        // what we last published: re-sent if the transport changes
+    this.lobbies = [];          // every listed table (shared/lobbies.js lobbyFromSnapshot)
   }
   get caps() { return this.transport ? this.transport.caps : { kind: 'offline', inGameRooms: true }; }
   get online() { return this.mode !== 'offline'; }
@@ -175,9 +181,12 @@ export class Network extends Emitter {
       if (t !== this.transport) return;
       if (msg.t === MSG.PRESENCE) { this.presence = msg; this.emit('presence', msg); }
       if (msg.t === MSG.LEADERBOARD) { this._setBoard(msg); return; }
+      if (msg.t === MSG.LOBBY_LIST) { this.lobbies = Array.isArray(msg.lobbies) ? msg.lobbies : []; this.emit('lobbies', this.lobbies); return; }
       this.emit('message', msg);
     });
     if (this.myMoney) queueMicrotask(() => this.publishMoney(this.myMoney, true));
+    this.lobbies = [];
+    queueMicrotask(() => { this.emit('lobbies', this.lobbies); this.send(MSG.LOBBIES); });
     return mode;
   }
   _setBoard(msg) {

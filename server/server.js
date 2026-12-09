@@ -10,7 +10,7 @@ import { TableEngine } from '../shared/tableEngine.js';
 import { MSG, TABLE, PHASE, VERSION } from '../shared/constants.js';
 import { createRng, makeId, makeTableCode } from '../shared/rng.js';
 import { sanitizeProfile, cleanMoney } from '../shared/bots.js';
-import { getGame } from '../shared/games/registry.js';
+import { lobbyFromSnapshot, pickLobby, nextTableName, lobbyGame, sortLobbies } from '../shared/lobbies.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 8080;
@@ -53,16 +53,18 @@ const clients = new Map();  // connId -> client
 function createTable({ isPrivate, seats, game }) {
   let code = null;
   if (isPrivate) { do { code = makeTableCode(rng); } while (codes.has(code)); }
+  const g = lobbyGame(game);
   const engine = new TableEngine({
     rng: createRng(),
     code,
+    name: isPrivate ? 'PRIVATE ' + code : nextTableName(g, [...tables.values()].filter((t) => !t.isPrivate).map((t) => t.name)),
     isPrivate,
     seats,
-    gameId: game,
+    gameId: g,
     autoStart: true,          // starts when every seated player is ready
     allowBots: isPrivate,     // only a private host may invite labelled HOUSE players
     onEvent: (e) => broadcast(engine, { t: MSG.EVENT, e }),
-    onState: () => { sendStates(engine); scheduleLeaderboard(); if (!engine.humans().length) destroyTable(engine); },
+    onState: () => { sendStates(engine); scheduleLeaderboard(); scheduleLobbies(); if (!engine.humans().length) destroyTable(engine); },
   });
   tables.set(engine.id, engine);
   if (code) codes.set(code, engine.id);
@@ -74,6 +76,24 @@ function destroyTable(engine) {
   engine.destroy();
   tables.delete(engine.id);
   if (engine.code) codes.delete(engine.code);
+  scheduleLobbies();
+}
+
+// ---------------------------------------------------------------- lobbies
+// Every public table with people at it, for the LOBBIES screen. Private
+// tables are found by their code only.
+let lobbyTimer = null;
+function scheduleLobbies() {
+  if (lobbyTimer) return;
+  lobbyTimer = setTimeout(() => { lobbyTimer = null; sendLobbies(); }, 300);
+}
+function publicLobbies() {
+  return sortLobbies([...tables.values()].filter((t) => !t.isPrivate && !t.destroyed)
+    .map((t) => lobbyFromSnapshot(t.snapshotFor(null))).filter((l) => l.humans > 0));
+}
+function sendLobbies(only = null) {
+  const msg = JSON.stringify({ t: MSG.LOBBY_LIST, lobbies: publicLobbies(), scope: 'server' });
+  for (const c of only ? [only] : clients.values()) c.ws.send(msg);
 }
 
 function membersOf(engine) {
@@ -116,15 +136,16 @@ function joinTable(client, engine) {
   if (client.tableId === engine.id && engine.getPlayer(client.playerId)) {
     // already here (e.g. a reload reclaimed the chair before the client asked again)
     engine.reconnect(client.playerId, client.profile);
-    send(client, { t: MSG.JOINED, playerId: client.playerId, tableId: engine.id, code: engine.code, isPrivate: engine.isPrivate, online: true });
+    send(client, { t: MSG.JOINED, playerId: client.playerId, tableId: engine.id, code: engine.code, isPrivate: engine.isPrivate, online: true, name: engine.name, game: engine.gameId });
     return sendStates(engine);
   }
   leaveTable(client);
   const res = engine.addPlayer({ ...client.profile, id: client.playerId });
   if (res.error) return send(client, { t: MSG.ERROR, message: res.error });
   client.tableId = engine.id;
-  send(client, { t: MSG.JOINED, playerId: client.playerId, tableId: engine.id, code: engine.code, isPrivate: engine.isPrivate, online: true });
+  send(client, { t: MSG.JOINED, playerId: client.playerId, tableId: engine.id, code: engine.code, isPrivate: engine.isPrivate, online: true, name: engine.name, game: engine.gameId });
   sendStates(engine);
+  scheduleLobbies();
 }
 
 function leaveTable(client) {
@@ -134,6 +155,7 @@ function leaveTable(client) {
   if (!engine) return;
   engine.removePlayer(client.playerId);
   send(client, { t: MSG.LEFT });
+  scheduleLobbies();
 }
 
 // A player's key survives reconnects: if a table still holds a chair for
@@ -165,12 +187,23 @@ function handle(client, msg) {
     }
     case MSG.QUICKPLAY: {
       if (msg.profile) client.profile = sanitizeProfile(msg.profile);
-      // a public table playing the game asked for (poker if none is named)
-      const game = getGame(msg.game) && getGame(msg.game).status === 'ready' ? msg.game : 'holdem';
-      let target = [...tables.values()].find((t) => !t.isPrivate && t.gameId === game && t.canJoin() && !t.isFull());
-      if (!target) target = createTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS, game });
+      // a public table of the game asked for that is waiting for players, or a new one
+      const game = lobbyGame(msg.game);
+      const best = pickLobby(publicLobbies().filter((l) => l.id !== client.tableId), game);
+      const target = (best && tables.get(best.id)) || createTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS, game });
       return joinTable(client, target);
     }
+    case MSG.CREATE_TABLE: {
+      if (msg.profile) client.profile = sanitizeProfile(msg.profile);
+      return joinTable(client, createTable({ isPrivate: false, seats: TABLE.QUICKPLAY_SEATS, game: msg.game }));
+    }
+    case MSG.JOIN_TABLE: {
+      if (msg.profile) client.profile = sanitizeProfile(msg.profile);
+      const t = tables.get(String(msg.tableId || ''));
+      if (!t || t.destroyed || t.isPrivate) return send(client, { t: MSG.ERROR, message: 'That table has closed.' });
+      return joinTable(client, t);
+    }
+    case MSG.LOBBIES: return sendLobbies(client);
     case MSG.CREATE_PRIVATE: {
       if (msg.profile) client.profile = sanitizeProfile(msg.profile);
       const t = createTable({ isPrivate: true, seats: msg.seats, game: msg.game });

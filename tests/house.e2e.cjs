@@ -81,7 +81,8 @@ const meOf = (s) => s && s.players.find((p) => p.id === s.meId);
 const clk = (page, sel, i = 0) => page.evaluate(([sel, i]) => { const b = document.querySelectorAll(sel)[i]; if (b && !b.disabled) { b.click(); return true; } return false; }, [sel, i]);
 // everything a table shows, without the parts that tick on their own
 
-async function pair(browser, game, wrongPick) {
+// A opens a table of the game; B finds it in LOBBIES and joins it
+async function pair(browser, game) {
   const ctx = await browser.newContext();
   ctx.setDefaultTimeout(120000);
   await route(ctx);
@@ -89,7 +90,11 @@ async function pair(browser, game, wrongPick) {
   await sleep(1500);
   const B = await open(ctx, 'B');
   await play(A, game);
-  await play(B, wrongPick); // a guest's pick does not change the host's table
+  await B.click('.menu-item[data-action="lobbies"]');
+  await B.waitForSelector(`#panel-body .lobby-card .lc-join:not([disabled])`, { timeout: 60000 });
+  const id = await B.evaluate((g) => (window.__lastbet.network.lobbies.find((l) => l.game === g) || {}).id, game);
+  await B.click(`[data-join="${id}"]`);
+  await B.waitForFunction(() => window.__lastbet.session.state && window.__lastbet.app.mode === 'table' && !window.__lastbet.app.transitioning, null, { timeout: 60000 });
   await until(A, () => window.__lastbet.session.state.players.length === 2);
   return { ctx, A, B };
 }
@@ -98,8 +103,8 @@ async function pair(browser, game, wrongPick) {
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 
   // ------------------------------------------------------------ blackjack
-  console.log('\n[1] blackjack: the host chooses the game');
-  const { ctx, A, B } = await pair(browser, 'blackjack', 'baccarat');
+  console.log('\n[1] blackjack: the second player joins the table from LOBBIES');
+  const { ctx, A, B } = await pair(browser, 'blackjack');
   let sa = await st(A), sb = await st(B);
   ok(sa.game === 'blackjack' && sb.game === 'blackjack', `both tabs at the blackjack table (A ${sa.game}, B ${sb.game})`);
   await A.evaluate(() => window.__lastbet.session.sit(0));
@@ -187,7 +192,7 @@ async function pair(browser, game, wrongPick) {
 
   // ------------------------------------------------------------ baccarat
   console.log('\n[4] baccarat');
-  const { ctx: ctx2, A: P, B: Q } = await pair(browser, 'baccarat', 'holdem');
+  const { ctx: ctx2, A: P, B: Q } = await pair(browser, 'baccarat');
   let sp = await st(P), sq = await st(Q);
   ok(sp.game === 'baccarat' && sq.game === 'baccarat', 'both tabs at the baccarat table');
   await P.evaluate(() => window.__lastbet.session.sit(1)); await Q.evaluate(() => window.__lastbet.session.sit(4));

@@ -1,4 +1,4 @@
-// MainMenu: PLAY / PRIVATE TABLE / DEPOSIT / CHARACTER / LEADERBOARD / STATISTICS / SETTINGS
+// MainMenu: PLAY / LOBBIES / PRIVATE TABLE / DEPOSIT / CHARACTER / LEADERBOARD / STATISTICS / SETTINGS
 // shown over the live gambling room.
 import { $, $$ } from './dom.js';
 import { ListNav } from './ui.js';
@@ -23,9 +23,10 @@ export class MainMenu {
     const room = presence?.room;
     const where = room ? (room.isPublic ? 'public room' : room.code === 'LOCAL' ? 'test room' : `room ${room.code}`) : '';
     let text;
-    if (mode === 'arka') text = `● ARKA — ${n} player${n === 1 ? '' : 's'} in this ${where || 'room'}`;
-    else if (mode === 'arka-test') text = `● ARKA TEST MODE — ${n} tab${n === 1 ? '' : 's'} at this table`;
-    else if (mode === 'server') text = `● ONLINE — ${n} soul${n === 1 ? '' : 's'} in the building`;
+    const tables = presence && presence.tables ? ` · ${presence.tables} table${presence.tables === 1 ? '' : 's'}` : '';
+    if (mode === 'arka') text = `● ARKA — ${n} player${n === 1 ? '' : 's'} in this ${where || 'room'}${tables}`;
+    else if (mode === 'arka-test') text = `● ARKA TEST MODE — ${n} tab${n === 1 ? '' : 's'} in this room${tables}`;
+    else if (mode === 'server') text = `● ONLINE — ${n} soul${n === 1 ? '' : 's'} in the building${tables}`;
     else text = '○ OFFLINE — the house plays alone';
     el.textContent = text;
     el.title = notice || '';

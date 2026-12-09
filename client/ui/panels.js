@@ -1,9 +1,10 @@
-// Side panels: PLAY (choose a game), CHARACTER, LEADERBOARD, STATISTICS,
-// SETTINGS, PRIVATE TABLE.
+// Side panels: PLAY (choose a game), LOBBIES (every table, by game),
+// CHARACTER, LEADERBOARD, STATISTICS, SETTINGS, PRIVATE TABLE.
 import { $, h, money, ordinal } from './dom.js';
 import { CHARACTERS, getCharacter } from '../../shared/characters.js';
 import { TABLE, STATUS_LABEL } from '../../shared/constants.js';
 import { GAMES, getGame } from '../../shared/games/registry.js';
+import { LOBBY_GAMES, lobbyStatus, canQuickSit } from '../../shared/lobbies.js';
 
 // the games a player picks from (menus); High Card stays a host's choice
 const PICK = ['holdem', 'baccarat', 'blackjack'];
@@ -15,8 +16,8 @@ const HOW = {
 import { paintPortrait } from './portrait.js';
 
 export class Panels {
-  constructor({ ui, players, settings, network, session, onClose, onPrivateCreate, onPrivateJoin, onPlay, getStatus }) {
-    Object.assign(this, { ui, players, settings, network, session, onClose, onPrivateCreate, onPrivateJoin, onPlay, getStatus });
+  constructor({ ui, players, settings, network, session, onClose, onPrivateCreate, onPrivateJoin, onPlay, onLobbyJoin, onLobbyCreate, getStatus }) {
+    Object.assign(this, { ui, players, settings, network, session, onClose, onPrivateCreate, onPrivateJoin, onPlay, onLobbyJoin, onLobbyCreate, getStatus });
     this.game = 'holdem';  // the game picked for a new private table
     this.el = $('#panel');
     this.title = $('#panel-title');
@@ -34,8 +35,8 @@ export class Panels {
     this.el.classList.remove('hidden');
     document.getElementById('ui-root').classList.add('panel-open');
     this.el.style.animation = 'none'; void this.el.offsetWidth; this.el.style.animation = '';
-    const builders = { play: this._play, character: this._character, leaderboard: this._leaderboard, stats: this._stats, settings: this._settings, private: this._private };
-    this.title.textContent = { play: 'CHOOSE YOUR GAME', character: 'CHARACTER', leaderboard: 'LEADERBOARD', stats: 'STATISTICS', settings: 'SETTINGS', private: 'PRIVATE TABLE' }[kind];
+    const builders = { play: this._play, lobbies: this._lobbies, character: this._character, leaderboard: this._leaderboard, stats: this._stats, settings: this._settings, private: this._private };
+    this.title.textContent = { play: 'CHOOSE YOUR GAME', lobbies: 'LOBBIES', character: 'CHARACTER', leaderboard: 'LEADERBOARD', stats: 'STATISTICS', settings: 'SETTINGS', private: 'PRIVATE TABLE' }[kind];
     builders[kind].call(this);
   }
   close() {
@@ -47,23 +48,99 @@ export class Panels {
   }
 
   // ------------------------------------------------------------ play
-  // Three tables in the same room, the same dealer behind each.
+  // Three games, each with its own tables. A card sits you at a table of
+  // that game that is waiting for players (or opens one).
   _play() {
     const caps = this.network.caps || {};
-    const arka = caps.kind === 'arka' || caps.kind === 'arka-test';
+    this._liveEls = {};
     const cards = PICK.map((id) => {
       const g = getGame(id);
-      return h('button', { class: 'game-card g-' + id, onclick: () => this.onPlay && this.onPlay(id) },
+      const live = h('div', { class: 'gc-live' });
+      this._liveEls[id] = live;
+      return h('button', { class: 'game-card g-' + id, 'data-game': id, onclick: () => this.onPlay && this.onPlay(id) },
         h('div', { class: 'gc-name' }, g.name.toUpperCase()),
         h('div', { class: 'gc-sub' }, g.subtitle),
         h('div', { class: 'gc-how' }, HOW[id]),
-        h('div', { class: 'gc-go' }, 'SIT DOWN ▸'));
+        h('div', { class: 'gc-foot' }, live, h('div', { class: 'gc-go' }, 'SIT DOWN ▸')));
     });
     this._fill(
       h('div', { class: 'small-text muted' }, 'The same room. The same dealer. Choose how you would like to lose.'),
       h('div', { class: 'game-cards' }, cards),
-      arka ? h('div', { class: 'small-text muted', style: { marginTop: '3px' } }, 'On Arka the room shares one table: if a night is already set there, you sit at its game. The host can change it in the lobby.') : null,
+      caps.lobbies
+        ? h('div', { class: 'btn-row' }, h('button', { class: 'btn small', 'data-open': 'lobbies', onclick: () => this.open('lobbies') }, 'SEE EVERY TABLE ▸'))
+        : h('div', { class: 'small-text muted', style: { marginTop: '3px' } }, 'Offline: house players fill the chairs.'),
     );
+    this._playLive();
+  }
+  // how many tables of each game are going, on the game cards
+  _playLive() {
+    if (this.current !== 'play' || !this._liveEls) return;
+    const list = this.network.lobbies || [];
+    const online = !!(this.network.caps || {}).lobbies;
+    for (const id of PICK) {
+      const el = this._liveEls[id];
+      if (!el) continue;
+      const mine = list.filter((l) => l.game === id);
+      const people = mine.reduce((n, l) => n + l.humans, 0);
+      const open = mine.some((l) => canQuickSit(l, id));
+      el.textContent = !online ? 'HOUSE TABLE'
+        : !mine.length ? 'NO TABLES YET · OPENS ONE'
+        : `${mine.length} TABLE${mine.length === 1 ? '' : 'S'} · ${people} PLAYER${people === 1 ? '' : 'S'}${open ? '' : ' · OPENS ONE'}`;
+      el.classList.toggle('busy', mine.length > 0);
+    }
+  }
+
+  // ------------------------------------------------------------ lobbies
+  // Every table with people at it, grouped by game, live. Join one that is
+  // waiting; one mid-night is joined standing, to watch until it ends.
+  _lobbies() {
+    this._lobbyBox = h('div', { class: 'lobby-list' });
+    this._fill(this._lobbyBox);
+    this._renderLobbies();
+    this.network.send && this.network.send('lobbies');
+  }
+  refreshLobbies() {
+    if (this.current === 'lobbies') this._renderLobbies();
+    if (this.current === 'play') this._playLive();
+  }
+  _renderLobbies() {
+    const box = this._lobbyBox;
+    if (!box) return;
+    const caps = this.network.caps || {};
+    const online = !!caps.lobbies;
+    const list = this.network.lobbies || [];
+    const scroll = this.body.scrollTop;
+    box.innerHTML = '';
+    const room = caps.room;
+    box.append(h('div', { class: 'small-text muted' }, !online
+      ? 'Offline: nobody else keeps a table tonight. Open one and the house fills the chairs.'
+      : room ? `Every table in this ${room.isPublic ? 'public room' : room.code === 'LOCAL' ? 'test room' : 'room ' + room.code}. Join one, or open your own.`
+      : 'Every open table on this server. Join one, or open your own.'));
+    for (const game of LOBBY_GAMES) {
+      const g = getGame(game);
+      const mine = list.filter((l) => l.game === game);
+      box.append(h('div', { class: 'section-label lobby-head g-' + game }, `${(g.short === 'POKER' ? 'HOLD\'EM' : g.short)} · ${mine.length} TABLE${mine.length === 1 ? '' : 'S'}`));
+      if (!mine.length) box.append(h('div', { class: 'small-text muted lobby-none' }, online ? 'No table yet.' : 'No table.'));
+      for (const l of mine) box.append(this._lobbyCard(l));
+      box.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn small lobby-new', 'data-new': game, onclick: () => this.onLobbyCreate && this.onLobbyCreate(game) }, `+ OPEN A ${(g.short === 'POKER' ? 'HOLD\'EM' : g.short)} TABLE`)));
+    }
+    this.body.scrollTop = scroll;
+  }
+  _lobbyCard(l) {
+    const roomFor = l.members < l.maxMembers;
+    const chair = !l.inNight && l.phase !== 'countdown' && l.seated < l.seats;
+    const label = !roomFor ? 'FULL' : chair ? 'JOIN ▸' : 'WATCH ▸';
+    const names = l.names.map((n, i) => h('span', { class: 'lc-n' + (n.seated ? ' seated' : '') + (n.connected ? '' : ' gone') }, n.name + (i < l.names.length - 1 || l.bots ? ',' : '')));
+    if (l.bots) names.push(h('span', { class: 'lc-n house' }, `+${l.bots} HOUSE`));
+    return h('div', { class: 'lobby-card' + (l.inNight ? ' playing' : ''), 'data-table': l.id },
+      h('div', { class: 'lc-top' },
+        h('span', { class: 'lc-name' }, l.name),
+        h('span', { class: 'lc-count', title: 'chairs taken' }, `${l.seated}/${l.seats}`)),
+      h('div', { class: 'lc-status' + (l.inNight ? ' live' : chair ? ' open' : '') }, lobbyStatus(l)),
+      h('div', { class: 'lc-names' }, names),
+      h('div', { class: 'lc-foot' },
+        l.inNight && roomFor ? h('span', { class: 'lc-hint' }, 'a chair when this night ends') : h('span'),
+        h('button', { class: 'btn small lc-join', disabled: !roomFor, 'data-join': l.id, onclick: () => this.onLobbyJoin && this.onLobbyJoin(l.id, l) }, label)));
   }
 
   // ------------------------------------------------------------ character
@@ -289,21 +366,28 @@ export class Panels {
     const test = caps.kind === 'arka-test';
     const row = (l, v) => h('div', { class: 'row' }, h('span', { class: 'label' }, l), h('span', { class: 'value' }, v));
     const players = this.network.presence && this.network.presence.online || 1;
+    const gameBtns = h('div', { class: 'btn-row' });
+    const renderGames = () => [...gameBtns.children].forEach((b) => b.classList.toggle('selected', b.dataset.g === this.game));
+    for (const id of PICK) gameBtns.append(h('button', { class: 'btn small', 'data-g': id, title: getGame(id).subtitle, onclick: () => { this.game = id; renderGames(); } }, getGame(id).short || getGame(id).name.toUpperCase()));
+    renderGames();
     this._fill(
       h('div', { class: 'section-label' }, 'THIS ROOM'),
       row('Room', room.isPublic ? 'PUBLIC MATCHMAKING' : (room.code === 'LOCAL' ? 'LOCAL TEST ROOM' : `PRIVATE · ${room.code}`)),
       row(test ? 'Tabs here' : 'Players here', String(players)),
       h('div', { class: 'section-label' }, test ? 'TEST MODE' : 'PRIVATE TABLES'),
       test
-        ? h('div', { class: 'small-text' }, 'Arka test mode: every tab of this browser on this page shares one table. Open more tabs to play against yourself. Add #public to the address to try public-table rules.')
-        : h('div', { class: 'small-text' }, 'Open Arka\'s room menu and choose Private room to get a code. Friends choose Join with code, or accept your invite. Everyone in the room shares this table, up to six chairs.'),
+        ? h('div', { class: 'small-text' }, 'Arka test mode: every tab of this browser on this page shares one room, with as many tables as you open. Add #public to the address to try public-table rules.')
+        : h('div', { class: 'small-text' }, 'Open Arka\'s room menu and choose Private room to get a code. Friends choose Join with code, or accept your invite. Everyone in the room sees its tables in LOBBIES.'),
+      h('div', { class: 'section-label' }, 'OPEN A TABLE IN THIS ROOM'),
+      h('div', { class: 'small-text' }, 'Which game?'),
+      gameBtns,
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn primary', onclick: () => this.onPrivateCreate(TABLE.QUICKPLAY_SEATS) }, 'SIT AT THIS TABLE'),
+        h('button', { class: 'btn primary', onclick: () => this.onPrivateCreate(TABLE.QUICKPLAY_SEATS, this.game) }, 'OPEN TABLE'),
         h('button', { class: 'btn', disabled: !caps.invite, title: caps.invite ? '' : 'Invites work when playing on Arka', onclick: async () => { const r = await this.network.invite(); if (r && r.done) this.ui.toast('Invitation sent.'); } }, 'INVITE FRIENDS')),
       room.code && room.code !== 'LOCAL' ? h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => navigator.clipboard?.writeText(room.code).then(() => this.ui.toast(`Code ${room.code} copied.`), () => this.ui.toast(`The code is ${room.code}.`)) }, 'COPY CODE')) : null,
       h('div', { class: 'small-text muted', style: { marginTop: '4px' } }, room.isPublic
         ? 'Public tables start on their own when every seated player is ready. Private rooms get a host, chair controls and house players.'
-        : 'The first player in the room is the host: chairs, game choice and house players are theirs to decide.'),
+        : 'The first player at each table is its host: chairs, game choice and house players are theirs to decide.'),
     );
   }
 }

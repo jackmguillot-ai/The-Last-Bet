@@ -47,9 +47,9 @@ export class TableItemsView {
     const poker = state.poker || null;
     let bets = 0;
     for (const p of state.players) {
+      if (p.seat == null) continue; // standing: no chips on the felt
       this.targets.set(p.seat, p.status === 'eliminated' ? 0 : p.balance);
       if (!this.stacks.has(p.seat)) this.stacks.set(p.seat, p.balance);
-      if (p.seat == null) continue;
       const bet = p.bet || 0;
       bets += bet;
       this.betTargets.set(p.seat, bet);
@@ -202,6 +202,14 @@ export class TableItemsView {
     if (e && e.buttonSeat != null) this.button = e.buttonSeat;
   }
   onClear() { this.hands.clear(); this.board = []; this.burns = 0; this.highlight = null; }
+  // a different table (or none): nothing of the last one stays on the felt,
+  // and nobody's chips slide from the last table's figures
+  reset() {
+    this.onClear();
+    this.stacks.clear(); this.targets.clear(); this.bets.clear(); this.betTargets.clear();
+    this.pot = 0; this.potTarget = 0;
+    this.button = null;
+  }
 
   _emit(kind, seat, index) { if (this.onCard) this.onCard(kind, seat, index); }
 

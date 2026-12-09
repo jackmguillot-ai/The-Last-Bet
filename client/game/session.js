@@ -23,13 +23,16 @@ export class TableSession extends Emitter {
       case MSG.WELCOME: this.meId = m.playerId; break;
       case MSG.JOINED:
         this.meId = m.playerId;
-        this.info = { tableId: m.tableId, code: m.code, isPrivate: m.isPrivate, online: m.online };
+        this.info = { tableId: m.tableId, code: m.code, isPrivate: m.isPrivate, online: m.online, name: m.name || null, game: m.game || null };
+        this.state = null; // a new table: nothing of the last one carries over
         this.active = true;
         this.players.recordTableJoined();
         this.emit('joined', this.info);
         break;
       case MSG.STATE:
         if (!this.active) return;
+        // only the table we are at (a late state from the last one is dropped)
+        if (this.info && m.s && m.s.id && this.info.tableId && m.s.id !== this.info.tableId) return;
         this.state = m.s;
         this.emit('state', this.state);
         break;
@@ -54,6 +57,9 @@ export class TableSession extends Emitter {
   // `game`: the game you came to play (holdem, baccarat, blackjack)
   quickPlay(game) { this.net.send(MSG.QUICKPLAY, { game, profile: this.players.tableProfile() }); }
   createPrivate(seats, game) { this.net.send(MSG.CREATE_PRIVATE, { seats, game, profile: this.players.tableProfile() }); }
+  // a table from the lobby list, or a new one of a game (listed for others to join)
+  joinTable(tableId) { this.net.send(MSG.JOIN_TABLE, { tableId, profile: this.players.tableProfile() }); }
+  createTable(game) { this.net.send(MSG.CREATE_TABLE, { game, profile: this.players.tableProfile() }); }
   joinPrivate(code) { this.net.send(MSG.JOIN_PRIVATE, { code, profile: this.players.tableProfile() }); }
   leave() { this.net.send(MSG.LEAVE); }
   act(action) { this.net.send(MSG.ACTION, { action }); }

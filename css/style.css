@@ -53,7 +53,7 @@ button:focus-visible { outline: 1px solid var(--ember); outline-offset: 1px; }
 /* ------------------------------------------------------------ menu */
 .menu-shade { position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(90deg, rgba(0,0,0,0.72) 0, rgba(0,0,0,0.45) 160px, rgba(0,0,0,0) 270px); }
-.menu-list { position: absolute; left: 38px; top: 128px; display: flex; flex-direction: column; gap: 3px; }
+.menu-list { position: absolute; left: 38px; top: 100px; display: flex; flex-direction: column; gap: 2px; }
 .menu-item {
   position: relative; text-align: left; padding: 2px 4px 2px 12px;
   font-family: 'Silkscreen', monospace; font-size: 8px; font-weight: 700; letter-spacing: 2px; color: #b8aa96;
@@ -515,7 +515,7 @@ body.over-card, body.over-card #screen { cursor: pointer; }
 .g-baccarat .gc-name { color: #e8a088; } .g-blackjack .gc-name { color: #e8dcc8; }
 .gc-sub { font-size: 10px; color: #c83a2a; line-height: 1; margin-top: 1px; }
 .gc-how { font-size: 9px; color: #a89e92; line-height: 0.9; margin-top: 1px; }
-.gc-go { font-family: 'Silkscreen', monospace; font-size: 8px; color: #8a3a2a; text-align: right; transform: scale(0.85); transform-origin: right; }
+.gc-go { font-family: 'Silkscreen', monospace; font-size: 8px; color: #8a3a2a; text-align: right; transform: scale(0.85); transform-origin: right; white-space: nowrap; }
 .game-card:hover .gc-go { color: #ff8a5e; }
 
 /* ------------------------------------------------------------ main menu: your money, top right */
@@ -647,3 +647,32 @@ body.over-card, body.over-card #screen { cursor: pointer; }
 .vault-msg.flash { animation: fade-in 300ms steps(4); }
 .vault-note { font-size: 9px; line-height: 0.95; color: #7a6e62; text-align: center; }
 .vault-back { margin-top: 2px; }
+
+/* ------------------------------------------------------------ lobbies */
+.gc-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.gc-live { font-family: 'Silkscreen', monospace; font-size: 8px; color: #6e625a; transform: scale(0.85); transform-origin: left; white-space: nowrap; }
+.gc-live.busy { color: #7ab06a; }
+.lobby-list .lobby-head { display: flex; margin-top: 7px; border-bottom: 1px solid #2a0c0a; padding-bottom: 1px; color: #c8a060; }
+.lobby-list .lobby-head.g-baccarat { color: #e8a088; } .lobby-list .lobby-head.g-blackjack { color: #e8dcc8; }
+.lobby-none { margin: 1px 0 2px; }
+.lobby-card {
+  margin: 3px 0; padding: 2px 4px 2px; background: linear-gradient(90deg, rgba(40, 8, 6, 0.85), rgba(10, 3, 3, 0.85));
+  border: 1px solid #4a1410; box-shadow: 0 0 0 1px #000;
+}
+.lobby-card.playing { border-color: #6a1a12; }
+.lc-top { display: flex; justify-content: space-between; align-items: baseline; }
+.lc-name { font-family: 'Rye', serif; font-size: 11px; color: #ffd07a; line-height: 1; }
+.lc-count { font-family: 'Silkscreen', monospace; font-size: 8px; color: var(--bone); }
+.lc-status { font-family: 'Silkscreen', monospace; font-size: 8px; color: #8a7a6a; letter-spacing: 0.5px; line-height: 1.1; }
+.lc-status.open { color: #7ab06a; }
+.lc-status.live { color: #ff6a4a; animation: lc-live 1.4s steps(2, jump-none) infinite; }
+@keyframes lc-live { 50% { color: #a83a2a; } }
+.lc-names { font-size: 9px; line-height: 1; color: #7a6e64; margin-top: 1px; word-break: break-word; }
+.lc-n { margin-right: 3px; }
+.lc-n.seated { color: #d8ccb8; }
+.lc-n.gone { text-decoration: line-through; opacity: 0.6; }
+.lc-n.house { color: #a85a3a; font-family: 'Silkscreen', monospace; font-size: 7px; }
+.lc-foot { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-top: 1px; }
+.lc-hint { font-size: 8px; color: #8a5a4a; line-height: 1; }
+.lc-join { min-width: 46px; }
+.lobby-new { width: 100%; }

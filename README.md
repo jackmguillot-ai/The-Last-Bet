@@ -112,6 +112,18 @@ create or join a room from inside a game. The game shows the room you are in
 (`Arka.room`), uses it as the table code, and offers INVITE FRIENDS. With our
 own server, the game itself makes 4-letter private codes and runs quick-play.
 
+**Lobbies.** A room holds any number of tables, each playing one game, named
+HOLD'EM 1, BACCARAT 2 and so on (`shared/lobbies.js`). PLAY sits you at a table
+of the game you chose that is still waiting for players and has a free chair,
+or opens a new one. LOBBIES lists every table with people at it, grouped by
+game and updated live: who is there, chairs taken, and whether a night is under
+way. JOIN a waiting table; WATCH one mid-night (you stand at the rail and get a
+chair when that night ends); or open a new table of any game. A table nobody
+is at any more closes. On Arka the host's browser runs every table in the room
+and sends each table's public snapshot to everyone, which is what the list is
+drawn from and why a host hand-over rebuilds every table. With our own server
+the list shows its public tables; private tables are found by code only.
+
 **Authority.** Clients only send *intents* (sit, stand, ready, chat, emote,
 lean, reveal, and host tools). `shared/tableEngine.js` validates every one,
 then decides cards, payouts and eliminations. It runs on the Node server, or,
@@ -136,11 +148,15 @@ stand, and BEGIN NOW.
 holds your chair for 45 s, and a reload walks you straight back to it.
 
 **Testing.** Open the game in several tabs of one browser: the Arka kit's test
-mode puts them at one table. Add `#public` to the address for public-table
+mode puts them in one room, with as many tables as they open. Add `#public` to the address for public-table
 rules. `npm test` runs the engine, hold'em rules and hold'em table tests
 (two players, six players, folding, all-ins, side pots, disconnects, hand
-rankings, simultaneous clicks, timeouts) and the money tests (stakes, death
-resets to $1,000, walk-outs, carry-over between nights).
+rankings, simultaneous clicks, timeouts), the money tests (stakes, death
+resets to $1,000, walk-outs, carry-over between nights), and the lobby tests
+(several players' Arka transports in one stand-in room: a table per game,
+quick play, the list, joining mid-night, switching, host hand-over).
+`npm run test:e2e` drives the real game in several browser tabs, including
+`tests/lobbies.e2e.cjs` (watching and switching between all three games).
 
 ## Layout
 
@@ -162,6 +178,7 @@ shared/                     runs in browser AND Node (the server reuses it)
                             turns, timers, dealer lines, private cards
   games/holdemBot.js        HOUSE players (Monte Carlo hand strength)
   games/highCard.js         the old high-card ritual (still selectable)
+  lobbies.js                the lobby list: table names, quick-play choice
   bots.js, rng.js
 
 client/

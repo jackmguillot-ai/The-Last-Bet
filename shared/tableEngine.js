@@ -32,6 +32,7 @@ export class TableEngine {
     this.rng = opts.rng || createRng();
     this.id = opts.id || makeId(this.rng, 10);
     this.code = opts.code || null;
+    this.name = opts.name ? String(opts.name).slice(0, 24) : null;   // "HOLD'EM 2" in the lobby list
     this.isPrivate = !!opts.isPrivate;
     this.seats = Math.max(TABLE.MIN_SEATS, Math.min(TABLE.MAX_SEATS, opts.seats | 0 || TABLE.QUICKPLAY_SEATS));
     this.autoFill = opts.autoFill || null;          // offline only: { firstDelay, interval }
@@ -165,8 +166,10 @@ export class TableEngine {
     const poker = kind === 'holdem' ? ns : null;
     return {
       id: this.id,
+      name: this.name,
       code: this.code,
       isPrivate: this.isPrivate,
+      maxMembers: this.maxMembers,
       allowBots: !!this.allowBots,
       seats: this.seats,
       hostId: this.hostId,
@@ -614,7 +617,7 @@ export class TableEngine {
   // hand-over, so a running night is called off and everyone returns to
   // the lobby with their chairs; members reconnect by saying hello.
   static restore(snap, opts = {}) {
-    const e = new TableEngine({ ...opts, isPrivate: snap.isPrivate, seats: snap.seats, code: snap.code });
+    const e = new TableEngine({ ...opts, id: opts.id || snap.id, name: opts.name || snap.name, isPrivate: snap.isPrivate, seats: snap.seats, code: snap.code });
     e.gameId = getGame(snap.game) && getGame(snap.game).status === 'ready' ? snap.game : 'holdem';
     e.chat = (snap.chat || []).slice(-TABLE.CHAT_HISTORY);
     e.chatSeq = e.chat.reduce((m, c) => Math.max(m, c.id || 0), 0);

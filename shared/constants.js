@@ -56,6 +56,9 @@ export const MSG = Object.freeze({
   QUICKPLAY: 'quickplay',
   CREATE_PRIVATE: 'create_private',
   JOIN_PRIVATE: 'join_private',
+  JOIN_TABLE: 'join_table',  // a table from the lobby list, by id
+  CREATE_TABLE: 'create_table', // open a new table of a game, listed in the lobbies
+  LOBBIES: 'lobbies',        // ask for the lobby list
   LEAVE: 'leave',
   READY: 'ready',
   START: 'start',
@@ -73,6 +76,7 @@ export const MSG = Object.freeze({
   ERROR: 'error',
   LEADERBOARD: 'leaderboard', // online players and their money, richest first
   PRESENCE: 'presence',
+  LOBBY_LIST: 'lobby_list',  // every listed table: { lobbies: [lobbyFromSnapshot...] }
 });
 
 export const SUITS = ['clubs', 'diamonds', 'hearts', 'spades']; // ascending tiebreak order

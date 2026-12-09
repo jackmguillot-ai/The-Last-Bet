@@ -180,10 +180,11 @@ export class TableHUD {
 
   _tableLabel(state) {
     const caps = this.network.caps || {};
-    if (caps.kind === 'offline') return state.isPrivate ? 'PRIVATE TABLE · OFFLINE' : 'OFFLINE TABLE';
-    if (!state.isPrivate) return caps.kind === 'arka' || caps.kind === 'arka-test' ? 'PUBLIC TABLE · ARKA' : 'PUBLIC TABLE';
+    const name = state.name && !/^PRIVATE/.test(state.name) ? state.name + ' · ' : '';
+    if (caps.kind === 'offline') return state.isPrivate ? 'PRIVATE TABLE · OFFLINE' : name + 'OFFLINE';
+    if (!state.isPrivate) return name + (caps.kind === 'arka' || caps.kind === 'arka-test' ? 'PUBLIC · ARKA' : 'PUBLIC');
     if (state.code === 'SOLO') return 'PRIVATE TABLE · OFFLINE';
-    return `PRIVATE TABLE · ${state.code || '—'}`;
+    return `${name}PRIVATE · ${state.code || '—'}`;
   }
 
   _counts(state) {
@@ -284,6 +285,7 @@ export class TableHUD {
     const lobby = LOBBY_PHASES.has(state.phase);
     this.info.classList.toggle('hidden', !lobby && state.phase !== PHASE.COUNTDOWN);
     const line = (label, value, cls = '') => h('div', { class: 'li-row ' + cls }, h('span', { class: 'li-l' }, label), h('span', { class: 'li-v' }, value));
+    if (state.name) I.append(line('TABLE', state.name, 'table-name'));
     I.append(line('HOST', host ? host.username + (host.id === me?.id ? ' (you)' : '') + (host.connected ? '' : ' · away') : '—'));
     const bots = c.room - c.humans;
     I.append(line('PLAYERS', `${c.humans} player${c.humans === 1 ? '' : 's'}${bots ? ` + ${bots} house` : ''}`));
@@ -513,7 +515,7 @@ export class TableHUD {
         st = (all.length >= 5 ? bestHand(all) : madeHand(all)).name.toUpperCase();
         if (seat.allIn) st = 'ALL IN · ' + st;
       } else if (seat && me.cards && me.cards.length && !looked) st = 'LOOK AT YOUR CARDS [P]';
-      else if (!seat) st = 'SITTING OUT';
+      else if (!seat) st = me.seat == null ? 'WATCHING' : 'SITTING OUT';
     }
     const hl = state.phase === PHASE.PLAYING ? this.house.myLine(state, me) : null;
     let houseCards = null;
@@ -690,7 +692,7 @@ export class TableHUD {
           }));
         } else A.append(h('div', { class: 'hint skip-tally' }, label));
       }
-      if (!seated) hint('You are watching from the rail.');
+      if (!seated) hint('You are watching from the rail. A chair is yours when this night ends.');
       else if (me.status === STATUS.ELIMINATED) hint('You have been settled. Watch, or leave.');
       else if (state.poker && state.phase === PHASE.PLAYING) this._pokerActions(state, me, { btn, row, hint, leanBtn });
       else if (houseOn && state.phase === PHASE.PLAYING) this.house.actions(state, me, A, { btn, row, hint, leanBtn });
