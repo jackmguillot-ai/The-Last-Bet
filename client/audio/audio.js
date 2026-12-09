@@ -2,6 +2,8 @@
 // game ships with no audio files. Buses: music, ambience, sfx, voice, each
 // feeding the master (with a shared room reverb send).
 
+import { GunFoley } from './gunFoley.js';
+
 export class AudioEngine {
   constructor() {
     this.ctx = null;
@@ -33,6 +35,8 @@ export class AudioEngine {
     this.reverb.connect(this.reverbOut).connect(this.master);
     this.noise = this._noiseBuffer(2);
     this.applyVolumes();
+    this.foley = new GunFoley(this);
+    this.foley.warm();
     this.started = true;
   }
 
@@ -328,43 +332,20 @@ export class AudioEngine {
     }
   }
   // ------------------------------------------------------------ the revolver
-  // A .44 indoors: a hard crack, the blast's body, a chest-deep thump, a
-  // clipped (overdriven) peak, the room answering for seconds afterward,
-  // then ringing ears. Everything else in the mix ducks under it.
+  // A heavy revolver indoors (gunFoley.js renders the report itself: the
+  // crack, the blast, the thump, the frame's ring, the room answering);
+  // here the rest of the moment: the shells shiver in the cylinder, glasses
+  // on the bar, ringing ears, the wet impact, and the room going deaf.
   gunshot(pan = 0) {
     if (!this.ctx) return;
     const ctx = this.ctx, t = ctx.currentTime + 0.01;
-    const drive = ctx.createWaveShaper();
-    const curve = new Float32Array(1024);
-    for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; curve[i] = Math.tanh(x * 4) * 0.9; }
-    drive.curve = curve;
-    const shot = ctx.createGain(); shot.gain.value = 1.0;
-    drive.connect(shot); this._out(shot, 'sfx', pan * 0.4, 1.4);
-    // the crack: bright, a few milliseconds
-    const n1 = this._noise();
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
-    const g1 = ctx.createGain(); this._env(g1, t, 0.0008, 2.2, 0.05);
-    n1.connect(hp).connect(g1).connect(drive); n1.start(t, Math.random()); n1.stop(t + 0.12);
-    // the body: broadband, falling
-    const n2 = this._noise();
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(9000, t); lp.frequency.exponentialRampToValueAtTime(400, t + 0.35);
-    const g2 = ctx.createGain(); this._env(g2, t, 0.001, 1.8, 0.45);
-    n2.connect(lp).connect(g2).connect(drive); n2.start(t, Math.random()); n2.stop(t + 0.6);
-    // the thump in your chest
-    const o = ctx.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(28, t + 0.4);
-    const og = ctx.createGain(); this._env(og, t, 0.002, 2.4, 0.5);
-    o.connect(og).connect(drive); o.start(t); o.stop(t + 0.6);
-    // the room: a long, dark slap-back off the walls
-    const n3 = this._noise();
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 650; bp.Q.value = 0.6;
-    const g3 = ctx.createGain(); this._env(g3, t + 0.06, 0.02, 0.35, 1.6);
-    n3.connect(bp).connect(g3); this._out(g3, 'sfx', -pan * 0.3, 1.2); n3.start(t + 0.06, Math.random()); n3.stop(t + 1.9);
-    // the shell rattles in the cylinder, glasses shiver on the bar
+    this.foley.play('shot', pan * 0.4, 1.15, 1.1, t);
+    // a second, darker copy of the report off the far side of the room
+    this.foley.play('shot', -pan * 0.5, 0.18, 1.6, t + 0.083);
     for (let i = 0; i < 5; i++) {
       const tt = t + 0.18 + i * 0.045 + Math.random() * 0.03;
       const r = ctx.createOscillator(); r.type = 'triangle'; r.frequency.value = 2400 + Math.random() * 2600;
-      const rg = ctx.createGain(); this._env(rg, tt, 0.001, 0.04, 0.18);
+      const rg = ctx.createGain(); this._env(rg, tt, 0.001, 0.03, 0.18);
       r.connect(rg); this._out(rg, 'sfx', Math.random() - 0.5, 0.5); r.start(tt); r.stop(tt + 0.25);
     }
     // ringing ears
@@ -420,43 +401,13 @@ export class AudioEngine {
     thud(t + 0.41, 130, 0.16); // the other
   }
   // steel lifted off felt: a scrape and the weight of it
-  gunPickup(pan = 0) {
-    if (!this.ctx) return;
-    const ctx = this.ctx, t = ctx.currentTime;
-    const n = this._noise();
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(1200, t); bp.frequency.linearRampToValueAtTime(2200, t + 0.25); bp.Q.value = 2;
-    const g = ctx.createGain(); this._env(g, t, 0.03, 0.12, 0.25);
-    n.connect(bp).connect(g); this._out(g, 'sfx', pan, 0.3); n.start(t, Math.random()); n.stop(t + 0.35);
-    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = 1650;
-    const og = ctx.createGain(); this._env(og, t + 0.05, 0.001, 0.05, 0.3);
-    o.connect(og); this._out(og, 'sfx', pan, 0.4); o.start(t + 0.05); o.stop(t + 0.4);
-  }
-  // the hammer drawn back: two clean clicks, the cylinder turning
-  gunCock(pan = 0) {
-    if (!this.ctx) return;
-    const ctx = this.ctx, t = ctx.currentTime;
-    for (const [d, f, v] of [[0, 3200, 0.32], [0.075, 2400, 0.42]]) {
-      const n = this._noise();
-      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 6;
-      const g = ctx.createGain(); this._env(g, t + d, 0.0005, v, 0.025);
-      n.connect(bp).connect(g); this._out(g, 'sfx', pan, 0.6); n.start(t + d, Math.random()); n.stop(t + d + 0.05);
-      const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = f * 0.37;
-      const og = ctx.createGain(); this._env(og, t + d, 0.0005, v * 0.15, 0.02);
-      o.connect(og); this._out(og, 'sfx', pan, 0.4); o.start(t + d); o.stop(t + d + 0.04);
-    }
-  }
+  gunPickup(pan = 0) { if (this.ctx) this.foley.play('pickup', pan, 0.9, 0.3); }
+  // the hammer drawn back: the thumb, the turning, the stop, full cock
+  gunCock(pan = 0) { if (this.ctx) this.foley.play('cock', pan, 1, 0.55); }
+  // the hammer falling on nothing
+  dryFire(pan = 0) { if (this.ctx) this.foley.play('dryClick', pan, 1, 0.75); }
   // laid back down on the felt
-  gunDown(pan = 0) {
-    if (!this.ctx) return;
-    const ctx = this.ctx, t = ctx.currentTime;
-    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(210, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.08);
-    const g = ctx.createGain(); this._env(g, t, 0.001, 0.35, 0.12);
-    o.connect(g); this._out(g, 'sfx', pan, 0.3); o.start(t); o.stop(t + 0.16);
-    const n = this._noise();
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
-    const ng = ctx.createGain(); this._env(ng, t, 0.001, 0.12, 0.06);
-    n.connect(lp).connect(ng); this._out(ng, 'sfx', pan, 0.2); n.start(t, Math.random()); n.stop(t + 0.08);
-  }
+  gunDown(pan = 0) { if (this.ctx) this.foley.play('down', pan, 0.9, 0.3); }
   winner() {
     if (!this.ctx) return;
     const ctx = this.ctx, t = ctx.currentTime;

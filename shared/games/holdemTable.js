@@ -266,6 +266,12 @@ export class HoldemNight {
     for (const pot of r.pots) for (const w of pot.winners) won.set(w.id, (won.get(w.id) || 0) + w.amount);
     const before = new Map(hand.seats.map((s) => [s.id, s.stack - (won.get(s.id) || 0)]));
     if (r.refund) e._emit({ type: 'refund', playerId: r.refund.id, seat: r.refund.seat, amount: r.refund.amount });
+    // the books while the pots are pushed: every stack as it stands before
+    // its winnings (an uncalled bet already back with its owner), and the
+    // pots still on the felt, so no chip is ever in neither place
+    for (const s of hand.seats) { const p = e.getPlayer(s.id); if (p) p.balance = before.get(s.id); }
+    e.pot = r.pots.reduce((m, x) => m + x.amount, 0);
+    e._markDirty();
     const winners = [];
     r.pots.forEach((pot, i) => {
       for (const w of pot.winners) {

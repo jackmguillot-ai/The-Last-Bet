@@ -1,0 +1,21 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#111}canvas{display:block}</style></head><body>
+<script type="module">
+// The revolver alone, studio-lit: view(yaw, pitch, dist), cock(k), swing(k).
+import * as THREE from '../vendor/three/three.module.js';
+import { Builder } from '../world/builder.js';
+import { buildRevolver, HAMMER_BACK } from '../world/revolver3d.js';
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(960, 540); r.setPixelRatio(1); document.body.appendChild(r.domElement);
+r.toneMapping = THREE.ACESFilmicToneMapping;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(location.search.includes("studio") ? 0x8a8680 : 0x1a1612);
+const cam = new THREE.PerspectiveCamera(28, 960 / 540, 0.01, 10);
+scene.add(new THREE.HemisphereLight(0xfff0e0, 0x302820, 1.2));
+const key = new THREE.DirectionalLight(0xfff4e8, 2.6); key.position.set(1, 2, 1.5); scene.add(key);
+const rim = new THREE.DirectionalLight(0xa0b0ff, 1.2); rim.position.set(-1.5, 0.5, -1); scene.add(rim);
+const RV = buildRevolver(new Builder(), 9);
+// stand it up: the gun's "up" (-z) to the world's up
+const holder = new THREE.Group(); holder.rotation.x = Math.PI / 2; holder.add(RV.root); RV.root.position.set(-0.05, -0.012, 0); scene.add(holder);
+window.view = (yaw, pitch = 0.15, d = 0.42) => { cam.position.set(Math.sin(yaw) * Math.cos(pitch) * d, Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d); cam.lookAt(0, 0.0, 0); r.render(scene, cam); };
+window.cock = (k) => { RV.hammer.rotation.y = k * HAMMER_BACK; };
+window.swing = (k) => { RV.crane.rotation.x = k * 1.45; };
+RV.ready.then(() => { window.done = true; view(0); });
+</script></body></html>

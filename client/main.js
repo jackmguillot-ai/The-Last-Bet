@@ -51,7 +51,27 @@ const MENU_LINES = {
   depositShut: [{ text: 'Locked. It will be here.', gesture: 'tap' }],
   idle: [{ text: 'The clock has not moved in years.', gesture: 'tilt' }, { text: 'Rain. Always rain.', gesture: 'idle' }, { text: 'The cameras see you. So do I.', gesture: 'lean' }],
 };
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
+// more of the same voice, so the menu doesn't repeat itself either
+const L = (t, g) => ({ text: t, gesture: g });
+MENU_LINES.welcome.push(L('There you are. I left the light on.', 'beckon'), L('You came back. They always come back.', 'squint'), L('Shake the rain off. Not on the felt.', 'rub'), L('Mm. You smell like outside.', 'savor'), L('Welcome. Don\'t mind the stains. Or the smell.', 'steeple'));
+MENU_LINES.play.push(L('Yes. Come closer.', 'beckon'), L('Good. The cards were getting lonely.', 'caress'), L('Finally.', 'savor'));
+MENU_LINES.choose.push(L('Pick one. I\'ll be dealing either way.', 'steeple'), L('Cards, or the gun? Hmm?', 'peer'), L('Choose carefully. Or don\'t. It amuses me either way.', 'chuckle'));
+MENU_LINES.private.push(L('Just you and yours. Cozy. Like a grave.', 'chuckle'), L('Lock the door behind your friends.', 'hush'));
+MENU_LINES.lobbies.push(L('Listen. Every one of those tables is breathing.', 'hush'), L('So many chairs. So few of them will empty politely.', 'squint'));
+MENU_LINES.character.push(L('Turn around. Let me see all of you.', 'peer'), L('A new face? I\'ll remember the old one.', 'squint'));
+MENU_LINES.stats.push(L('Every win. Every loss. Every flinch.', 'steeple'), L('Numbers don\'t lie. You do.', 'chuckle'));
+MENU_LINES.leaderboard.push(L('The richest. And the soonest to be visited.', 'squint'), L('Look at them. Fat little purses.', 'rub'));
+MENU_LINES.settings.push(L('Louder, quieter. I\'ll still be here.', 'stare'), L('Change what you like. Not me.', 'tilt'));
+MENU_LINES.deposit.push(L('The case. It remembers your fingerprints.', 'caress'), L('Hide it from me. Go on. Try.', 'chuckle'));
+MENU_LINES.idle.push(L('I can wait. I am very good at waiting.', 'steeple'), L('Listen. Something in the walls.', 'hush'), L('Your heart is louder than the rain.', 'savor'), L('Still here? Good.', 'peer'), L('I don\'t blink much. Have you noticed?', 'stare'), L('Hm.', 'twitch'));
+// never the same line twice running, per list
+const _lastPick = new Map();
+const pick = (a) => {
+  let i = Math.floor(Math.random() * a.length);
+  if (a.length > 1 && i === _lastPick.get(a)) i = (i + 1 + Math.floor(Math.random() * (a.length - 1))) % a.length;
+  _lastPick.set(a, i);
+  return a[i];
+};
 
 async function boot() {
   try {

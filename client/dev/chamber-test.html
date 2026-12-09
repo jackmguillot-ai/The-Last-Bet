@@ -121,7 +121,7 @@ const stepFrame = async (render) => {
     room.chamber.onEvent(x);
     if (x.type === 'eliminated' && x.game !== 'chamber') room.exec.start(x.playerId, x.seat, x.playerId === 'p0');
   }
-  t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); dealerView.update(1 / 30); room.update(1 / 30, t);
+  t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); room.update(1 / 30, t);
   if (cam) { w.turn.yaw = 0; w.turn.pitch = 0; w.roll = 0; w.setView(cam, true); }
   if (render) w.render();
 };

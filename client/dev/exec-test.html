@@ -22,7 +22,7 @@ seating.setTable(table);
 const items = new TableItemsView(seating);
 const room = new Room3D(w, { seating, dealerView, items });
 room.setMode('table');
-window.world = w; window.room = room; window.seating = seating;
+window.world = w; window.room = room; window.seating = seating; window.dealerView = dealerView;
 let t = 0, cam = null;
 window.setCam = (c) => { cam = c; };
 const head = (seat) => { const k = seat === 0 ? 'ME' : 'S' + seat; const f = seatFrame(SLOT_ANG[k]); return [f.x - f.nx * 0.03, 1.27, f.z - f.nz * 0.03]; };
@@ -38,6 +38,7 @@ window.preset = (name, seat = 3) => {
     face: { pos: [h[0] * 0.55, 1.3, h[2] * 0.55], look: [h[0], 1.2, h[2]], fov: 30 },
     behind: { pos: [h[0] * 1.6, 1.6, h[2] * 1.6], look: [h[0] * 0.8, 1.1, h[2] * 0.8], fov: 42 },
     felt: { pos: [0.0, 2.3, 0.2], look: [0, 0.78, -0.15], fov: 50 },
+    dface: { pos: [0.1, 1.5, -0.35], look: [-0.05, 1.3, -1.3], fov: 40 },
   };
   // close on the gun wherever it is, from in front of / beside / below the hand
   const g = new THREE.Vector3(); room.exec.gun.getWorldPosition(g);
@@ -58,7 +59,7 @@ window.kill = (seat, style) => {
 window.revive = () => { for (const p of players) p.status = 'playing'; seating.setTable(table); room.exec.reset(); };
 const step = (k) => {
   for (let i = 0; i < k; i++) {
-    t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); dealerView.update(1 / 30); room.update(1 / 30, t);
+    t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); room.update(1 / 30, t);
     if (cam) { w.turn.yaw = 0; w.turn.pitch = 0; w.setView(cam, true); }
   }
 };

@@ -38,7 +38,7 @@ window.camOwner = (seat) => {
 };
 const step = (k) => {
   for (let i = 0; i < k; i++) {
-    t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); dealerView.update(1 / 30); room.update(1 / 30, t);
+    t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); room.update(1 / 30, t);
     if (cam) { w.turn.yaw = 0; w.turn.pitch = 0; w.setView(cam, true); }
   }
 };

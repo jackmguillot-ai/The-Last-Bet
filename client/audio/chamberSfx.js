@@ -84,46 +84,31 @@ export class ChamberSfx {
       // the revolver
       case 'gunUp': this.a.gunPickup(pan); break;
       case 'gunDown': this.a.gunDown(pan); break;
-      case 'gunDrop':
-        this._thump(t, 160, 60, 0.55, 0.18, pan, 0.3);
-        this._tick(t, 1500, 2, 0.25, 0.05, pan, 0.3);
-        this._thump(t + 0.14, 130, 70, 0.18, 0.1, pan, 0.25);
-        break;
-      case 'swingOut': this._tick(t, 2800, 8, 0.22, 0.03, pan, 0.4); this._ring(t + 0.01, [2350, 3900], 0.03, 0.3, pan); break;
-      case 'snap':
-        this._tick(t, 2200, 4, 0.5, 0.025, pan, 0.5);
-        this._tick(t + 0.012, 4200, 6, 0.25, 0.03, pan, 0.4);
-        this._thump(t, 260, 120, 0.2, 0.06, pan, 0.3);
-        break;
-      case 'spin': {
-        // the cylinder freewheeling: clicks slowing down
-        let dt = 0;
-        for (let i = 0; i < 22; i++) { const gap = 0.022 + i * i * 0.0011; dt += gap; this._tick(t + dt, 3600 - i * 40, 10, 0.12 * (1 - i / 26), 0.01, pan, 0.3); }
-        this._drag(t, dt, 5200, 0.025, pan, 3);
-        break;
-      }
-      case 'spinTick': this._tick(t, 3500, 10, 0.12, 0.01, pan, 0.3); break;
-      case 'index': this._tick(t, 3000, 8, 0.2, 0.015, pan, 0.35); this._tick(t + 0.03, 2400, 7, 0.12, 0.015, pan, 0.3); break;
-      case 'roundIn': this._tick(t, 1900, 3, 0.16, 0.04, pan, 0.25); this._ring(t + 0.03, [3100, 5200], 0.025, 0.12, pan, 0.2); this._tick(t + 0.035, 900, 2, 0.1, 0.03, pan, 0.2); break;
-      case 'pluck': this._tick(t, 2600, 4, 0.14, 0.03, pan, 0.25); this._ring(t + 0.01, [2700, 4600], 0.02, 0.15, pan); break;
-      case 'roundDown': this._ring(t, [3300, 5400, 8100], 0.05, 0.25, pan); this._thump(t, 400, 200, 0.06, 0.04, pan); break;
-      case 'tipOut': for (let i = 0; i < (x.n || 3); i++) { this._ring(t + i * 0.07 + Math.random() * 0.03, [2900 + Math.random() * 600, 5200], 0.045, 0.2, pan); this._thump(t + i * 0.07, 500, 220, 0.05, 0.04, pan); } break;
+      // the revolver's working parts: rendered takes (gunFoley.js)
+      case 'gunDrop': this.a.foley.play('drop', pan, 1, 0.35); break;
+      case 'swingOut': this.a.foley.play('swingOut', pan, 0.9, 0.4); break;
+      case 'snap': this.a.foley.play('snap', pan, 1, 0.5); break;
+      case 'spin': this.a.foley.play('spin', pan, 0.9, 0.35); break;
+      case 'spinTick': this.a.foley.play('index', pan, 0.45, 0.3); break;
+      case 'index': this.a.foley.play('index', pan, 0.8, 0.35); break;
+      case 'roundIn': this.a.foley.play('roundIn', pan, 0.9, 0.3); break;
+      case 'pluck': this.a.foley.play('pluck', pan, 0.8, 0.3); break;
+      case 'roundDown': this.a.foley.play('roundDown', pan, 0.8, 0.25); break;
+      case 'tipOut': this.a.foley.play('tipOut', pan, 0.9, 0.35); if ((x.n || 3) > 3) this.a.foley.play('tipOut', pan, 0.5, 0.35, t + 0.11); break;
       case 'tinDrop': this._ring(t, [1350, 2210, 3500], 0.08, 0.5, pan, 0.4); this._thump(t, 300, 150, 0.1, 0.08, pan); break;
       case 'pocket': this._drag(t, 0.35, 900, 0.07, pan, 1); this._tick(t + 0.3, 1200, 2, 0.06, 0.04, pan, 0.15); break;
-      case 'cockStart': this._tick(t, 1600, 2, 0.05, 0.03, pan, 0.15); break;
+      case 'cockStart': this.a.foley.play('thumb', pan, 0.8, 0.15); break;
       case 'cock': case 'secondCock': this.a.gunCock(pan); if (kind === 'secondCock') this._ring(t + 0.1, [1900, 3100], 0.03, 0.4, pan); break;
       case 'hush':
         // the room holds its breath: everything else falls away, one heartbeat
         this.a.heartbeat(x.self ? 3 : 2);
         break;
       case 'dryClick':
-        // the hammer falls on nothing
-        this._tick(t, 3600, 5, 0.6, 0.02, pan, 0.7);
-        this._tick(t + 0.006, 1700, 4, 0.35, 0.04, pan, 0.6);
-        this._thump(t, 330, 160, 0.18, 0.05, pan, 0.5);
+        // the hammer falls on nothing: one dead snap, the room hearing it
+        this.a.dryFire(pan);
         break;
       case 'shot': this.a.gunshot(pan); break;
-      case 'peek': this._tick(t, 2500, 6, 0.06, 0.02, pan, 0.3); break;
+      case 'peek': this.a.foley.play('index', pan, 0.3, 0.3); break;
       // the cups
       case 'cupDown': this._ring(t, [880, 1420, 2330], 0.06, 0.35, pan, 0.4); this._thump(t, 220, 120, 0.14, 0.07, pan); break;
       case 'cupsLift': for (let i = 0; i < (x.n || 5); i++) { const d = i * 0.06 + Math.random() * 0.04; this._ring(t + d, [930 + i * 17, 1510 + i * 23], 0.03, 0.4, 0, 0.5); this._drag(t + d, 0.12, 2500, 0.02, 0, 2); } break;

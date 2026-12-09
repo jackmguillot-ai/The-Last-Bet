@@ -208,36 +208,90 @@ const DARKWOOD = (x, y, z) => {
   return mulc(hex('#3a1c10'), 0.62 + g * 0.3 + fbm3(x * 40, y * 40, z * 40, 6) * 0.2);
 };
 const M_BRASS = [0.3, 0.75, 0];
+// blued steel worn silver where hands and holsters rub it: the muzzle, the
+// cylinder's front, the edges of the frame
+const WORN_C = (x, y, z) => {
+  const blue = mixc(hex('#262a33'), hex('#3e424c'), smoothstep(0.4, 0.8, fbm3(x * 110, y * 110, z * 110, 4)) * 0.8);
+  const wear = smoothstep(0.6, 0.82, fbm3(x * 45 + 3, y * 45, z * 45, 6)) * 0.55 + smoothstep(0.14, 0.18, x) * 0.25;
+  return mixc(blue, hex('#9a9ca4'), Math.min(0.7, wear));
+};
+// walnut panels, checkered in diamonds, darker where palms have been
+const CHECKER_WOOD = (x, y, z) => {
+  const u = x * 0.8 + z * 0.6, v = -x * 0.6 + z * 0.8;
+  const diamond = Math.abs(Math.sin(u * 1400)) * Math.abs(Math.sin(v * 1400));
+  const grain = Math.abs(Math.sin(x * 240 + fbm3(x * 9, y * 30, z * 30, 4) * 8));
+  return mulc(hex('#4a2614'), 0.45 + 0.25 * grain + 0.35 * smoothstep(0.15, 0.55, diamond));
+};
 
 function chamberFrame() {
   const sc = new Sculpt({ wSigma: 0.01, cSigma: 0.001 });
-  const yc = GUN_YC, S = { col: STEEL_C, mat: M_METAL, k: 0.0015 };
-  const GRIP = (x, y, z) => mulc(hex('#4a2a18'), 0.7 + 0.5 * Math.abs(Math.sin((x * 300 + fbm3(x * 50, y * 50, z * 50) * 6))));
-  // the barrel, its rib and sight, and the shroud under it for the ejector rod
-  sc.add(limb([0.044, yc, 0], [0.172, yc, 0], 0.0078, 0.0072), S);
+  const yc = GUN_YC, S = { col: WORN_C, mat: M_METAL, k: 0.0015 }, Sf = { col: WORN_C, mat: M_METAL, k: 0.0006 };
+  // the barrel: a heavy tapered tube, the rib along its top with a ramped
+  // front sight, the shroud under it for the ejector rod, a crowned muzzle
+  sc.add(limb([0.044, yc, 0], [0.172, yc, 0], 0.0079, 0.0071), S);
   sc.add(rbox([0.106, yc, -0.0085], [0.066, 0.0024, 0.0024], 0.0012), S);
-  sc.add(rbox([0.166, yc, -0.0112], [0.004, 0.0012, 0.0032], 0.0008), S);
+  sc.add(rbox([0.163, yc, -0.0118], [0.0065, 0.0009, 0.0026], 0.0006, rotXYZ(0, 0.32, 0)), Sf);   // the ramp
+  sc.add(rbox([0.1675, yc, -0.0134], [0.0022, 0.0009, 0.0026], 0.0005), Sf);                    // the blade
   sc.add(limb([0.046, yc, 0.0112], [0.114, yc, 0.0102], 0.0046, 0.004), S);
+  sc.add(torus([0.1718, yc, 0], 0.0052, 0.0013, rotXYZ(0, 0, Math.PI / 2)), Sf);                 // the crown
   sc.sub(limb([0.15, yc, 0], [0.19, yc, 0], 0.0034, 0.0034), { col: hex('#050505'), mat: M_METAL, k: 0.0008 });
+  // where the barrel meets the frame: a shoulder, and the small gap in front of the cylinder
+  sc.add(cyl([0.0455, yc, 0], 0.0094, 0.0035, 0.0012, 'x'), S);
   // the frame, a window right through it where the cylinder sits
   sc.add(rbox([0.01, yc, 0.011], [0.036, 0.0085, 0.025], 0.004), S);
   sc.sub(rbox([0.0105, yc, 0.0105], [0.0215, 0.02, 0.0205], 0.0015), { col: hex('#141416'), mat: M_METAL, k: 0.0008 });
   // the lug that carries the crane, under the front of the window
-  sc.add(rbox([0.04, yc + 0.003, 0.043], [0.0065, 0.0075, 0.009], 0.003), S);
-  // a sight groove along the top strap, the slot the hammer rides in
+  sc.add(rbox([0.035, yc + 0.002, 0.035], [0.012, 0.0085, 0.0045], 0.004), { col: WORN_C, mat: M_METAL, k: 0.007 });
+  // the top strap: a sighting groove, the rear-sight notch, the slot the hammer rides in
   sc.sub(rbox([-0.004, yc, -0.0145], [0.014, 0.0011, 0.0018], 0.0005), { col: hex('#101012'), mat: M_METAL, k: 0.0005 });
+  sc.sub(rbox([-0.0175, yc, -0.0145], [0.0016, 0.0011, 0.0026], 0.0003), { col: hex('#0c0c0e'), mat: M_METAL, k: 0.0003 });
   sc.sub(rbox([-0.025, yc, -0.004], [0.0095, 0.0033, 0.012], 0.001), { col: hex('#101012'), mat: M_METAL, k: 0.0006 });
-  // side-plate screws
+  // the cylinder latch, a ribbed thumbpiece on the left side plate
+  sc.add(rbox([-0.011, yc - 0.0098, 0.0035], [0.0058, 0.0016, 0.0036], 0.0011), Sf);
+  for (let i = 0; i < 4; i++) sc.sub(rbox([-0.0152 + i * 0.0028, yc - 0.0115, 0.0035], [0.0005, 0.0006, 0.004], 0.0002), { col: hex('#0e0e10'), mat: M_METAL, k: 0.0002 });
+  // the side plate's seam
+  sc.sub({ d: (x, y, z) => Math.max(Math.abs(Math.hypot((x + 0.006) / 1.25, z - 0.022) - 0.017) - 0.0003, Math.abs(Math.abs(y - yc) - 0.0085) - 0.0004, -(z - 0.006)), bound: [-0.006, yc, 0.022, 0.03] }, { col: hex('#0c0c0e'), mat: M_METAL, k: 0.0002 });
+  // side-plate screws, slotted
   for (const [x, z] of [[-0.012, 0.031], [0.03, 0.03], [-0.019, 0.004]]) {
-    for (const sy of [-1, 1]) sc.add(ellipsoid([x, yc + sy * 0.0084, z], [0.0018, 0.0008, 0.0018]), { col: hex('#5a5a60'), mat: M_METAL, k: 0.0004 });
+    for (const sy of [-1, 1]) {
+      sc.add(ellipsoid([x, yc + sy * 0.0085, z], [0.0019, 0.0008, 0.0019]), { col: hex('#6a6a70'), mat: M_METAL, k: 0.0004 });
+      sc.sub(rbox([x, yc + sy * 0.0094, z], [0.0019, 0.0004, 0.00028], 0.0001, rotXYZ(0, 0.5 + x * 40, 0)), { col: hex('#141416'), mat: M_METAL, k: 0.0001 });
+    }
   }
-  // the grip, raking down and back, with its butt cap
-  sc.add(flatLimb([-0.02, yc, 0.01], [-0.06, yc, 0.075], 0.014, 0.016, 0.7, [0, 1, 0]), { col: GRIP, mat: [0.45, 0, 0], k: 0.006 });
-  sc.add(ellipsoid([-0.061, yc, 0.083], [0.012, 0.0095, 0.006], rotXYZ(0, -0.55, 0)), S);
-  // trigger guard and trigger
+  // the grip: steel front and back straps, checkered walnut panels with a
+  // brass medallion, the butt cap and a lanyard ring
+  // (a full hand's worth: deep front to back, flaring toward the butt)
+  // (flattened side to side: the 'up' handed to flatLimb lies in the gun's
+  // own plane, square to the grip's rake, so the narrow axis is y)
+  const GUP = [0.86, 0, 0.5];
+  sc.add(flatLimb([-0.015, yc, 0.016], [-0.045, yc, 0.067], 0.0172, 0.0195, 0.72, GUP), { col: WORN_C, mat: M_METAL, k: 0.006 });
+  for (const sy of [-1, 1]) {
+    sc.add(flatLimb([-0.017, yc + sy * 0.0032, 0.021], [-0.044, yc + sy * 0.0032, 0.064], 0.0152, 0.0172, 0.72, GUP), { col: CHECKER_WOOD, mat: [0.5, 0, 0.1], k: 0.004 });
+    sc.add(ellipsoid([-0.031, yc + sy * 0.0153, 0.043], [0.0034, 0.0008, 0.0034]), { col: BRASS_C, mat: M_BRASS, k: 0.0006 });
+  }
+  sc.add(ellipsoid([-0.048, yc, 0.076], [0.0185, 0.0128, 0.0062], rotXYZ(0, -0.52, 0)), S);
+  sc.add(torus([-0.055, yc, 0.0855], 0.0045, 0.0011, rotXYZ(0, -0.52, 0)), Sf);
+  // trigger guard and a serrated trigger
   sc.add(torus([0.002, yc, 0.036], 0.011, 0.0022), S);
-  sc.add(limb([0.002, yc, 0.031], [-0.003, yc, 0.045], 0.0024, 0.0017), S);
-  return { sc, min: [-0.08, -0.004, -0.022], max: [0.192, 0.028, 0.096], h: 0.0011 };
+  sc.add(limb([0.002, yc, 0.031], [-0.003, yc, 0.045], 0.0024, 0.0017), { col: (x, y, z) => mulc(hex('#3a3a40'), 0.7 + 0.4 * (Math.sin(z * 2600) > 0 ? 1 : 0)), mat: M_METAL, k: 0.0008 });
+  return { sc, min: [-0.08, -0.008, -0.022], max: [0.192, 0.032, 0.096], h: 0.0009 };
+}
+
+// the crane (yoke) the cylinder swings out on, with the ejector rod and its
+// knurled head, in the crane's own frame (its pivot at the origin)
+function chamberCrane() {
+  const sc = new Sculpt({ wSigma: 0.006, cSigma: 0.0006 });
+  const S = { col: WORN_C, mat: M_METAL, k: 0.0008 };
+  const cy = -0.0085, cz = -0.023;
+  // the yoke: a short arm from the cylinder's front face down to the pivot,
+  // the pivot barrel lying in a groove along the frame's lower edge
+  sc.add(flatLimb([0.0335, cy * 0.6, cz + 0.005], [0.0335, -0.0005, -0.001], 0.0034, 0.0029, 0.55, [1, 0, 0]), S);
+  sc.add(cyl([0.036, 0, 0], 0.0026, 0.011, 0.0008, 'x'), S);
+  // the ejector rod along the cylinder's axis, its knurled head at the muzzle end
+  sc.add(limb([0.031, cy, cz], [0.1045, cy, cz], 0.0021, 0.0021), { col: hex('#3a3a42'), mat: M_METAL, k: 0.0005 });
+  const knurl = (x, y, z) => mulc(hex('#4a4a52'), 0.55 + 0.5 * (Math.sin(Math.atan2(z - cz, y - cy) * 14) > 0 ? 1 : 0));
+  sc.add(cyl([0.106, cy, cz], 0.0033, 0.0026, 0.0009, 'x'), { col: knurl, mat: M_METAL, k: 0.0005 });
+  return { sc, min: [0.022, -0.013, -0.028], max: [0.111, 0.004, 0.004], h: 0.0005 };
 }
 
 // the cylinder alone, centred on its axis (x), 6 bored chambers, fluted
@@ -263,14 +317,15 @@ function chamberCylinder() {
 // the hammer, about its pivot (the origin), in the gun's own axes
 function chamberHammer() {
   const sc = new Sculpt({ wSigma: 0.006, cSigma: 0.0006 });
-  const S = { col: STEEL_C, mat: M_METAL, k: 0.0012 };
+  const S = { col: WORN_C, mat: M_METAL, k: 0.0012 };
   sc.add(cyl([0, 0, 0], 0.0042, 0.0026, 0.0008, 'y'), S);
   sc.add(rbox([-0.002, 0, -0.007], [0.0052, 0.0025, 0.0085], 0.0018, rotXYZ(0, 0.35, 0)), S);
-  // the spur, checkered for the thumb
-  const knurl = (x, y, z) => mulc(hex('#2a2a2e'), 0.6 + 0.5 * (Math.sin(x * 2200) * Math.sin(z * 2200) > 0 ? 1 : 0));
-  sc.add(limb([-0.006, 0, -0.014], [-0.02, 0, -0.03], 0.0034, 0.0026), { col: knurl, mat: M_METAL, k: 0.002 });
+  // the spur: a broad, checkered paddle curling back over the grip for the thumb
+  const knurl = (x, y, z) => mulc(hex('#3a3c44'), 0.6 + 0.45 * (Math.sin(x * 2200) * Math.sin(z * 2200) > 0 ? 1 : 0));
+  sc.add(flatLimb([-0.004, 0, -0.012], [-0.0125, 0, -0.0175], 0.0042, 0.0046, 0.62, [-0.5, 0, 0.86]), S);
+  sc.add(ellipsoid([-0.0158, 0, -0.0178], [0.0058, 0.0029, 0.0028], rotXYZ(0, -0.25, 0)), { col: knurl, mat: M_METAL, k: 0.0016 });
   sc.add(limb([0.003, 0, -0.011], [0.009, 0, -0.0085], 0.0015, 0.0011), S); // the firing pin nose
-  return { sc, min: [-0.026, -0.0045, -0.036], max: [0.014, 0.0045, 0.008], h: 0.0005 };
+  return { sc, min: [-0.024, -0.0045, -0.024], max: [0.014, 0.0045, 0.008], h: 0.0005 };
 }
 
 // the turntable's foot: turned dark wood, brass ring, ratchet teeth, the
@@ -374,5 +429,5 @@ function roundTin() {
 
 export const PROPS = {
   chair, sheet, deerSkull, saint, revolver, jarThings,
-  chamberFrame, chamberCylinder, chamberHammer, turntableBase, turntableBoom, turntableCarriage, bidCup, croupierCane, roundBlock, spentDish, roundTin,
+  chamberFrame, chamberCylinder, chamberHammer, chamberCrane, turntableBase, turntableBoom, turntableCarriage, bidCup, croupierCane, roundBlock, spentDish, roundTin,
 };

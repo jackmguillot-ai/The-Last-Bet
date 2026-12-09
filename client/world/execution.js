@@ -14,6 +14,7 @@ import * as THREE from '../vendor/three/three.module.js';
 import { TABLE, SLOT_ANG, DEALER_Z, seatFrame } from './layout3d.js';
 import { geometryFrom, sculptMaterial } from './materials.js';
 import { glow } from './geom.js';
+import { buildRevolver, HAMMER_BACK, CH_R, CYL_REAR } from './revolver3d.js';
 import { woundHead, decorateWound } from './gore.js';
 import { STATUS } from '../../shared/constants.js';
 
@@ -71,13 +72,22 @@ export class Execution {
     this.time = 0;
     this.gun = new THREE.Group();
     world.scene.add(this.gun);
-    this.gunMesh = null;
-    builder.prop('revolver', 6).then((g) => {
-      const m = new THREE.Mesh(geometryFrom(g, { skinned: false }), sculptMaterial({ skinned: false }));
-      m.castShadow = true; m.receiveShadow = true;
-      this.gun.add(m);
-      this.gunMesh = m;
-    });
+    // the same gun as THE CHAMBER's, in its working parts: the hammer goes
+    // back under his thumb and the cylinder turns a chamber as it does
+    this.rv = buildRevolver(builder, 6);
+    this.gun.add(this.rv.root);
+    // six rounds seen at the back of the cylinder, brass with their primers
+    const brass = new THREE.MeshStandardMaterial({ color: 0xb08a3e, roughness: 0.32, metalness: 0.6 });
+    const primer = new THREE.MeshStandardMaterial({ color: 0x8a7650, roughness: 0.4, metalness: 0.5 });
+    const rim = new THREE.CylinderGeometry(0.0049, 0.0049, 0.0014, 14).rotateZ(Math.PI / 2);
+    const cap = new THREE.CylinderGeometry(0.0016, 0.0016, 0.0006, 10).rotateZ(Math.PI / 2);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      const r = new THREE.Mesh(rim, brass); r.position.set(CYL_REAR - 0.0005, Math.sin(a) * CH_R, -Math.cos(a) * CH_R);
+      const p = new THREE.Mesh(cap, primer); p.position.set(CYL_REAR - 0.0013, Math.sin(a) * CH_R, -Math.cos(a) * CH_R);
+      this.rv.cylG.add(r, p);
+    }
+    this.cylTurn = 0;
     // the gun at rest: its world frame
     // standing up: its "up" (-z) is the world's up, its width (y) across
     const gx = REST_DIR.clone(), gz = V(0, -1, 0), gy = gz.clone().cross(gx).normalize();
@@ -253,11 +263,22 @@ export class Execution {
       const t = j.t;
       const crossed = (k) => t0 < k && t >= k;
       if (crossed(T.REACH * 0.85)) this.emit('pickup', j);
-      if (crossed(T.COCK)) this.emit('cock', j);
+      if (crossed(T.COCK - 0.2)) this.emit('cock', j);
       if (t >= T.FIRE && !j.fired) this._fire(j, cast);
       if (crossed(T.PUT)) this.emit('down', j);
       if (t >= T.END) this.jobs.shift();
     }
+    // the hammer under his thumb: drawn back to full cock (the cylinder turns
+    // one chamber with it), held, and let fall on the shot
+    let cock = 0, turn = this.cylTurn;
+    if (j) {
+      const t = j.t;
+      cock = t < T.FIRE ? seg(t, T.COCK - 0.22, T.COCK) : 1 - seg(t, T.FIRE, T.FIRE + 0.025);
+      if (t >= T.HOLD && !j.turned) { j.turned = true; this.cylTurn += Math.PI / 3; }
+      turn = this.cylTurn + (j.turned ? 0 : seg(t, T.COCK - 0.2, T.COCK - 0.02) * (Math.PI / 3));
+    }
+    this.rv.hammer.rotation.y = cock * HAMMER_BACK;
+    this.rv.cylG.rotation.x = turn;
     // the gun: in his hand, or where it lies
     this.held = !!(j && j.t >= T.GRIP - 0.08 && j.t < T.PUT + 0.05);
     if (!this.held) { this.gun.position.copy(this.restP); this.gun.quaternion.copy(this.restQ); }
@@ -327,7 +348,27 @@ export class Execution {
     // the look: at the gun as he takes it, at their face as he aims, the gun again as he lays it down
     const lookGun = (1 - seg(t, T.GRIP, T.LIFT)) + seg(t, T.UP, T.PUT);
     const look = lookGun > 0.5 && t < T.LET ? this.gun.position.clone() : head;
-    return { lean, yaw, look, aim: aimK };
+    // his face through it: wide and lit as he aims, the jaw a little open;
+    // at the shot the eyes close and the head goes back, breathing it in; a
+    // jerk of the head; then the jaw hangs as he looks at what he did, the
+    // head cocked; a finger of his free hand to his lips; and at the end a
+    // slow, satisfied narrowing of the eyes
+    const kA = seg(t, T.AIM, T.FIRE - 0.1) * (1 - seg(t, T.FIRE, T.FIRE + 0.06));
+    const kS = seg(t, T.FIRE, T.FIRE + 0.14) * (1 - seg(t, T.FIRE + 0.5, T.FIRE + 0.7));
+    const kG = seg(t, T.FIRE + 0.72, T.FIRE + 1.3) * (1 - seg(t, T.UP, T.UP + 0.5));
+    const kE = seg(t, T.UP + 0.3, T.PUT) * (1 - seg(t, T.LET, T.END));
+    const bell = (c, w) => Math.exp(-Math.pow((t - c) / w, 2));
+    const tw = bell(T.FIRE + 0.62, 0.03) + 0.6 * bell(T.FIRE + 0.78, 0.025);
+    const face = {
+      lid: -0.24 * kA + 0.82 * kS - 0.2 * kG + 0.38 * kE,
+      jaw: 0.05 * kA + 0.26 * kG,
+      back: 0.24 * kS,
+      tilt: 0.1 * kA + 0.42 * kG,
+      tw: [tw * 0.08, -tw * 0.12, tw * 0.2],
+      glow: Math.max(kA * 0.8, kG),
+      hush: seg(t, T.FIRE + 0.8, T.FIRE + 1.1) * (1 - seg(t, T.UP + 0.15, T.UP + 0.45)),
+    };
+    return { lean, yaw, look, aim: aimK, face };
   }
 
   // His right arm: wrist target (model space), hand frame, fingers. Called

@@ -3,6 +3,8 @@
 // Each entry: { text, gesture } where gesture drives the dealer's animation.
 // {name} {amount} {round} {seat} {count} {winner} are template fields.
 
+import { MORE } from './dealerLinesMore.js';
+
 export const DEALER_NAME = 'THE HOUSE';
 
 export const LINES = {
@@ -461,6 +463,12 @@ export const LINES = {
     { text: '{name} walks out with {amount} of other people\'s courage.', gesture: 'point' },
   ],
 };
+
+// the wider pools (dealerLinesMore.js) join the ones above
+for (const [k, list] of Object.entries(MORE)) {
+  if (!LINES[k]) throw new Error('dealerLinesMore: unknown key ' + k);
+  for (const [text, gesture] of list) LINES[k].push({ text, gesture });
+}
 
 export function fillTemplate(text, params = {}) {
   return text.replace(/\{(\w+)\}/g, (_, k) => (params[k] !== undefined ? String(params[k]) : ''));

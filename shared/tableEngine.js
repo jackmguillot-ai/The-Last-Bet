@@ -113,10 +113,26 @@ export class TableEngine {
     });
   }
 
+  // A line from the key's pool that he has not said lately: each key keeps
+  // a memory of most of its pool, and the last dozen sentences of the night
+  // (across every key: 'Cards.' lives in several) are avoided as well.
   _pickLine(key, params) {
     const pool = LINES[key];
     if (!pool || !pool.length) return null;
-    const line = this.rng.pick(pool);
+    this._saidByKey ||= new Map();
+    this._saidText ||= [];
+    const recent = this._saidByKey.get(key) || [];
+    const all = pool.map((_, i) => i);
+    let cand = all.filter((i) => !recent.includes(i) && !this._saidText.includes(pool[i].text));
+    if (!cand.length) cand = all.filter((i) => !this._saidText.includes(pool[i].text) && i !== recent[recent.length - 1]);
+    if (!cand.length) cand = all.filter((i) => !recent.includes(i));
+    if (!cand.length) cand = all;
+    const i = this.rng.pick(cand), line = pool[i];
+    recent.push(i);
+    while (recent.length > Math.max(0, Math.min(pool.length - 1, Math.ceil(pool.length * 0.7)))) recent.shift();
+    this._saidByKey.set(key, recent);
+    this._saidText.push(line.text);
+    if (this._saidText.length > 12) this._saidText.shift();
     return { text: fillTemplate(line.text, params), gesture: line.gesture };
   }
 

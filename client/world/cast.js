@@ -620,7 +620,10 @@ export class Cast {
     m.rot('thighL', 1.15, 0, 0); m.rot('thighR', 1.15, 0, 0);
     m.rot('shinL', -1.0, 0, 0); m.rot('shinR', -1.0, 0, 0);
     const g = dv.time < dv.gestureUntil ? dv.gestureName : 'idle';
+    const age = dv.time - (dv.gestureAt || 0);
     const st = this._dealerState;
+    const cf = { L: null, R: null };   // a hand frame a gesture insists on
+    const tips = [];                   // fingertips a gesture puts somewhere exact
     const tableY = (TABLE.top - DEALER_LIFT) / DEALER_SCALE + 0.025;
     const rimZ = (-(TABLE.rz + TABLE.rail) - DEALER_Z) / DEALER_SCALE;
     const breath = a.breath || 0;
@@ -656,6 +659,17 @@ export class Cast {
         break;
       }
       case 'lean': L = V(0.34, tableY + 0.02, rimZ + 0.26); R = V(-0.34, tableY + 0.02, rimZ + 0.26); lean += 0.35; break;
+      case 'crawl': {
+        // his fingers walk out across the felt toward whoever he means
+        const tw = dv.target && dv.target.world ? toM(V(...dv.target.world)) : V(0, 0, 1);
+        const d = V(tw.x, 0, Math.max(0.3, tw.z)).normalize(), k = ease(age / 2.6);
+        R = V(-0.12 + d.x * 0.42 * k, tableY + 0.035 + Math.max(0, Math.sin(t * 7)) * 0.014, rimZ + 0.22 + d.z * 0.42 * k);
+        poseR = 'crawl'; lean += 0.2 * k; break;
+      }
+      case 'caress':
+        // stroking the felt, slowly, like the back of an animal
+        R = V(-0.12 + Math.sin(t * 1.2) * 0.11, tableY + 0.025 + Math.max(0, Math.cos(t * 1.2)) * 0.01, rimZ + 0.33 + Math.cos(t * 1.2) * 0.04);
+        poseR = 'caress'; break;
       default: {
         // idle: fingers drumming now and then
         if (Math.sin(t * 0.5) > 0.6) poseR = 'drum';
@@ -702,12 +716,88 @@ export class Cast {
     const hy = yawMe * (ex || (chp && chp.look) ? 0.75 : 0.5) + look * 0.45 + (a.headX || 0) * 0.03;
     // the neck counters the bow, so his face stays on you even as he leans in
     const hp = pitchMe * 0.5 + lean * 0.75;
-    m.rot('neck', -hp * 0.4, hy * 0.4, (a.tilt || 0) * 0.4);
-    m.rot('head', -hp * 0.6, hy * 0.6, (a.tilt || 0) * 0.8);
+    // the face: the gesture's and any passing tic (dealerView), and what the
+    // execution does to it; the head thrown back, a jerk, a cocked tilt
+    const f = a.face || { lidL: 0, lidR: 0, jaw: 0, back: 0, tw: [0, 0, 0] };
+    const xf = ex && ex.face ? ex.face : null;
+    const back = f.back + (xf ? xf.back : 0), tw = xf ? f.tw.map((v, i) => v + xf.tw[i]) : f.tw;
+    const tiltAll = (a.tilt || 0) + (xf ? xf.tilt : 0);
+    m.rot('neck', -hp * 0.4 + back * 0.35, hy * 0.4, tiltAll * 0.4);
+    m.rot('head', -hp * 0.6 + back * 0.65 + tw[0], hy * 0.6 + tw[1], tiltAll * 0.8 + tw[2]);
     // eyes always find you
-    m.eyes(clamp(yawMe - hy, -0.5, 0.5), clamp(pitchMe - hp, -0.4, 0.4));
-    m.lids(clamp(a.blinkK || 0, 0, 1));
-    m.jaw(Math.max(a.talk || 0, chp ? (chp.talk || 0) * (0.5 + 0.5 * Math.abs(Math.sin(t * 11))) : 0) * 0.24 + Math.max(a.grin || 0, chp ? chp.grin || 0 : 0) * 0.02);
+    m.eyes(clamp(yawMe - hy, -0.5, 0.5), clamp(pitchMe - hp + back * 0.5, -0.4, 0.4));
+    const bl = clamp(a.blinkK || 0, 0, 1), xl = xf ? xf.lid : 0;
+    m.lids(clamp(bl + f.lidL + xl, -0.28, 1), clamp(bl + f.lidR + xl, -0.28, 1));
+    m.jaw(Math.max(a.talk || 0, chp ? (chp.talk || 0) * (0.5 + 0.5 * Math.abs(Math.sin(t * 11))) : 0) * 0.24 + Math.max(a.grin || 0, chp ? chp.grin || 0 : 0) * 0.02 + f.jaw + (xf ? xf.jaw : 0));
+    // ---- the gestures that aim at his own face and body
+    {
+      const busyR = !!(ex || (chp && chp.R) || deal), busyL = !!((chp && chp.L) || deal);
+      const hq = m.modelQuat('head'), hFwd = V(0, 0, 1).applyQuaternion(hq), hUp = V(0, 1, 0).applyQuaternion(hq), hRight = V(1, 0, 0).applyQuaternion(hq);
+      const eyeMid = m.modelPos('eyeL').add(m.modelPos('eyeR')).multiplyScalar(0.5);
+      const lips = eyeMid.clone().addScaledVector(hUp, -0.09).addScaledVector(hFwd, 0.035);
+      const cq = m.modelQuat('chest'), bFwd = V(0, 0, 1).applyQuaternion(cq);
+      bFwd.y = 0; bFwd.normalize();
+      st.tipRel ||= {};
+      // the wrist that puts this fingertip at `at`, from where that fingertip
+      // sat relative to the wrist last frame (a guess until it is measured)
+      const wristFor = (side, finger, at, guess) => {
+        const r = st.tipRel[side + finger];
+        return r ? at.clone().sub(r) : guess;
+      };
+      const frame = (Z, Yh) => { const z = Z.clone().normalize(); const y = Yh.clone().addScaledVector(z, -Yh.dot(z)).normalize(); return { X: y.clone().cross(z), Y: y, Z: z }; };
+      const put = (side, W, pose, k = 1) => {
+        if (side === 'L') { L = L.clone().lerp(W, k); if (k > 0.5) poseL = pose; } else { R = R.clone().lerp(W, k); if (k > 0.5) poseR = pose; }
+      };
+      // a long finger to his lips: shh
+      const hush = (side, k) => {
+        if (k <= 0.01) return;
+        const sg = side === 'L' ? 1 : -1;
+        const tip = lips.clone().addScaledVector(hFwd, 0.014);
+        const guess = tip.clone().addScaledVector(hUp, -0.2).addScaledVector(hFwd, 0.05).addScaledVector(hRight, sg * 0.03);
+        put(side, k > 0.5 ? wristFor(side, 'index', tip, guess) : guess, 'hush', k);
+        if (k > 0.5) { cf[side] = frame(hUp.clone().addScaledVector(hRight, -sg * 0.15), hFwd); tips.push({ side, finger: 'index' }); }
+      };
+      const side1 = busyR ? (busyL ? null : 'L') : 'R';
+      if (xf && xf.hush > 0 && !busyL) hush('L', xf.hush);
+      else if (g === 'hush' && side1) hush(side1, ease(age / 0.45));
+      else if (g === 'beckon' && side1) {
+        // the hand out, palm up, one finger curling: come here
+        const sg = side1 === 'L' ? 1 : -1, sh = shoulder(side1);
+        put(side1, sh.clone().add(V(-sh.x * 0.45, -0.2, 0)).addScaledVector(bFwd, 0.4), 'beckon', ease(age / 0.4));
+        cf[side1] = frame(V(-sg * 0.15, 0.3, 1), V(0, -1, 0));
+      } else if (g === 'slit' && side1) {
+        // a thumbnail drawn slowly across his own throat
+        const sg = side1 === 'L' ? 1 : -1;
+        const throat = m.modelPos('neck').lerp(m.modelPos('jaw'), 0.55).addScaledVector(hFwd, 0.06);
+        const u = ease((age - 0.45) / 1.2);
+        const at = throat.clone().addScaledVector(hRight, -sg * 0.075 * (1 - 2 * u));
+        const k = ease(age / 0.45) * (1 - ease((age - 2.1) / 0.4));
+        const guess = at.clone().addScaledVector(hFwd, 0.08).addScaledVector(hUp, -0.06).addScaledVector(hRight, sg * 0.06);
+        put(side1, k > 0.5 ? wristFor(side1, 'thumb', at, guess) : guess, 'slit', k);
+        if (k > 0.5) { cf[side1] = frame(hRight.clone().multiplyScalar(-sg).addScaledVector(hFwd, 0.4), hFwd.clone().addScaledVector(hUp, 0.6)); tips.push({ side: side1, finger: 'thumb' }); }
+      } else if (g === 'steeple' && !busyL && !busyR) {
+        // fingertips together under his chin
+        const C = m.modelPos('chest').addScaledVector(bFwd, 0.3).add(V(0, 0.06, 0));
+        const k = ease(age / 0.5), tap = Math.max(0, Math.sin(t * 5)) * 0.012;
+        const side = V(bFwd.z, 0, -bFwd.x);   // the body's own +x
+        for (const s1 of ['L', 'R']) {
+          const sg = s1 === 'L' ? 1 : -1;
+          const Z = side.clone().multiplyScalar(-sg * 0.42).add(V(0, 0.85, 0)).addScaledVector(bFwd, 0.35);
+          const at = C.clone().addScaledVector(side, sg * (0.006 + tap));
+          const guess = C.clone().addScaledVector(side, sg * 0.12).add(V(0, -0.17, 0)).addScaledVector(bFwd, -0.02);
+          put(s1, k > 0.5 ? wristFor(s1, 'middle', at, guess) : guess, 'steeple', k);
+          if (k > 0.5) { cf[s1] = frame(Z, side.clone().multiplyScalar(sg).add(V(0, 0.25, 0))); tips.push({ side: s1, finger: 'middle' }); }
+        }
+      } else if (g === 'rub' && !busyL && !busyR) {
+        // palms washing each other, slowly, over the felt
+        const C = V(0.02, tableY + 0.17, rimZ + 0.14), k = ease(age / 0.5);
+        const ph = t * 3.1, o = V(Math.sin(ph) * 0.02, Math.cos(ph) * 0.012, 0);
+        put('L', C.clone().add(V(0.085, -0.02, -0.08)).add(o), 'rub', k);
+        put('R', C.clone().add(V(-0.085, -0.02, -0.08)).sub(o), 'rub', k);
+        if (k > 0.5) { cf.L = frame(V(-0.45, 0.4, 0.8), V(1, 0.1, 0)); cf.R = frame(V(0.45, 0.4, 0.8), V(-1, 0.1, 0)); }
+      }
+    }
+
     // arms on springs (so gestures travel), IK to the targets
     const pL = springV(st.L, L, dt, 95, 17);
     let pR = springV(st.R, R, dt, 95, 17);
@@ -738,6 +828,13 @@ export class Cast {
         // the deck in the palm, the thumb pushing the top card over for the other hand
         c = [0.85, 0.95, 1.05, 1.15]; th = 0.75 + (deal ? Math.sin(Math.min(1, deal.k * 2.2) * Math.PI) * 0.2 : 0); sp = 0.05; k = 1.5;
       } else if (pose === 'rest') { c = [0.35, 0.42, 0.5, 0.58]; th = 0.2; sp = 0.2; idle = 1; }
+      else if (pose === 'hush') { c = [0, 1.45, 1.55, 1.6]; th = 0.85; sp = 0; k = 1.6; }
+      else if (pose === 'beckon') { c = [0.1 + 1.25 * Math.max(0, Math.sin(t * 5.5)), 0.85, 0.95, 1.05]; th = 0.7; sp = 0.05; k = 2.5; }
+      else if (pose === 'slit') { c = [1.6, 1.65, 1.7, 1.7]; th = -0.25; sp = 0; k = 1.6; }
+      else if (pose === 'steeple') { c = [0.22, 0.2, 0.24, 0.3]; th = 0.15; sp = 0.45 + Math.sin(t * 5) * 0.1; k = 1.6; }
+      else if (pose === 'rub') { c = [0.22, 0.25, 0.3, 0.35]; th = 0.15; sp = 0.08; k = 1.5; }
+      else if (pose === 'crawl') { c = [0, 1, 2, 3].map((i) => 0.3 + 0.85 * Math.max(0, Math.sin(t * 7 - i * 1.4))); th = 0.35 + 0.3 * Math.max(0, Math.sin(t * 7 + 1)); sp = 0.45; k = 2.6; }
+      else if (pose === 'caress') { c = [0, 1, 2, 3].map((i) => 0.12 + 0.3 * (0.5 + 0.5 * Math.sin(t * 2.4 - i * 0.7))); th = 0.1; sp = 0.35; k = 1.4; }
       else if (pose === 'drum') { c = [0, 1, 2, 3].map((i) => 0.1 + Math.max(0, Math.sin(t * 12 - i * 0.8)) * 0.5); th = 0.1; sp = 0.25; k = 2.4; }
       else if (pose === 'deal') {
         // finger and thumb close on the card, then spring open as it flies
@@ -759,6 +856,7 @@ export class Cast {
     // a hand that is down on the table lies flat on it, fingers forward,
     // rather than following the forearm's angle into the felt
     const flat = (side, pose, T) => {
+      if (cf[side] && pose !== 'ch' && pose !== 'gun') { m.orientHand(side, cf[side].X, cf[side].Y, cf[side].Z); return; }
       if (pose === 'ch' && chp[side].natural) {
         // along the forearm, bent down at the wrist, palm over the felt
         const A = chp[side];
@@ -824,6 +922,14 @@ export class Cast {
         m.reach(side, P, pole); flat(side, 'ch', P); handPose(side, 'ch');
       }
     }
+    // a fingertip that must land somewhere exact (the lips, the throat, the
+    // other hand): where it sits from the wrist, measured for next frame
+    for (const tp of tips) {
+      const j2 = m.modelPos(tp.finger + '2' + tp.side), j3 = m.modelPos(tp.finger + '3' + tp.side);
+      const tip = j3.clone().addScaledVector(j3.clone().sub(j2), 0.9);
+      const rel = tip.sub(m.modelPos('hand' + tp.side)), key = tp.side + tp.finger;
+      st.tipRel[key] = st.tipRel[key] ? st.tipRel[key].lerp(rel, 0.5) : rel;
+    }
     // nothing of his goes into the table: every knuckle, fingertip and the
     // forearm are measured against the felt or the rail under them, and the
     // arm is lifted until all of it is clear
@@ -834,7 +940,7 @@ export class Cast {
     if (this.exec) this.exec.attach(m);
     if (this.chamber) this.chamber.attachDealer(m);
     // the stare: red points in his pupils
-    const k = a.eyeGlow || 0;
+    const k = Math.max(a.eyeGlow || 0, xf ? xf.glow : 0);
     for (const e of D.eyes) { e.material.color.setRGB(k * 8, k * 0.4, k * 0.3); e.visible = k > 0.02; }
   }
 

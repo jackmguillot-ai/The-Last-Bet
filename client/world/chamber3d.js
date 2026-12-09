@@ -24,6 +24,7 @@
 // the hit, the revival) are in chamberRig.js. Nothing here decides anything:
 // the snapshot says what is, the events say how it got there.
 import * as THREE from '../vendor/three/three.module.js';
+import { buildRevolver, GYC, CRANE_AT, CYL_IN_CRANE, HAMMER_AT, HAMMER_BACK, CH_R, CYL_REAR } from './revolver3d.js';
 import { TABLE, SLOT_ANG, seatFrame } from './layout3d.js';
 import { geometryFrom, sculptMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
@@ -59,12 +60,7 @@ const STICK_LEN = 1.62;
 const HOLE = (i) => V(BLOCK.x + (i - 2.5) * 0.032, TT + 0.013, BLOCK.z);
 const DISH_AT = (i) => V(DISH.x + (i - 2.5) * 0.033, TT + 0.0055, DISH.z);
 // the gun in its own space (see props3d.js chamberFrame)
-const GYC = 0.012;
-const CRANE_AT = V(0, GYC + 0.013, 0.049), CYL_IN_CRANE = V(0.0105, -0.013, -0.038);
-const SWING_OUT = 0.74;
-const HAMMER_AT = V(-0.022, GYC, 0.008), HAMMER_BACK = 0.75;
-const CH_R = 0.011;                       // chambers' distance from the cylinder's axis
-const CYL_REAR = -0.021;                  // the cylinder's back face (its own x)
+const SWING_OUT = 1.45;
 const STEP = Math.PI / 3;
 // the dealer's scale (cast.js)
 const DS = 1.1;
@@ -174,27 +170,10 @@ export class Chamber3D {
     this.carriage = new THREE.Group(); this.boomG.add(this.carriage);
     this.carriage.position.set(HOME.r, BOOM_TOP - HUB_TOP, 0);
     sculpt('turntableCarriage', 7, (m) => this.carriage.add(m));
-    // the gun
-    this.gunG = new THREE.Group(); g.add(this.gunG);
-    sculpt('chamberFrame', 8, (m) => this.gunG.add(m));
-    this.crane = new THREE.Group(); this.crane.position.copy(CRANE_AT); this.gunG.add(this.crane);
-    this.cylG = new THREE.Group(); this.cylG.position.copy(CYL_IN_CRANE); this.crane.add(this.cylG);
-    sculpt('chamberCylinder', 8, (m) => this.cylG.add(m));
-    this.hammer = new THREE.Group(); this.hammer.position.copy(HAMMER_AT); this.gunG.add(this.hammer);
-    sculpt('chamberHammer', 8, (m) => this.hammer.add(m));
-    const steel = new THREE.MeshStandardMaterial({ color: 0x2a2a30, roughness: 0.4, metalness: 0.4 });
-    // the crane's arm from the cylinder's front down to its pivot, and the ejector rod
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.006, 0.04), steel);
-    const cy = CYL_IN_CRANE.y, cz = CYL_IN_CRANE.z;
-    arm.position.set(0.0335, cy / 2, cz / 2);
-    arm.rotation.x = Math.atan2(-cy, cz);
-    this.crane.add(arm);
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.0021, 0.0021, 0.074, 8), steel);
-    rod.rotation.z = Math.PI / 2; rod.position.set(CYL_IN_CRANE.x + 0.021 + 0.037, cy, cz);
-    this.crane.add(rod);
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.016, 10), steel);
-    pin.rotation.z = Math.PI / 2; pin.position.set(0.04, 0, 0);
-    this.crane.add(pin);
+    // the gun, in its working parts
+    const RV = buildRevolver(builder, 8);
+    this.gunG = RV.root; g.add(this.gunG);
+    this.crane = RV.crane; this.cylG = RV.cylG; this.hammer = RV.hammer;
     // rounds
     const G = roundGeos();
     const M = {
