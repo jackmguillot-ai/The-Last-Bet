@@ -245,8 +245,8 @@ export class TableHUD {
     if (this._cardPinned || this.card.classList.contains('hidden') || !this._mouse || !this._cardFor) return;
     const el = document.elementFromPoint(this._mouse.x, this._mouse.y);
     const on = el && (el.closest('.profile-card') || (el.closest('.tc-name, .plate.name') && (el.closest('[data-player]') || {}).dataset?.player === this._cardFor));
-    if (!on) this._softHide();
-    else clearTimeout(this._cardHide);
+    if (!on) { if (!this._cardHide) this._softHide(); }
+    else { clearTimeout(this._cardHide); this._cardHide = null; }
   }
 
   // Nameplates ride the heads: your view turns (arrow keys, parallax), so
@@ -450,7 +450,7 @@ export class TableHUD {
     const open = (pin) => {
       const cur = this.state && this.state.players.find((x) => x.id === id);
       if (!cur) return;
-      clearTimeout(this._cardHide);
+      clearTimeout(this._cardHide); this._cardHide = null;
       const at = where();
       this.showCard(cur, 0, 0, at);
       this._cardFor = id;
@@ -460,7 +460,7 @@ export class TableHUD {
     el.addEventListener('mouseleave', () => { if (this._cardPinned !== id) this._softHide(); });
     el.addEventListener('click', (e) => { e.stopPropagation(); if (this._cardPinned === id) { this._cardPinned = null; this.hideCard(); } else { this._cardPinned = null; open(true); } });
   }
-  _softHide() { clearTimeout(this._cardHide); this._cardHide = setTimeout(() => { if (!this._cardPinned) this.hideCard(); }, 160); }
+  _softHide() { clearTimeout(this._cardHide); this._cardHide = setTimeout(() => { this._cardHide = null; if (!this._cardPinned) this.hideCard(); }, 160); }
 
   // ---- the table chart (top left): everyone in chair order, their money
   // and their cards; the one on the clock has a flashing box round the name
