@@ -302,5 +302,18 @@ await test('the host leaves: the next host rebuilds every table, everyone keeps 
   for (const P of [B, C]) drop(P);
 });
 
+await test('a table whose host changes its game is listed and named under the new game', async () => {
+  const room = new Room();
+  const A = await player(room, 'Ash'), B = await player(room, 'Bea');
+  await sleep(1400);
+  A.t.send({ t: MSG.QUICKPLAY, game: 'holdem' });
+  await until(() => A.me(), 3000);
+  A.act({ type: 'game', game: 'blackjack' });
+  await until(() => A.state.game === 'blackjack', 3000, 'game changed');
+  await until(() => B.lobbies.length === 1 && B.lobbies[0].game === 'blackjack', 3000, 'listed under blackjack');
+  assert.equal(B.lobbies[0].name, 'BLACKJACK 1');
+  for (const P of [A, B]) drop(P);
+});
+
 console.log(`\n${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

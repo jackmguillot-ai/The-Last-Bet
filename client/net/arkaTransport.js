@@ -517,6 +517,8 @@ export class ArkaTransport extends Emitter {
     if (!this.outEvents.has(id)) this.outEvents.set(id, []);
     this.outEvents.get(id).push(e);
     const t = this.tables.get(id);
+    // a table's host changed its game: it is listed (and named) under the new one
+    if (e.type === 'game' && t) t.name = nextTableName(e.game, [...this.tables.values()].filter((x) => x !== t).map((x) => x.name));
     if (e.type === 'deal' && t) {
       // each player's cards go to that player alone
       for (const p of t.alive()) {

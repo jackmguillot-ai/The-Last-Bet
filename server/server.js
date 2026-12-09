@@ -63,7 +63,11 @@ function createTable({ isPrivate, seats, game }) {
     gameId: g,
     autoStart: true,          // starts when every seated player is ready
     allowBots: isPrivate,     // only a private host may invite labelled HOUSE players
-    onEvent: (e) => broadcast(engine, { t: MSG.EVENT, e }),
+    onEvent: (e) => {
+      // a private host changed the game: a public name follows it
+      if (e.type === 'game' && !engine.isPrivate) engine.name = nextTableName(e.game, [...tables.values()].filter((t) => t !== engine && !t.isPrivate).map((t) => t.name));
+      broadcast(engine, { t: MSG.EVENT, e });
+    },
     onState: () => { sendStates(engine); scheduleLeaderboard(); scheduleLobbies(); if (!engine.humans().length) destroyTable(engine); },
   });
   tables.set(engine.id, engine);
