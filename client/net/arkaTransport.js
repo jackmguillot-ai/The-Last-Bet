@@ -78,6 +78,7 @@ export class ArkaTransport extends Emitter {
     this.lastSeat = null;
     this.pubs = new Map();      // every table's last public snapshot, from the host
     this.myCard = null;         // { table, round, card } or { table, hand, cards }, for me only
+    this.myChamber = null;      // THE CHAMBER: { table, nid, pullNo, bid, sealed, peek, whisper, pending }
     this.lastSyncAt = 0;
     // host-side
     this.tables = new Map();    // id -> TableEngine
@@ -184,7 +185,7 @@ export class ArkaTransport extends Emitter {
       case MSG.LOBBIES: this._lobbies(true); break;
       case MSG.LEAVE:
         this._toHost(T.BYE, { key: this.key, table: this.tableId });
-        this.tableId = null; this.want = null; this.myCard = null; this.lastSeat = null;
+        this.tableId = null; this.want = null; this.myCard = null; this.myChamber = null; this.lastSeat = null;
         this.emit('message', { t: MSG.LEFT });
         this._lobbies(true);
         break;
@@ -198,7 +199,7 @@ export class ArkaTransport extends Emitter {
   _ask(want) {
     // a request id: a repeated hello for the same request is answered, not re-run
     this.want = { ...want, n: makeId(createRng(), 8) };
-    this.myCard = null;
+    this.myCard = null; this.myChamber = null;
     this.lastSeat = null;
     this._hello();
   }
@@ -236,7 +237,7 @@ export class ArkaTransport extends Emitter {
     const message = String(d && d.message || '');
     // a join that failed: stop asking
     if (this.want) this.want = null;
-    else if (d && d.closed && this.tableId) { this.tableId = null; this.myCard = null; }
+    else if (d && d.closed && this.tableId) { this.tableId = null; this.myCard = null; this.myChamber = null; }
     this.emit('message', { t: MSG.ERROR, message });
   }
 
@@ -277,6 +278,11 @@ export class ArkaTransport extends Emitter {
 
   _onCard(d) {
     if (!d || d.key !== this.key || d.table !== this.tableId) return;
+    if (d.chamber && typeof d.chamber === 'object') {
+      this.myChamber = { table: d.table, ...d.chamber };
+      if (this.member && this.pub) this._deliverState();
+      return;
+    }
     this.myCard = Array.isArray(d.cards) ? { table: d.table, hand: d.hand, cards: d.cards } : { table: d.table, round: d.round, card: d.card };
     if (this.member && this.pub) this._deliverState();
   }
@@ -297,7 +303,14 @@ export class ArkaTransport extends Emitter {
       }
       return p;
     });
-    this.emit('message', { t: MSG.STATE, s: { ...s, poker, players } });
+    // THE CHAMBER: my sealed bid, PEEK and WHISPER, for this night
+    let chamber = s.chamber;
+    const mc = this.myChamber;
+    if (chamber && mc && mc.table === this.tableId && mc.nid === chamber.nid) {
+      const { table, ...mine } = mc;
+      chamber = { ...chamber, mine: mine.pullNo === chamber.pullNo ? mine : null };
+    }
+    this.emit('message', { t: MSG.STATE, s: { ...s, poker, players, chamber } });
   }
 
   // every table in the room, for the LOBBIES screen (at most ~3 a second)
@@ -397,7 +410,7 @@ export class ArkaTransport extends Emitter {
       this.tables.set(id, e);
       for (const p of e.players) if (!p.isBot) this.tableOfKey.set(p.id, id);
     }
-    this.myCard = null; // nobody holds a card any more
+    this.myCard = null; this.myChamber = null; // nobody holds a card any more
     this._wantAll();
     if (this.member || this.want) this._hello();
   }
@@ -519,6 +532,11 @@ export class ArkaTransport extends Emitter {
     const t = this.tables.get(id);
     // a table's host changed its game: it is listed (and named) under the new one
     if (e.type === 'game' && t) t.name = nextTableName(e.game, [...this.tables.values()].filter((x) => x !== t).map((x) => x.name));
+    // THE CHAMBER: a sealed bid, a PEEK, a WHISPER: to that player alone
+    if (e.type === 'chamber_private' && t) {
+      const peer = this.peerOfKey.get(e.playerId);
+      if (peer) this._sendPrivate(t, e.playerId, peer);
+    }
     if (e.type === 'deal' && t) {
       // each player's cards go to that player alone
       for (const p of t.alive()) {
@@ -536,7 +554,8 @@ export class ArkaTransport extends Emitter {
     if (!p) return;
     if (t.night) {
       const priv = t.night.privateFor(key);
-      if (priv) this._reply(peer, T.CARD, { key, table: t.id, hand: priv.handNo, cards: priv.cards });
+      if (priv && priv.chamber) this._reply(peer, T.CARD, { key, table: t.id, chamber: priv.chamber });
+      else if (priv) this._reply(peer, T.CARD, { key, table: t.id, hand: priv.handNo, cards: priv.cards });
     } else if (p.card) this._reply(peer, T.CARD, { key, table: t.id, round: t.round, card: { ...p.card } });
   }
 
