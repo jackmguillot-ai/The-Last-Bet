@@ -37,6 +37,9 @@ const T = { LIFT: 1.3, COCK: 0.9, PUT: 1.3 };
 // a smooth tremor: sums of sines at odd rates
 const tremor = (t, k) => (Math.sin(t * 31.7 + k) * 0.5 + Math.sin(t * 17.3 + k * 2.1) * 0.35 + Math.sin(t * 53.9 + k * 0.7) * 0.15);
 
+// (a test harness on a virtual clock may set globalThis.__chWall)
+const wall = () => (globalThis.__chWall ? globalThis.__chWall() : (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000);
+
 export class ChamberRig {
   constructor(ch) {
     this.ch = ch;
@@ -100,7 +103,7 @@ export class ChamberRig {
       case 'chamber_shot': this._shot(e); break;
       case 'chamber_revive': {
         const v = this.victims.get(e.playerId);
-        if (v) { v.phase = 'revive'; v.t = 0; }
+        if (v) { v.phase = 'revive'; v.t = 0; v.w0 = wall(); }
         ch.sound('reviveStart', { seat: e.seat, playerId: e.playerId });
         break;
       }
@@ -162,11 +165,11 @@ export class ChamberRig {
       // hit: the bullet takes them, not through: the head torn, not opened
       const d = ch._damageOf(e.target);
       d.stage = Math.min(2, e.damage);
-      this.victims.set(e.target, { phase: 'hit', t: 0, u, self: e.self, seat: tseat, key, flinch: 0 });
+      this.victims.set(e.target, { phase: 'hit', t: 0, w0: wall(), u, self: e.self, seat: tseat, key, flinch: 0 });
       const E = head.clone().addScaledVector(u, -0.07);
       const X = head.clone().addScaledVector(u, 0.06);
       ch.blood.burst(E, X, u, (d.seed * 13 + e.damage * 7) % 1000 + 1, e.damage % 4, 0.32);
-      if (e.target === ch.meId) Object.assign(this.fp, { hitT: 0, black: 1, red: 0, ring: 1 });
+      if (e.target === ch.meId) Object.assign(this.fp, { hitT: 0, hitW: wall(), black: 1, red: 0, ring: 1 });
     } else {
       // the third: the end of them (the existing gore, from this muzzle)
       this.victims.delete(e.target);
@@ -263,11 +266,14 @@ export class ChamberRig {
     }
     // victims
     for (const [id, v] of this.victims) {
-      v.t += dt;
+      // the scene's clock, but never behind the wall clock: a slow machine
+      // skips frames of it rather than falling behind the table
+      const prevT = v.t;
+      v.t = v.w0 != null ? Math.max(v.t + dt, wall() - v.w0) : v.t + dt;
       v.flinch = Math.max(0, (v.flinch || 0) - dt * 2.2);
       if (v.phase === 'flinch' && v.flinch <= 0) this.victims.delete(id);
       if (v.phase === 'revive') {
-        const at = (k) => v.t - dt < k && v.t >= k;
+        const at = (k) => prevT < k && v.t >= k;
         for (const k of [1.25, 1.62, 2.22, 2.82]) if (at(k)) ch.sound(k === 1.25 ? 'jerk' : 'crack', { seat: v.seat, i: k });
         if (at(2.5)) ch.sound('claw', { seat: v.seat });
         if (at(3.6)) ch.sound('neck', { seat: v.seat });
@@ -279,12 +285,19 @@ export class ChamberRig {
     // your own view: black, ringing, then the red edge, and back
     const fp = this.fp;
     if (fp.hitT >= 0) {
-      fp.hitT += dt;
+      fp.hitT = fp.hitW != null ? Math.max(fp.hitT + dt, wall() - fp.hitW) : fp.hitT + dt;
       const me = this.victims.get(ch.meId);
       fp.black = fp.hitT < 1.1 ? 1 : Math.max(0, 1 - (fp.hitT - 1.1) / 1.6);
       const reviving = me && me.phase === 'revive';
-      fp.red = Math.min(1, Math.max(0, (fp.hitT - 1.0) / 0.8)) * (reviving ? 1 - seg(me.t, 5.5, 6.3) * 0.65 : me ? 1 : 0.35);
-      if (!me && fp.hitT > 3) { fp.red = Math.max(0, fp.red - dt * 0.3); if (fp.red <= 0.01) fp.hitT = -1; }
+      if (me) {
+        fp.red = Math.min(1, Math.max(0, (fp.hitT - 1.0) / 0.8)) * (reviving ? 1 - seg(me.t, 5.5, 6.3) * 0.65 : 1);
+        fp.redHeld = fp.red;
+      } else {
+        // up again: the red ebbs away
+        fp.red = Math.max(0, Math.min(fp.redHeld ?? 0.35, fp.red) - dt * 0.25);
+        fp.redHeld = fp.red;
+        if (fp.red <= 0.01 && fp.black <= 0.01) { fp.red = 0; fp.hitT = -1; }
+      }
     }
     // the camera follows your aim
     const mineAim = h && h.id === ch.meId && (h.phase === 'aim' || h.phase === 'cock' || h.phase === 'hush' || h.phase === 'fire');

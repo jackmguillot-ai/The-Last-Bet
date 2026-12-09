@@ -687,6 +687,7 @@ async function boot() {
     switch (e.type) {
       case 'chamber_final': hud.chamberLastBet && hud.chamberLastBet(e); break;
       case 'chamber_reveal': audio.setTension(0.4); break;
+      case 'chamber_shot': if (e.live && e.target === session.meId && e.lives > 0) hud.chamberHurt(); break;
       case 'chamber_cascade': audio.winner(); break;
       case 'eliminated':
         if (e.game === 'chamber' && e.playerId === session.meId) { hud.setAwaiting(null); if (e.forfeit) deathCam.start(); }

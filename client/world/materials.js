@@ -12,6 +12,11 @@ export function sculptMaterial({ skinned = true, transparent = false, opacity = 
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = aMat;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vMat;')
+      // where a sculpted fold's vertex normals face apart, the interpolated
+      // normal passes through zero and normalize() gives NaN; a NaN pixel is
+      // then smeared by the bloom into a black block. Fall back to the view.
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        if (!(dot(vNormal, vNormal) > 1e-12) || any(isnan(normal))) { normal = vec3(0.0, 0.0, 1.0); nonPerturbedNormal = normal; }`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vMat.x, 0.04, 1.0);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vMat.x < 0.3 && vMat.z < 0.05 && vMat.y < 0.05 ? 0.35 : 0.0;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>

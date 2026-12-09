@@ -18,6 +18,10 @@ uniform sampler2D src; uniform float threshold;
 in vec2 vUv; out vec4 o;
 void main() {
   vec3 c = texture(src, vUv).rgb;
+  // a NaN or an overflowed half-float (a hot specular past 65504) would be
+  // smeared by the blurs into a black block: keep it out of the glow
+  if (any(isnan(c)) || any(isinf(c)) || !(max(c.r, max(c.g, c.b)) < 1e4)) c = vec3(0.0);
+  c = min(c, vec3(64.0));
   float l = max(c.r, max(c.g, c.b));
   float k = max(0.0, l - threshold); k = k * k / (k + 0.6);
   o = vec4(c * (k / max(l, 1e-4)), 1.0);
@@ -59,7 +63,10 @@ int q(float v, float bo) {
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   vec3 c = texture(scene, vUv).rgb;
-  c += (texture(bloomA, vUv).rgb * 0.6 + texture(bloomB, vUv).rgb * 0.9) * bloomK;
+  if (any(isnan(c)) || any(isinf(c)) || !(max(c.r, max(c.g, c.b)) < 1e4)) c = vec3(0.0);
+  vec3 bl = texture(bloomA, vUv).rgb * 0.6 + texture(bloomB, vUv).rgb * 0.9;
+  if (any(isnan(bl)) || any(isinf(bl))) bl = vec3(0.0);
+  c += bl * bloomK;
   c = aces(c * exposure * bright);
   c = toSRGB(c);
   // red at the edges when you've been shot

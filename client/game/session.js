@@ -78,6 +78,8 @@ export class TableSession extends Emitter {
   selectGame(game) { this.act({ type: 'game', game }); }
   // baccarat / blackjack: bet, confirm, hit, stand, double, split, insurance
   house(game, move, extra = {}) { this.act({ ...extra, type: game, move }); }
+  // THE CHAMBER: your own money brought in on top of the allowance
+  bring(amount) { this.act({ type: 'bring', amount }); }
   // Hold'em: a decision for the turn you were given (a late or repeated
   // click carries an old turn and is ignored by the authority)
   poker(move, amount, turn) { this.act({ type: 'poker', move, amount, turn }); }

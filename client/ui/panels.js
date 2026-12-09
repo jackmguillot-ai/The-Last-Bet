@@ -7,12 +7,15 @@ import { GAMES, getGame } from '../../shared/games/registry.js';
 import { LOBBY_GAMES, lobbyStatus, canQuickSit } from '../../shared/lobbies.js';
 
 // the games a player picks from (menus); High Card stays a host's choice
-const PICK = ['holdem', 'baccarat', 'blackjack'];
+const PICK = ['holdem', 'baccarat', 'blackjack', 'chamber'];
 const HOW = {
   holdem: 'Against each other. Two cards each, five on the felt. Bluff, raise, survive.',
   baccarat: 'Against the house. Player, Banker or Tie: closest to nine. The dealer turns them slowly.',
   blackjack: 'Against the house. Twenty-one, your own hand, his one hidden card. 3:2 on a blackjack.',
+  chamber: 'Against each other. Bid for the gun, aim it at anyone, or at yourself for a share of the pot. Three lives.',
 };
+// what a game's card says about money
+const FOOT = { chamber: () => `HOUSE LENDS ${money(getGame('chamber').allowance || 2000)} · BRING UP TO $25,000` };
 import { paintPortrait } from './portrait.js';
 
 export class Panels {
@@ -61,6 +64,7 @@ export class Panels {
         h('div', { class: 'gc-name' }, g.name.toUpperCase()),
         h('div', { class: 'gc-sub' }, g.subtitle),
         h('div', { class: 'gc-how' }, HOW[id]),
+        FOOT[id] ? h('div', { class: 'gc-allow' }, FOOT[id]()) : null,
         h('div', { class: 'gc-foot' }, live, h('div', { class: 'gc-go' }, 'SIT DOWN ▸')));
     });
     this._fill(
@@ -119,7 +123,7 @@ export class Panels {
     for (const game of LOBBY_GAMES) {
       const g = getGame(game);
       const mine = list.filter((l) => l.game === game);
-      box.append(h('div', { class: 'section-label lobby-head g-' + game }, `${(g.short === 'POKER' ? 'HOLD\'EM' : g.short)} · ${mine.length} TABLE${mine.length === 1 ? '' : 'S'}`));
+      box.append(h('div', { class: 'section-label lobby-head g-' + game }, `${(g.short === 'POKER' ? 'HOLD\'EM' : g.short)} · ${mine.length} TABLE${mine.length === 1 ? '' : 'S'}`, FOOT[game] ? h('span', { class: 'lh-allow' }, ' · ' + FOOT[game]()) : null));
       if (!mine.length) box.append(h('div', { class: 'small-text muted lobby-none' }, online ? 'No table yet.' : 'No table.'));
       for (const l of mine) box.append(this._lobbyCard(l));
       box.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn small lobby-new', 'data-new': game, onclick: () => this.onLobbyCreate && this.onLobbyCreate(game) }, `+ OPEN A ${(g.short === 'POKER' ? 'HOLD\'EM' : g.short)} TABLE`)));

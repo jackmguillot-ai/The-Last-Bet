@@ -130,6 +130,7 @@ window.until = async (fn, maxMs = 300000) => { for (let ms = 0; ms < maxMs; ms +
 window.snap = (name, seat = 3) => { if (name !== undefined) window.preset(name, seat); if (cam) w.setView(cam, true); w.update(0, t); w.render(); };
 window.phase = () => (e.night ? e.night.phase : e.phase);
 window.vnow = () => now;
+window.__chWall = () => now / 1000;
 const dbg = new THREE.AmbientLight(0xffffff, 0); w.scene.add(dbg);
 window.debugLight = (k) => { dbg.intensity = k; };
 window.errors = [];
