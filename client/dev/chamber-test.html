@@ -1,0 +1,146 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#000}canvas{display:block;width:1280px;height:720px;image-rendering:pixelated}</style></head><body>
+<canvas id="screen"></canvas>
+<script type="module">
+// Dev harness for THE CHAMBER: the real table engine in the page on a
+// virtual clock, you at seat 0 and five house players, the 3D room driven
+// from its per-viewer snapshots and events, frames stepped exactly.
+//   await run(ms)          advance the night (and the frames) by ms
+//   await until(fn, ms)    run until fn() is true
+//   act(a)                 your intent ({ move: 'bid', amount }, 'aim', 'fire', 'bribe', ...)
+//   preset(name, seat)     hold a camera (null: your own eyes); snap() renders now
+//   ev                     every event so far; N() the night; S() your snapshot
+import * as THREE from "../vendor/three/three.module.js"; window.THREE = THREE;
+import { World3D } from '../world/world3d.js';
+import { Room3D } from '../world/room3d.js';
+import { SeatingView } from '../room/seatingView.js';
+import { DealerView } from '../room/dealerView.js';
+import { TableItemsView } from '../room/tableItems.js';
+import { SLOT_ANG, seatFrame } from '../world/layout3d.js';
+import { TableEngine } from '../../shared/tableEngine.js';
+import { createRng } from '../../shared/rng.js';
+import { PHASE } from '../../shared/constants.js';
+const q = new URLSearchParams(location.search);
+const w = new World3D(document.getElementById('screen'), { limitedPalette: false, dither: false, grain: 0, flicker: 0, bloom: true });
+const seating = new SeatingView(), dealerView = new DealerView();
+const items = new TableItemsView(seating);
+const room = new Room3D(w, { seating, dealerView, items });
+room.setMode('table');
+window.world = w; window.room = room; window.seating = seating; window.ch = room.chamber;
+window.sounds = [];
+room.chamber.on_('sound', (s) => window.sounds.push({ ...s, at: now }));
+room.chamber.on_('lastbet', () => {});
+room.exec.on('shot', () => { w.flash = 1; w.fx.shake = 1.6; });
+// ---- the virtual clock
+let now = 1_000_000, seqId = 0;
+const timers = new Map();
+const clock = {
+  now: () => now,
+  schedule: (fn, ms) => { const id = ++seqId; timers.set(id, { at: now + Math.max(0, ms), fn }); return id; },
+  cancel: (id) => timers.delete(id),
+};
+const flush = async () => { for (let i = 0; i < 6; i++) await null; };
+async function advance(ms) {
+  const end = now + ms;
+  for (;;) {
+    await flush();
+    let next = null;
+    for (const [id, t] of timers) if (t.at <= end && (!next || t.at < next[1].at)) next = [id, t];
+    if (!next) break;
+    timers.delete(next[0]); now = next[1].at; next[1].fn();
+  }
+  now = end;
+  await flush();
+}
+// ---- the table
+const ev = []; window.ev = ev;
+const pendingEv = [];
+const e = new TableEngine({ rng: createRng(+(q.get('seed') || 7)), now: clock.now, schedule: clock.schedule, cancel: clock.cancel, onEvent: (x) => { ev.push({ ...x, at: now }); pendingEv.push(x); }, isPrivate: true, autoStart: false, graceMs: 600000, allowBots: true });
+window.engine = e;
+e.addPlayer({ id: 'p0', username: 'You', characterId: q.get('me') || 'drifter', money: 3000 });
+e.sit('p0', 0);
+const nb = +(q.get('bots') || 5);
+for (let i = 0; i < nb; i++) e.addBot('p0');
+e.selectGame('p0', 'chamber');
+window.N = () => e.night;
+window.S = () => e.snapshotFor('p0');
+window.act = (a) => e.handle('p0', { type: 'chamber', ...a });
+let t = 0, cam = null;
+window.setCam = (c) => { cam = c; };
+const keyOf = (seat) => (seat === 0 ? 'ME' : 'S' + seat);
+const head = (seat) => { const f = seatFrame(SLOT_ANG[keyOf(seat)]); return [f.x - f.nx * 0.03, 1.27, f.z - f.nz * 0.03]; };
+window.head = head;
+window.preset = (name, seat = 3) => {
+  if (!name) { cam = null; return; }
+  const h = head(seat);
+  const g = new THREE.Vector3(); room.chamber.gunG.getWorldPosition(g);
+  const P = {
+    wide: { pos: [0.2, 2.2, 1.9], look: [0, 0.85, -0.3], fov: 55 },
+    top: { pos: [0.0, 2.6, 0.15], look: [0, 0.78, -0.12], fov: 58 },
+    dealer: { pos: [0.1, 1.45, 0.4], look: [0.05, 1.0, -0.9], fov: 48 },
+    work: { pos: [0.35, 1.25, -0.15], look: [0.12, 0.88, -0.75], fov: 42 },
+    gun: { pos: [g.x + 0.25, g.y + 0.18, g.z + 0.3], look: [g.x, g.y, g.z], fov: 32 },
+    gun2: { pos: [g.x - 0.3, g.y + 0.12, g.z + 0.12], look: [g.x, g.y, g.z], fov: 32 },
+    side: { pos: [-1.9, 1.5, 0.2], look: [0, 1.1, -0.6], fov: 50 },
+    victim: { pos: [h[0] * 0.35, 1.45, h[2] * 0.35], look: [h[0], 1.05, h[2]], fov: 42 },
+    face: { pos: [h[0] * 0.5, 1.3, h[2] * 0.5], look: [h[0], 1.2, h[2]], fov: 28 },
+    behind: { pos: [h[0] * 1.6, 1.6, h[2] * 1.6], look: [h[0] * 0.8, 1.1, h[2] * 0.8], fov: 42 },
+    felt: { pos: [0.0, 2.1, 0.3], look: [0, 0.78, -0.25], fov: 50 },
+  };
+  cam = P[name] || null;
+};
+// your own moves when nobody else makes them
+const auto = { bid: true, aim: true, fire: true };
+window.auto = auto;
+function autoplay() {
+  const n = e.night;
+  if (!n || !n.bids) return;
+  const me = e.getPlayer('p0');
+  if (!me || me.status !== 'playing') return;
+  if (auto.bid && n.phase === 'bidding' && !(n.bids.get('p0') || {}).sealed) e.handle('p0', { type: 'chamber', move: 'bid', amount: q.get('bid') != null ? +q.get('bid') : 50, seal: true });
+  if (n.phase === 'aim' && n.holder === 'p0' && e.awaiting && e.awaiting.action === 'aim') {
+    if (auto.aim && !n.target) { const o = e.alive().find((p) => p.id !== 'p0'); if (o) e.handle('p0', { type: 'chamber', move: 'aim', target: auto.aimAt || o.id }); }
+    if (auto.fire && n.target && !n.committed && now - (auto.aimedAt || now) > 1500) e.handle('p0', { type: 'chamber', move: 'fire' });
+    if (n.target && !auto.aimedAt) auto.aimedAt = now;
+  } else auto.aimedAt = 0;
+}
+let lastSnap = null;
+function syncClient() {
+  const s = e.snapshotFor('p0');
+  lastSnap = s;
+  seating.setTable({ seats: s.seats, players: s.players, meId: 'p0' });
+  items.syncState(s);
+  room.chamber.sync(s, 'p0');
+  if (s.phase === PHASE.LOBBY || s.phase === PHASE.COUNTDOWN) room.exec.reset();
+}
+const stepFrame = async (render) => {
+  await advance(1000 / 30);
+  autoplay();
+  syncClient();
+  while (pendingEv.length) {
+    const x = pendingEv.shift();
+    room.chamber.onEvent(x);
+    if (x.type === 'eliminated' && x.game !== 'chamber') room.exec.start(x.playerId, x.seat, x.playerId === 'p0');
+  }
+  t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); dealerView.update(1 / 30); room.update(1 / 30, t);
+  if (cam) { w.turn.yaw = 0; w.turn.pitch = 0; w.roll = 0; w.setView(cam, true); }
+  if (render) w.render();
+};
+window.run = async (ms, every = 0) => { const n = Math.round(ms / (1000 / 30)); for (let i = 0; i < n; i++) await stepFrame(every && i % every === 0); w.render(); return now; };
+window.until = async (fn, maxMs = 300000) => { for (let ms = 0; ms < maxMs; ms += 1000 / 30) { if (fn()) { w.render(); return true; } await stepFrame(false); } w.render(); return fn(); };
+window.snap = (name, seat = 3) => { if (name !== undefined) window.preset(name, seat); if (cam) w.setView(cam, true); w.update(0, t); w.render(); };
+window.phase = () => (e.night ? e.night.phase : e.phase);
+window.vnow = () => now;
+const dbg = new THREE.AmbientLight(0xffffff, 0); w.scene.add(dbg);
+window.debugLight = (k) => { dbg.intensity = k; };
+window.errors = [];
+window.addEventListener('error', (x) => window.errors.push(String(x.message)));
+// build everyone first, then start
+syncClient();
+while (room.building) { room.builder.pump(50); await new Promise((r) => setTimeout(r, 10)); t += 1 / 30; room.update(1 / 30, t); }
+const r = e.start('p0');
+window.startResult = r;
+// skip the directions
+await until(() => e.phase === PHASE.INTRO || e.phase === PHASE.PLAYING, 60000);
+e.voteSkip && e.voteSkip('p0', true);
+window.done = true;
+</script></body></html>

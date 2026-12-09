@@ -11,6 +11,7 @@ import { Hand3D } from './hand3d.js';
 import { Smoke } from './smoke.js';
 import { BloodFX } from './gore.js';
 import { Execution } from './execution.js';
+import { Chamber3D } from './chamber3d.js';
 import { geometryFrom, sculptMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
 import { TABLE, SLOT_ANG, ROOM, seatFrame } from './layout3d.js';
@@ -52,6 +53,10 @@ export class Room3D {
     this.exec = new Execution(world, this.builder, { seating, blood: this.blood });
     this.cast.exec = this.exec;
     seating.dying = (id) => this.exec.pending(id);
+    // THE CHAMBER: the turntable, the cups, the rounds, the players' rig
+    this.chamber = new Chamber3D(world, this.builder, { table: this.table, cast: this.cast, seating, blood: this.blood, exec: this.exec });
+    this.cast.chamber = this.chamber;
+    this.table.chamber = this.chamber;
     // looking around from your chair: the arrow keys turn your head (held
     // keys, eased), the pointer adds a little parallax on top (World3D)
     this.lookKeys = { left: false, right: false, up: false, down: false };
@@ -172,9 +177,15 @@ export class Room3D {
     // the camera: where you are and what you're doing
     this._camera(dt, t);
     this.exec.update(dt, this.cast);
+    this.chamber.update(dt, t);
     this.cast.update(dt, t, fx);
     this.blood.update(dt);
-    if (this.cast.meModel && S.fpSeated) this.hand.pose(this.cast.meModel, dt);
+    const me = this.cast.meModel;
+    if (me && S.fpSeated && me.victim) this.chamber.rig.poseVictim(me, 'ME', me.pid, dt, t, true);
+    else if (me && S.fpSeated) {
+      this.hand.pose(me, dt);
+      if (this.chamber.on && !me.dead) this.chamber.rig.poseArms(me, 'ME', me.pid, dt, t, true);
+    }
     else if (this.cast.meModel && S.me && S.me.status === 'eliminated') this.cast.meModel.model.hideHead(false);
     // the ashtray's cigarette breathes and smokes
     const k = 0.6 + 0.4 * Math.sin(t * 2.2);
@@ -226,8 +237,13 @@ export class Room3D {
     W.fixed = false; W.cctv = false;
     const atTable = this.mode === 'table' && S.me;
     this._look(dt, atTable);
-    W.turn.yaw = this.look.yaw;
-    W.turn.pitch = this.look.pitch + this.look.down;
+    // THE CHAMBER: your head goes where your gun points, or where a hit throws it
+    const fp = this.chamber.on && atTable ? this.chamber.rig.fp : null;
+    W.turn.yaw = this.look.yaw + (fp ? fp.yaw : 0);
+    W.turn.pitch = this.look.pitch + this.look.down + (fp ? fp.pitch : 0);
+    W.roll = fp ? fp.roll : 0;
+    W.black = fp ? fp.black : 0;
+    W.red = fp ? fp.red : 0;
     if (this.mode === 'splash') {
       // the door's view: the whole room, drifting
       W.setView({ pos: [1.5 + Math.sin(t * 0.07) * 0.2, 1.75, 2.05], look: [-0.2, 1.15, -1.2], fov: 54 });
@@ -253,7 +269,8 @@ export class Room3D {
       let eye, fov;
       if (seated) {
         const fwd = 0.1 + lean * 0.13;
-        eye = V(f.x - f.nx * fwd, 1.27 - lean * 0.06, f.z - f.nz * fwd);
+        const drop = this.chamber.on ? this.chamber.rig.fp.drop : 0;
+        eye = V(f.x - f.nx * (fwd - drop * 0.05), 1.27 - lean * 0.06 - drop * 0.13, f.z - f.nz * (fwd - drop * 0.05));
         fov = 68;
       } else {
         eye = V(f.x + f.nx * 0.5, 1.62, f.z + f.nz * 0.5);

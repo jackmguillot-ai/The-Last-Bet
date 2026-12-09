@@ -139,12 +139,13 @@ export class BloodFX {
   // (unit, world), the table centre for the blowback to fall toward.
   // style: how the gun was put to them (0 level, 1 down from above, 2 from
   // the side, 3 up from under the jaw); with the seed, no two alike.
-  burst(E, X, u, seed = 1, style = 0) {
+  // amount (0..1]: a whole head (1), or a wound it lives through (THE CHAMBER)
+  burst(E, X, u, seed = 1, style = 0, much = 1) {
     const r = rng(seed * 9301 + 7);
     const rnd = (a, b) => a + (b - a) * r();
     // this one's own character: how wide the cone, how much there is, how far
     // the blowback is thrown and which way it veers
-    const cone = rnd(0.3, 0.55), amount = rnd(0.8, 1.25), force = rnd(0.85, 1.2);
+    const cone = rnd(0.3, 0.55), amount = rnd(0.8, 1.25) * much, force = rnd(0.85, 1.2) * (0.6 + 0.4 * much);
     const veer = rnd(-0.55, 0.55);
     const rotY = (v, a) => V(v.x * Math.cos(a) + v.z * Math.sin(a), v.y, -v.x * Math.sin(a) + v.z * Math.cos(a));
     // the big spray out of the exit: a tight, fast cone along the bullet
@@ -179,9 +180,9 @@ export class BloodFX {
       m.size = rnd(0.12, 0.32) * (i < 6 ? 1.2 : 0.8);
     }
     // what the bullet carried out: shards of skull, brain, gristle
-    const nChunks = 8 + Math.floor(r() * 6);
+    const nChunks = much < 1 ? Math.floor(r() * 3) : 8 + Math.floor(r() * 6);
     for (let i = 0; i < nChunks; i++) {
-      const kind = i % 3;
+      const kind = much < 1 ? 2 - (i % 2) : i % 3;
       const mesh = new THREE.Mesh(kind === 1 ? this.shardGeos[i % 3] : this.chunkGeos[i % 3], kind === 0 ? this.brainMat : kind === 1 ? this.boneMat : this.gristleMat);
       const size = kind === 1 ? rnd(0.008, 0.016) : rnd(0.009, 0.02);
       mesh.scale.setScalar(size);
@@ -197,7 +198,7 @@ export class BloodFX {
     const stamp = (k, lat, kind, size, da = 0) => {
       const side = V(-bb.z, 0, bb.x).normalize();
       const l = this._landing(E, bb.clone().multiplyScalar(2.2 * k * force).addScaledVector(side, lat).add(V(0, 0.7, 0)));
-      if (l) this._stamp(l.p, kind, size, ang + da + rnd(-0.35, 0.35), l.surf, true);
+      if (l) this._stamp(l.p, kind, size * (0.45 + 0.55 * much), ang + da + rnd(-0.35, 0.35), l.surf, true);
     };
     if (style === 0) {
       // straight on: one great fan, gouts short of it and past it

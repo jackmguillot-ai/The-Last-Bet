@@ -50,6 +50,13 @@ export class World3D {
     this.frameNo = 0;
     this._v = new THREE.Vector3();
     this.turn = { yaw: 0, pitch: 0 };  // looking around from where the rig points (arrow keys)
+    this.roll = 0;        // your head rolled over (hit in THE CHAMBER)
+    this.black = 0;       // your eyes shut by a hit: the frame goes to black
+    this.red = 0;         // the red, cracked edge of a head that has been shot
+    // THE LAST BET: the room goes down to the one red lamp and the gun's;
+    // every light not marked userData.keepLit dims with it
+    this.lastBet = 0;
+    this._lights = null; this._lightsAt = -1;
     this.fixed = false;   // no head bob / parallax (security cameras)
     this.cctv = false;
     // a camera at the rig's destination, for stable UI anchors
@@ -99,6 +106,7 @@ export class World3D {
     }
     // the shot punches the view: a jolt upward that falls back
     if (this.flash > 0.01) c.rotation.x += this.flash * this.flash * 0.035;
+    if (Math.abs(this.roll) > 0.0005) c.rotateZ(this.roll);
     if (Math.abs(c.fov - this.cam.fov) > 0.01) { c.fov = this.cam.fov; c.updateProjectionMatrix(); }
   }
 
@@ -107,11 +115,26 @@ export class World3D {
 
   render() {
     const s = this.settings, fx = this.fx;
+    // THE LAST BET: every light but the kept ones down to a fraction
+    const lb = this.lastBet;
+    let dimmed = null;
+    if (lb > 0.001) {
+      if (!this._lights || this.frameNo - this._lightsAt > 90) {
+        this._lights = [];
+        this.scene.traverse((o) => { if (o.isLight && !o.userData.keepLit) this._lights.push(o); });
+        this._lightsAt = this.frameNo;
+      }
+      dimmed = this._lights.map((l) => l.intensity);
+      const k = 1 - 0.86 * lb;
+      for (const l of this._lights) l.intensity *= l.isAmbientLight || l.isHemisphereLight ? 1 - 0.7 * lb : k;
+    }
     this.post.render(this.scene, this.camera, {
       bright: fx.brightness, bloom: s.bloom !== false, limited: s.limitedPalette !== false,
-      dither: s.dither !== false, grain: (s.grain ?? 0.6) * 0.06, hurt: this.hurt, exposure: (this.cctv ? 1.9 : 1.0) * (1 + this.flash * this.flash * 0.85),   // the security cameras gain up in the dark
-      vignette: 0.55 + this.suspense * 0.75,
+      dither: s.dither !== false, grain: (s.grain ?? 0.6) * 0.06, hurt: Math.max(this.hurt, this.red),
+      exposure: (this.cctv ? 1.9 : 1.0) * (1 + this.flash * this.flash * 0.85) * (1 - Math.min(1, this.black)),   // the security cameras gain up in the dark
+      vignette: 0.55 + this.suspense * 0.75 + lb * 0.45 + this.red * 0.4,
     });
+    if (dimmed) this._lights.forEach((l, i) => { l.intensity = dimmed[i]; });
     const d = this.dctx;
     d.drawImage(this.glCanvas, 0, 0);
     this.frameNo++;

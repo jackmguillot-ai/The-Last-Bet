@@ -64,6 +64,7 @@ export class Cast {
     this.dealerFx = null;
     this.chairGeo = null; this.chairMat = null;
     this.exec = null;          // the Execution (set by Room3D)
+    this.chamber = null;       // THE CHAMBER (set by Room3D)
     this.camEye = V(0, 1.27, 0.95);
     this._dealerState = { L: {}, R: {}, lean: 0 };
     this.ready = false;
@@ -190,9 +191,18 @@ export class Cast {
       const rec = this._model(key, ch.id, ch.look, OPP_Q, 5);
       if (!rec) continue;
       used.add(key);
+      rec.pid = occupant.p.id;
       const ex = this.exec && s.player ? this.exec.stateOf(occupant.p, s.key) : null;
       if (ex && ex.dead) { this._placeAt(rec.model, s.key); this._fade(rec.model, clamp(occupant.a.presence, 0, 1)); this._poseCorpse(rec, s.key, ex.d, dt, occupant.p.id); continue; }
+      // THE CHAMBER: hit and coming back, or holding the gun
+      const CH = this.chamber && this.chamber.on ? this.chamber : null;
+      if (CH && s.player && CH.rig.isVictim(occupant.p.id)) {
+        this._placeAt(rec.model, s.key); this._fade(rec.model, clamp(occupant.a.presence, 0, 1));
+        CH.rig.poseVictim(rec, s.key, occupant.p.id, dt, t, false);
+        continue;
+      }
       this._poseSeated(rec, s, occupant.a, dt, t, fx, ex && ex.pending ? ex : null);
+      if (CH && s.player) CH.rig.poseArms(rec, s.key, occupant.p.id, dt, t, false);
     }
     // you
     const me = S.me;
@@ -210,7 +220,10 @@ export class Cast {
         this._fade(rec.model, vis ? 1 : 0);
         if (meSeated) this._placeAt(rec.model, 'ME');
         rec.dead = !!(ex && ex.dead && meSeated);
+        rec.pid = me.id;
         if (rec.dead) this._poseCorpse(rec, 'ME', ex.d, dt, me.id);
+        // hit in THE CHAMBER: your body slumps and comes back (the camera rides the head)
+        rec.victim = !rec.dead && meSeated && !!(this.chamber && this.chamber.on && this.chamber.rig.isVictim(me.id));
       }
     } else this.meModel = null;
     for (const [k, rec] of this.models) if (!used.has(k)) { this._fade(rec.model, 0); rec.presence = 0; }
@@ -259,7 +272,9 @@ export class Cast {
     const dealerHead = V(0, 1.68, DEALER_Z + 0.1);
     if (a.emote && a.emote.kind === 'glare') target = this.camEye.clone();
     const act = this.table ? this.table.action(slot.seat) : null;
+    const chLook = this.chamber && this.chamber.on && rec.pid ? this.chamber.rig.lookFor(rec.pid) : null;
     if (act) target = act.look.clone();
+    else if (chLook) target = chLook;
     else if (fear) target = this.exec.gun.position.clone();
     else if (a.peekT != null) { const rp = this.table && this.table.restPose(slot.seat, 0, 1); target = rp ? V(rp.x, TABLE.top, rp.z) : dealerHead; }
     else target = dealerHead;
@@ -400,6 +415,8 @@ export class Cast {
   _poseCorpse(rec, key, d, dt, id) {
     const m = rec.model, st = rec.state;
     if (!rec.wasDead) { rec.wasDead = true; }
+    // the chamber's damage goes on first, the killing wound over it
+    if (this.chamber) this.chamber.wearDamage(m, id);
     if (this.exec) this.exec.wound(d, m, d.seed || hashId(id));
     m.reset();
     const age = d.age, s = d.side, u = d.uModel;
@@ -545,18 +562,27 @@ export class Cast {
     }
     // the revolver: he turns from the hips to whoever he is about to shoot
     const ex = this.exec ? this.exec.dealerTorso(toM) : null;
-    const ty = ex ? ex.yaw : 0;
+    // THE CHAMBER: what he is doing with the gun, the rounds, the stick
+    const dirM = (d) => this._dirToModel(m, d);
+    const chp = !ex && this.chamber ? this.chamber.dealerPose(m, toM, dirM, t) : null;
+    let ty = ex ? ex.yaw : 0;
     if (ex) { lean += ex.lean; poseR = 'gun'; }
+    if (chp) {
+      lean = 0.2 + (chp.lean || 0);
+      ty = chp.yaw || 0;
+      if (chp.R) { R = chp.R.W.clone(); poseR = 'ch'; }
+      if (chp.L) { L = chp.L.W.clone(); poseL = 'ch'; }
+    }
     m.rot('spine', lean * 0.6 + breath * 0.004, ty * 0.55, 0);
     m.rot('chest', lean * 0.5 + breath * 0.006, ty * 0.45, 0);
     const bob = (a.bob || 0) * 0.02;
     m.rot('clavL', 0, 0, bob + breath * 0.01); m.rot('clavR', 0, 0, -bob - breath * 0.01);
     // the head: tilts, drifts on his long neck, turns where he points, watches you
     const head = m.modelPos('head');
-    const eyeT = toM(ex ? ex.look : this.camEye).sub(head);
+    const eyeT = toM(ex ? ex.look : chp && chp.look ? chp.look : this.camEye).sub(head);
     const yawMe = Math.atan2(eyeT.x, eyeT.z) - ty, pitchMe = Math.atan2(eyeT.y, Math.hypot(eyeT.x, eyeT.z));
-    const look = ex ? 0 : (a.look || 0);
-    const hy = yawMe * (ex ? 0.75 : 0.5) + look * 0.45 + (a.headX || 0) * 0.03;
+    const look = ex || chp ? 0 : (a.look || 0);
+    const hy = yawMe * (ex || (chp && chp.look) ? 0.75 : 0.5) + look * 0.45 + (a.headX || 0) * 0.03;
     // the neck counters the bow, so his face stays on you even as he leans in
     const hp = pitchMe * 0.5 + lean * 0.75;
     m.rot('neck', -hp * 0.4, hy * 0.4, (a.tilt || 0) * 0.4);
@@ -564,17 +590,26 @@ export class Cast {
     // eyes always find you
     m.eyes(clamp(yawMe - hy, -0.5, 0.5), clamp(pitchMe - hp, -0.4, 0.4));
     m.lids(clamp(a.blinkK || 0, 0, 1));
-    m.jaw((a.talk || 0) * 0.24 + (a.grin || 0) * 0.02);
+    m.jaw(Math.max(a.talk || 0, chp ? (chp.talk || 0) * (0.5 + 0.5 * Math.abs(Math.sin(t * 11))) : 0) * 0.24 + Math.max(a.grin || 0, chp ? chp.grin || 0 : 0) * 0.02);
     // arms on springs (so gestures travel), IK to the targets
     const pL = springV(st.L, L, dt, 95, 17);
     let pR = springV(st.R, R, dt, 95, 17);
     // the gun hand follows its own path exactly (it holds a gun, or is about to)
     const arm = ex && this.exec.dealerArm(m, toM, R);
     if (arm) { pR = arm.W; st.R.p.copy(arm.W); st.R.v.set(0, 0, 0); }
-    m.reach('L', pL, V(0.8, -1, -0.5).normalize());
+    // a chamber action's hands follow their paths exactly, too
+    let pLx = pL;
+    for (const [side, A] of [['R', chp && chp.R], ['L', chp && chp.L]]) {
+      if (!A) continue;
+      const sp = st[side];
+      sp.p.copy(A.W); sp.v.set(0, 0, 0);
+      if (side === 'R') pR = sp.p; else pLx = sp.p;
+    }
+    m.reach('L', pLx, V(0.8, -1, -0.5).normalize());
     m.reach('R', pR, V(-0.8, -1, -0.5).normalize());
     const handPose = (side, pose) => {
-      if (pose === 'gun') m.fingers(side, arm ? arm.curl : [0.3, 0.4, 0.5, 0.6], arm ? arm.thumb : 0.2, arm ? arm.spread : 0.1);
+      if (pose === 'ch') { const A = chp[side]; m.fingers(side, A.curl, A.thumb ?? 0.2, A.spread ?? 0.15); if (A.pinch && A.pinchK !== 0) m.thumbTo(side, 0.008); }
+      else if (pose === 'gun') m.fingers(side, arm ? arm.curl : [0.3, 0.4, 0.5, 0.6], arm ? arm.thumb : 0.2, arm ? arm.spread : 0.1);
       else if (pose === 'point') m.fingers(side, [0, 1.5, 1.6, 1.6], 0.7, 0);
       else if (pose === 'open') { m.fingers(side, [0.05, 0.05, 0.08, 0.1], -0.1, 1); m.rot('hand' + side, 0, 0, side === 'L' ? -0.9 : 0.9); }
       else if (pose === 'hold') { m.fingers(side, [0.55, 0.6, 0.7, 0.8], 0.5, 0.2); m.rot('hand' + side, 0, 0, side === 'L' ? -0.6 : 0.6); }
@@ -585,6 +620,31 @@ export class Cast {
     // a hand that is down on the table lies flat on it, fingers forward,
     // rather than following the forearm's angle into the felt
     const flat = (side, pose, T) => {
+      if (pose === 'ch' && chp[side].natural) {
+        // along the forearm, bent down at the wrist, palm over the felt
+        const A = chp[side];
+        const E = m.modelPos('farm' + side), W = m.modelPos('hand' + side);
+        const f = W.clone().sub(E).normalize();
+        const Z = f.clone().add(V(0, -A.natural.bend * 1.4, 0)).normalize();
+        // the back of the hand up, or (fingers straight down) away from him
+        const hint = V(0, 1, 0).addScaledVector(dirM(A.natural.toward), 0.6);
+        const Y = hint.addScaledVector(Z, -hint.dot(Z)).normalize();
+        m.orientHand(side, Y.clone().cross(Z), Y, Z);
+        return;
+      }
+      if (pose === 'ch') {
+        // the frame the action asks for, eased in from the flat rest hand
+        const A = chp[side];
+        const b = m.bones.find((x) => x.name === 'hand' + side);
+        const blend = A.F ? (A.blend ?? 1) : 0;
+        let q0 = null;
+        if (blend < 1) { flat(side, 'rest', T); q0 = b.quaternion.clone(); }
+        if (blend > 0) {
+          m.orientHand(side, A.F.X, A.F.Y, A.F.Z);
+          if (q0) b.quaternion.copy(q0.slerp(b.quaternion.clone(), blend));
+        }
+        return;
+      }
       if (pose === 'gun') {
         // from the flat hand on the felt toward the frame the gun needs
         const b = m.bones.find((x) => x.name === 'hand' + side);
@@ -609,15 +669,31 @@ export class Cast {
       const X = Y.clone().cross(Z).normalize();
       m.orientHand(side, X, Y, Z);
     };
-    flat('L', poseL, pL); flat('R', poseR, pR);
+    flat('L', poseL, pLx); flat('R', poseR, pR);
     handPose('L', poseL); handPose('R', poseR);
+    // a pinch (a round between finger and thumb) is measured where it really
+    // is and the wrist moved until it is where the action wants it
+    for (const [side, P, pole] of [['L', pLx, V(0.8, -1, -0.5).normalize()], ['R', pR, V(-0.8, -1, -0.5).normalize()]]) {
+      const A = chp && chp[side];
+      if (!A || !(A.pinch || A.tip)) continue;
+      const want = toM(A.pinch || A.tip);
+      const got = () => (A.pinch ? this.chamber.pinchWorld(m, side) : this.chamber.tipWorld(m, side));
+      for (let i = 0; i < 4; i++) {
+        const err = want.clone().sub(toM(got()));
+        if (err.lengthSq() < 1e-6) break;
+        P.addScaledVector(err, A.tipK ?? 1);
+        m.reach(side, P, pole); flat(side, 'ch', P); handPose(side, 'ch');
+      }
+    }
     // nothing of his goes into the table: every knuckle, fingertip and the
     // forearm are measured against the felt or the rail under them, and the
     // arm is lifted until all of it is clear
-    this._dealerClear(m, 'L', pL, poseL, flat, handPose, V(0.8, -1, -0.5).normalize());
+    this._dealerClear(m, 'L', pLx, poseL, flat, handPose, V(0.8, -1, -0.5).normalize());
+    if (chp && window.__chDbg) window.__chDbg.depthL = this._dealerDepth(m, 'L');
     this._dealerClear(m, 'R', pR, poseR, flat, handPose, V(-0.8, -1, -0.5).normalize());
     // and the gun goes where his hand is
     if (this.exec) this.exec.attach(m);
+    if (this.chamber) this.chamber.attachDealer(m);
     // the stare: red points in his pupils
     const k = a.eyeGlow || 0;
     for (const e of D.eyes) { e.material.color.setRGB(k * 8, k * 0.4, k * 0.3); e.visible = k > 0.02; }

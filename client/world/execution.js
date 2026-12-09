@@ -40,11 +40,11 @@ export const T = {
 
 // the gun in its own (sculpt) space: barrel along +x, the gun's "up" is -z,
 // its width is y; the grip rakes down-back to +z
-const GRIP_PT = V(-0.042, 0.012, 0.044);     // where the palm holds it
-const MUZZLE = V(0.182, 0.012, 0.0);
+export const GRIP_PT = V(-0.042, 0.012, 0.044);     // where the palm holds it
+export const MUZZLE = V(0.182, 0.012, 0.0);
 // where that grip point sits relative to the wrist, in the hand's frame
 // (X thumb, Y back of the hand, Z along the fingers), model units
-const PALM = V(0.004, -0.03, 0.058);
+export const PALM = V(0.004, -0.03, 0.058);
 // at rest: upright in a little wooden cradle at his right hand, barrel toward
 // the players and a little out, the grip hanging free behind the cradle, just
 // clear of the felt, so he can close his whole hand round it
@@ -58,7 +58,7 @@ const C_CURL = [0.55, 0.7, 0.75, 0.8];
 // closing on it in the cradle: the full grip, thumb not yet over the hammer
 const PICK_CURL = [0.88, 1.32, 1.42, 1.5], PICK_THUMB = 0.7;
 // the gun in the full grip, in the hand's own frame (see attach)
-const GRIP_Q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, 1), V(0, 1, 0), V(-1, 0, 0)));
+export const GRIP_Q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, 1), V(0, 1, 0), V(-1, 0, 0)));
 
 export class Execution {
   constructor(world, builder, { seating, blood }) {
@@ -162,6 +162,8 @@ export class Execution {
     if (!p) return null;
     if (p.status !== STATUS.ELIMINATED) {
       const d = this.dead.get(p.id);
+      // (a death in THE CHAMBER lands a moment before the table hears of it)
+      if (d && d.early && d.age < 6) return { dead: true, d };
       if (d) { if (d.handle) d.handle.restore(); this.dead.delete(p.id); }
       return null;
     }
@@ -195,6 +197,7 @@ export class Execution {
 
   // the corpse's model wears the wound (applied once per model, kept up to date)
   wound(d, model, seed) {
+    if (d.noWound) return;
     if (d.model !== model) {
       if (d.handle) d.handle.restore();
       d.model = model;
@@ -202,6 +205,41 @@ export class Execution {
       decorateWound(model, d.handle, this.blood, seed);
     }
     if (d.handle) d.handle.paint(d.age === Infinity ? 99 : d.age);
+  }
+
+  // THE CHAMBER: the last life, taken by a gun that is not his (from a
+  // muzzle anywhere: another player's, or their own at the temple)
+  shotBy(playerId, seat, muzzle, isMe = false, seed = 1) {
+    if (this.dead.has(playerId)) return;
+    const key = keyForSeat(this.seating, seat);
+    if (!key) return;
+    const head = this._headOf(key);
+    let u = head.clone().sub(muzzle);
+    if (u.lengthSq() < 1e-6) u.set(1, 0, 0);
+    u.normalize();
+    const d = { age: 0, u, key, seed, early: true };
+    this._finish(d, key);
+    this.dead.set(playerId, d);
+    const E = head.clone().addScaledVector(u, -0.085);
+    const X = head.clone().addScaledVector(u, 0.095);
+    const style = Math.abs(u.y) > 0.6 ? 3 : Math.abs(u.y) > 0.35 ? 1 : 0;
+    this.blood.burst(E, X, u, seed, style);
+    const f = seatFrame(SLOT_ANG[key]);
+    const side = V(-f.nz, 0, f.nx).multiplyScalar(d.side);
+    this.blood.pool(V(f.x + f.nx * 0.05 + side.x * 0.2, 0, f.z + f.nz * 0.05 + side.z * 0.2), 0.5, 16);
+    setTimeout(() => this.emit('slump', { playerId, seat, isMe, key, seed }), 420);
+  }
+  // THE CHAMBER: one who walked away from the table mid-night (forfeit):
+  // they slump where they sit, unmarked
+  slump(playerId, seat, isMe = false) {
+    if (this.dead.has(playerId)) return;
+    const key = keyForSeat(this.seating, seat);
+    if (!key) return;
+    const f = seatFrame(SLOT_ANG[key]);
+    const d = { age: 0, u: V(-f.nz, -0.3, f.nx).normalize(), key, seed: hashId(playerId), early: true, noWound: true };
+    this._finish(d, key);
+    this.dead.set(playerId, d);
+    this.emit('slump', { playerId, seat, isMe, key, seed: d.seed, quiet: true });
   }
 
   // ---------------------------------------------------------------- frame

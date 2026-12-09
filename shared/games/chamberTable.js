@@ -47,6 +47,8 @@ export class ChamberNight {
     this.pending = [];         // before-the-shot bribes bought this pull: { kind, by }
     this.intel = new Map();    // playerId -> { peek: { live, pullNo, spinNo } | null, whisper: { [id]: amount } }
     this.holder = null;
+    this.gunAt = null;           // whose chair the turntable points at (null: the dealer's)
+    this.lifted = false;         // the gun is in the holder's hands
     this.exposed = null;
     this.target = null;
     this.committed = false;
@@ -210,8 +212,10 @@ export class ChamberNight {
 
     // 3. the aim
     this.phase = 'aim';
+    this.gunAt = s.holder; this.lifted = false;
     e._emit({ type: 'chamber_turn', playerId: s.holder, seat: this._seat(s.holder) });
     await e._wait(Math.max(T.TURN_MS, named - T.LIFT_MS + 400), token);
+    this.lifted = true;
     e._emit({ type: 'chamber_lift', playerId: s.holder, seat: this._seat(s.holder) });
     await e._wait(T.LIFT_MS, token);
     this.deadline = e.now() + CHAMBER.AIM_MS;
@@ -243,7 +247,17 @@ export class ChamberNight {
     // 4. the bribes take effect, in their order
     this.phase = 'shot';
     let shots = 1;
+    // POCKET and RESPIN are the dealer's own hands in the cylinder: the
+    // holder lays the gun down, the turntable brings it home to him, and when
+    // he is done it goes back round and is taken up again
+    const home = this.pending.some((b) => b.kind === 'pocket' || b.kind === 'respin');
+    if (home) {
+      this.gunAt = null; this.lifted = false;
+      e._emit({ type: 'chamber_return', playerId: s.holder, seat: this._seat(s.holder) });
+      await e._wait(CHAMBER_T.PUT_MS + CHAMBER_T.TURN_MS, token);
+    }
     for (const kind of RESOLVE_ORDER) {
+      if (home && kind === 'veto') await this._backToHolder(token);
       const buys = this.pending.filter((b) => b.kind === kind);
       if (!buys.length) continue;
       const names = buys.map((b) => this._name(b.by)).join(' and ');
@@ -254,16 +268,17 @@ export class ChamberNight {
           this.cyl.splice(i, 1);
           this.unknown++;
           e._emit({ type: 'chamber_bribe', kind, playerId: b.by, seat: this._seat(b.by), unknown: this.unknown });
-          await e._sayWait('chPocket', { name: this._name(b.by) }, this._seat(b.by), token);
-          await e._wait(Math.max(0, CHAMBER_T.POCKET_MS - 1600), token);
+          await e._wait(900, token);
+          const d = e._say('chPocket', { name: this._name(b.by) }, this._seat(b.by));
+          await e._wait(Math.max(CHAMBER_T.POCKET_MS - 900, d), token);
         }
       } else if (kind === 'respin') {
         this.cyl = e.rng.shuffle(this.cyl);
         this.spinNo++;
         for (const v of this.intel.values()) v.peek = null;
         e._emit({ type: 'chamber_bribe', kind, playerIds: buys.map((b) => b.by), seats: buys.map((b) => this._seat(b.by)) });
-        await e._wait(CHAMBER_T.RESPIN_MS, token);
-        await e._sayWait('chRespin', { name: names }, null, token);
+        const d = e._say('chRespin', { name: names }, null);
+        await e._wait(Math.max(CHAMBER_T.RESPIN_MS, d), token);
       } else if (kind === 'veto') {
         const to = this.exposed && this._isAlive(this.exposed) ? this.exposed : this.target;
         this.target = to;
@@ -277,6 +292,7 @@ export class ChamberNight {
         await e._sayWait('chSecond', { name: this._name(s.holder) }, this._seat(s.holder), token);
       }
     }
+    if (home && !this.pending.some((b) => b.kind === 'veto')) await this._backToHolder(token);
     this.pending = [];
 
     // 5. the trigger
@@ -285,6 +301,20 @@ export class ChamberNight {
       await this._fire(s.holder, this.target, i, token);
     }
     await this._putBack(token);
+  }
+
+  // after the dealer's work at home: round to the holder, taken up, aimed again
+  async _backToHolder(token) {
+    const e = this.e, h = this.holder;
+    if (!this._isAlive(h)) return;
+    this.gunAt = h; this.lifted = false;
+    e._emit({ type: 'chamber_turn', playerId: h, seat: this._seat(h), again: true });
+    await e._wait(CHAMBER_T.TURN_MS, token);
+    this.lifted = true;
+    e._emit({ type: 'chamber_lift', playerId: h, seat: this._seat(h), again: true });
+    await e._wait(CHAMBER_T.LIFT_MS, token);
+    if (this.target) e._emit({ type: 'chamber_aim', playerId: h, target: this.target, seat: this._seat(this.target), self: this.target === h, again: true });
+    await e._wait(500, token);
   }
 
   // the public count of what is left (a POCKETed round counts as unknown)
@@ -359,7 +389,9 @@ export class ChamberNight {
   async _putBack(token) {
     const e = this.e;
     e._emit({ type: 'chamber_put', playerId: this.holder, counts: this.counts() });
+    this.lifted = false;
     await e._wait(CHAMBER_T.PUT_MS, token);
+    this.gunAt = null;
     this.phase = 'idle';
     this.target = null;
     e._markDirty();
@@ -621,6 +653,8 @@ export class ChamberNight {
       spent: this.spent.slice(),
       seats,
       holder: this.holder,
+      gunAt: this.gunAt,
+      lifted: this.lifted,
       exposed: this.exposed,
       target: this.target,
       committed: this.committed || !!this.committing,

@@ -30,7 +30,7 @@ export const CHAMBER_T = Object.freeze({
   SPIN_MS: 1700,            // the cylinder spun
   SNAP_MS: 700,             // flicked shut
   SET_MS: 1100,             // laid on the turntable
-  RESPIN_MS: 1900,          // a bribe: the cylinder spun again on the turntable
+  RESPIN_MS: 2600,          // a bribe: swung out, spun again, snapped shut
   REVEAL_MS: 2200,          // the cups lift together
   CUT_MS: 3400,             // the dealer cuts the cards for a tie
   TURN_MS: 1500,            // the turntable brings the gun round
@@ -41,7 +41,7 @@ export const CHAMBER_T = Object.freeze({
   HIT_MS: 2400,             // the shot, the head going back, the slump
   REVIVE_MS: 6200,          // the dead get up
   PUT_MS: 1300,             // the gun laid back on the turntable
-  POCKET_MS: 1600,          // a round palmed into the vest
+  POCKET_MS: 2800,          // swung out, a round palmed into the vest, shut
   VETO_MS: 1500,            // the barrel pushed aside, the turntable swings
   SECOND_MS: 1200,          // the hammer thumbed back again
   FINAL_MS: 5200,           // THE LAST BET: the lights go down

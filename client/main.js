@@ -17,6 +17,7 @@ import { DeathCam } from './render/deathCam.js';
 import { settings } from './core/settings.js';
 import { PlayerManager } from './players/playerManager.js';
 import { audio } from './audio/audio.js';
+import { ChamberSfx } from './audio/chamberSfx.js';
 import { Network } from './net/network.js';
 import { TableSession } from './game/session.js';
 import { DealerController } from './dealer/dealerController.js';
@@ -371,6 +372,7 @@ async function boot() {
     seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
     items.reset();
     room.house.sync(null);
+    room.exec.reset(); room.chamber.sync(null); chamberSfx.lastBet(false);
     join();
     await new Promise((r) => setTimeout(r, 250));
     await lightsOn();
@@ -388,6 +390,7 @@ async function boot() {
     await fadeTo(0, 0.4);
     deathCam.stop(true);
     room.exec.reset();
+    room.chamber.sync(null); room.chamber.reset(); chamberSfx.lastBet(false);
     hud.hide();
     dealer.clear();
     audio.setTension(0);
@@ -421,10 +424,13 @@ async function boot() {
     // the night is over and the table reset: leave the cameras, come back to the room
     if (deathCam.active && (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN)) deathCam.stop();
     // and the dead get up, the blood is mopped, the gun goes back on the felt
-    if (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN) room.exec.reset();
+    // (the killing wounds come off before the chamber's damage under them)
+    if (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN) { room.exec.reset(); room.chamber.reset(); chamberSfx.lastBet(false); }
     seating.setTable({ seats: state.seats, players: state.players, meId: session.meId });
     items.syncState(state);
     room.house.sync(state);
+    room.chamber.sync(state, session.meId);
+    if (!state.chamber || !state.chamber.final || state.phase !== PHASE.PLAYING) chamberSfx.lastBet(false);
     // the authority says what you carry: save it (die, and it is $1000 again)
     const meNow = state.players.find((p) => p.id === session.meId);
     if (meNow && !meNow.isBot && meNow.bank != null) players.setMoney(meNow.bank);
@@ -461,6 +467,8 @@ async function boot() {
   session.on('event', (e) => {
     room.house.onEvent(e);
     houseEvent(e);
+    room.chamber.onEvent(e);
+    chamberEvent(e);
     switch (e.type) {
       case 'dealer': {
         const target = e.target != null ? seating.seatScreenPoint(e.target, 'head') : null;
@@ -562,7 +570,8 @@ async function boot() {
         // the dealer takes up the revolver (world/execution.js plays it out;
         // its events below make the noise)
         const mine = e.playerId === session.meId;
-        room.exec.start(e.playerId, e.seat, mine);
+        // THE CHAMBER kills at the table itself (world/chamberRig.js)
+        if (e.game !== 'chamber') room.exec.start(e.playerId, e.seat, mine);
         dealerView.stare(1);
         if (mine) { hud.setAwaiting(null); audio.setTension(1); audio.heartbeat(5); }
         break;
@@ -646,6 +655,44 @@ async function boot() {
       default: break;
     }
     void nameOf;
+  }
+
+  // ---------------------------------------------------------------- THE CHAMBER
+  // The turntable's sounds, the shot, the hit and the revival in your own
+  // head, THE LAST BET.
+  const chamberSfx = new ChamberSfx(audio);
+  const CH = room.chamber;
+  CH.on_('sound', (x) => {
+    const pan = x.seat != null ? (x.seat === (session.me && session.me.seat) ? 0.05 : seatPan(x.seat)) : 0;
+    chamberSfx.play(x.kind, pan, x);
+    const toMe = x.playerId != null && x.playerId === session.meId;
+    switch (x.kind) {
+      case 'hush': renderer.suspenseTarget = toMe ? 1 : 0.75; audio.setTension(toMe ? 1 : 0.8); break;
+      case 'dryClick': renderer.suspenseTarget = 0.15; audio.setTension(0.25); renderer.fx.shake = Math.max(renderer.fx.shake, 0.15); break;
+      case 'shot':
+        renderer.flash = 1;
+        renderer.fx.shake = toMe ? 2.2 : 1.5;
+        renderer.suspenseTarget = 0;
+        dealerView.stare(1);
+        if (toMe && x.lives > 0) { chamberSfx.ringing(5.5); audio.heartbeat(6); audio.setTension(0.6); }
+        else if (toMe) { renderer.hurt = 1; audio.setTension(0); deathCam.start(); }
+        else setTimeout(() => audio.setTension(0.1), 1500);
+        break;
+      case 'eyes': if (toMe) audio.setTension(0.2); break;
+      default: break;
+    }
+  });
+  CH.on_('lastbet', () => { chamberSfx.lastBet(true); audio.setTension(0.5); });
+  function chamberEvent(e) {
+    switch (e.type) {
+      case 'chamber_final': hud.chamberLastBet && hud.chamberLastBet(e); break;
+      case 'chamber_reveal': audio.setTension(0.4); break;
+      case 'chamber_cascade': audio.winner(); break;
+      case 'eliminated':
+        if (e.game === 'chamber' && e.playerId === session.meId) { hud.setAwaiting(null); if (e.forfeit) deathCam.start(); }
+        break;
+      default: break;
+    }
   }
 
   // ---------------------------------------------------------------- input

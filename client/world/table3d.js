@@ -165,6 +165,8 @@ export class Table3D {
     this.dealing = null;       // the card in the air, if any: { seat, k }
     this.maxChips = MAX_CHIPS;
     this.house = null;         // world/house3d.js, when a house game is on the felt
+    this.chamber = null;       // world/chamber3d.js (THE CHAMBER keeps its own pot and cups)
+    this.maxChips = MAX_CHIPS;
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(1, 1, 1); this._p = new THREE.Vector3(); this._c = new THREE.Color();
     this._e = new THREE.Euler();
   }
@@ -278,7 +280,7 @@ export class Table3D {
       const p = this.betSpot(seat);
       if (p) { const f = seatFrame(this.angleOf(seat)); n = this._stack(n, p.x, p.z, bet, seat + 3, f.nz, -f.nx); }
     }
-    if (it.pot > 1) { const p = this.potSpot(); n = this._stack(n, p.x, p.z, it.pot, 7); }
+    if (it.pot > 1 && !(this.chamber && this.chamber.on)) { const p = this.potSpot(); n = this._stack(n, p.x, p.z, it.pot, 7); }
     for (const f of it.flying) {
       if (f.t < 0 || n >= MAX_CHIPS) continue;
       const from = f.from ? this._spot(f.from) : (f.fromSeat != null && this.chipSpot(f.fromSeat)) || this.potSpot();
@@ -300,7 +302,8 @@ export class Table3D {
     }
     // the house games' chips: the rack, the boxes, the payouts (world/house3d.js)
     if (this.house) n = this.house.chips(n, this);
-    this.chips.count = n;
+    if (this.chamber) n = this.chamber.chips(n, this);
+    this.chips.count = Math.min(n, MAX_CHIPS);
     this.chips.instanceMatrix.needsUpdate = true;
     if (this.chips.instanceColor) this.chips.instanceColor.needsUpdate = true;
   }

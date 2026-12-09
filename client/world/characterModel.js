@@ -146,11 +146,17 @@ export class CharacterModel {
   // set the hand's model-space orientation from a basis (thumb, back, fingers)
   orientHand(side, X, Y, Z) {
     const fr = this.frames[side];
+    // the frame asked for, made an exact right-handed basis like the bind
+    // frames (fingers first, then the back of the hand); X follows
+    const z = Z.clone().normalize();
+    const y = Y.clone().addScaledVector(z, -Y.dot(z)).normalize();
+    const x = y.clone().cross(z);
+    void X;
     const F0 = new THREE.Matrix4().makeBasis(V(fr.X), V(fr.Y), V(fr.Z));
-    const F1 = new THREE.Matrix4().makeBasis(X, Y, Z);
-    const Q = new THREE.Quaternion().setFromRotationMatrix(F1.multiply(F0.transpose()));
+    const F1 = new THREE.Matrix4().makeBasis(x, y, z);
+    const Q = new THREE.Quaternion().setFromRotationMatrix(F1.multiply(F0.transpose())).normalize();
     const b = this.bones[B['hand' + side]];
-    b.quaternion.copy(this.modelQuat('farm' + side).invert().multiply(Q));
+    b.quaternion.copy(this.modelQuat('farm' + side).normalize().invert().multiply(Q)).normalize();
   }
   // finger curl (radians per joint) and spread; thumb separately
   fingers(side, curl = [0, 0, 0, 0], thumb = 0, spread = 0) {
@@ -172,6 +178,33 @@ export class CharacterModel {
     for (let k = 1; k <= 3; k++) {
       const b = this.bones[B['thumb' + k + side]];
       b.quaternion.setFromAxisAngle(tax, thumb * (k === 1 ? 0.5 : 0.7));
+    }
+  }
+
+  // A pinch: the thumb's joints turned (CCD) until its tip meets the index
+  // fingertip, as finger and thumb close on something small. `gap` leaves
+  // that much between them (the thing held). Call after fingers().
+  thumbTo(side, gap = 0.006, iters = 10) {
+    const tipOf = (f) => { const a = this.modelPos(f + '2' + side), b = this.modelPos(f + '3' + side); return b.addScaledVector(b.clone().sub(a), 0.9); };
+    const idx = tipOf('index');
+    // aim at the pad of the index tip, a little toward the palm side
+    const pad = idx.clone().addScaledVector(this.modelPos('index3' + side).sub(this.modelPos('middle3' + side)).normalize(), -gap * 0.3);
+    const I = new THREE.Quaternion();
+    for (let it = 0; it < iters; it++) {
+      for (const k of [3, 2, 1]) {
+        const n = 'thumb' + k + side;
+        const j = this.modelPos(n), e = tipOf('thumb');
+        const v1 = e.sub(j), v2 = pad.clone().sub(j);
+        if (v1.lengthSq() < 1e-10 || v2.lengthSq() < 1e-10) continue;
+        const R = new THREE.Quaternion().setFromUnitVectors(v1.normalize(), v2.normalize());
+        const ang = 2 * Math.acos(Math.min(1, Math.abs(R.w)));
+        const lim = k === 1 ? 0.5 : 0.8;
+        if (ang > lim) R.slerp(I, 1 - lim / ang);
+        const b = this.bones[B[n]];
+        const Qp = this.modelQuat(b.parent.name).normalize();
+        b.quaternion.premultiply(Qp.clone().invert().multiply(R).multiply(Qp)).normalize();
+      }
+      if (tipOf('thumb').distanceTo(pad) < gap) break;
     }
   }
 
