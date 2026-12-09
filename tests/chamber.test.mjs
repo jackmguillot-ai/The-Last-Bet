@@ -536,6 +536,10 @@ await test('house players play whole nights to the end on their own: money adds 
     assert.ok(await until(t, () => e.phase === PHASE.ENDED || e.phase === PHASE.LOBBY, 3_000_000, 500), 'the night ends (seed ' + seed + ')');
     const over = t.ofType('game_over').pop();
     assert.equal(over.results.filter((x) => x.survived).length, 1, 'one survivor');
+    // the results count the pulls each lived through; the survivor lived through them all
+    const w = over.results.find((x) => x.survived);
+    assert.ok(w.rounds >= t.ofType('chamber_shot').length - 1 && w.rounds > 0, 'pulls survived: ' + w.rounds);
+    assert.ok(over.results.every((x) => x.rounds <= w.rounds));
     assert.ok(t.ofType('chamber_shot').length >= 4);
     assert.ok(t.ofType('chamber_cascade').length === 1);
     const kinds = new Set(t.ofType('chamber_bribe').map((b) => b.kind));

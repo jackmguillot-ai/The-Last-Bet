@@ -746,3 +746,5 @@ body.over-card, body.over-card #screen { cursor: pointer; }
 #hud.dying .ch-lastbet, #hud.on-camera .ch-lastbet { visibility: hidden; }
 .ch-bring .hint { max-width: 170px; text-align: right; font-size: 9px !important; }
 .chamber-on .tc-st { max-width: 96px; }
+
+.my-plate .ps.hand-st.wide { max-width: 168px; }

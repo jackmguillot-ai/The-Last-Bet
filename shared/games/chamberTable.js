@@ -98,6 +98,8 @@ export class ChamberNight {
     while (this.alive().length > 1) {
       if (needsReload(this.cyl)) await this._load(token);
       await this._pull(token);
+      e.round = this.pullNo;
+      for (const p of this.alive()) p.roundsSurvived = this.pullNo;
       if (!this.final && this.alive().length === 2) await this._lastBet(token);
     }
     await this._payout(token);

@@ -121,7 +121,7 @@ export class ChamberHUD {
     if (s.holder === p.id && (s.phase === 'aim' || s.phase === 'shot' || s.phase === 'reveal')) {
       tag = 'GUN';
       if (s.phase === 'aim' && s.aiming) { cls.push('turn'); timer = { id: 'ch' + s.pullNo, left: s.aiming.left }; }
-      if (s.target && s.phase !== 'reveal') text = s.target === p.id ? 'AIMS AT SELF' : `AIMS AT ${this.name(state, s.target).toUpperCase()}`;
+      if (s.target && s.phase !== 'reveal') text = s.target === p.id ? '→ THEMSELF' : `→ ${this.name(state, s.target).toUpperCase()}`;
     }
     if (s.exposed === p.id && s.phase !== 'bidding' && st.lives > 0) cls.push('exposed');
     const exposed = s.exposed === p.id && s.phase !== 'bidding' && st.lives > 0;
@@ -139,9 +139,9 @@ export class ChamberHUD {
     let line = `LIVES ${marks(st.lives)}`;
     if (st.lives <= 0) line = 'DEAD';
     else if (s.phase === 'bidding' && s.mine) line += s.mine.sealed ? ` · CUP DOWN ${money(s.mine.bid)}` : '';
-    else if (s.holder === me.id && (s.phase === 'aim' || s.phase === 'shot')) line += ' · YOU HOLD THE GUN';
+    else if (s.holder === me.id && (s.phase === 'aim' || s.phase === 'shot')) line += ' · YOUR GUN';
     else if (s.exposed === me.id && s.phase !== 'bidding') line += ' · EXPOSED';
-    return { pb, st: line };
+    return { pb, st: line, wide: true };
   }
 
   // ---------------------------------------------------------------- controls

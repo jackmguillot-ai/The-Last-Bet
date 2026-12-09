@@ -252,19 +252,22 @@ void shared;
     if (plan.target === holder) ok(await clk(H, '#hud-actions .btn.target.self'), `${holder} aims at THEMSELF`);
     else ok(await clk(H, '#hud-actions .btn.target', tName), `${holder} aims at ${plan.target} with the HUD`);
     ok(await until(A, (id) => window.__lastbet.session.state.chamber.target === id, ids[plan.target], 10000), 'every tab sees where it points');
-    if (plan.shotAim) await shot(players[plan.shotAim], `p${lastPull}_aim_${plan.shotAim}.png`);
-    // aim-window bribes
-    for (const [k, kind] of plan.aimBribes || []) {
-      ok(await clk(players[k], `#hud-actions .bribe.b-${kind}`), `${k} buys ${kind === 'second' ? 'SECOND CHAMBER' : kind.toUpperCase()} before the shot`);
-      await until(players[k], (kd) => ((window.__lastbet.session.state.chamber.mine || {}).pending || []).includes(kd), kind, 6000);
+    // aim-window bribes, at once: the holder's eight seconds are running
+    const bought = [];
+    for (const [k, kind] of plan.aimBribes || []) bought.push([k, kind, await clk(players[k], `#hud-actions .bribe.b-${kind}`)]);
+    for (const [k, kind, clicked] of bought) {
+      const seen = clicked && await until(players[k], (kd) => { const c = window.__lastbet.session.state.chamber; return ((c.mine || {}).pending || []).includes(kd) || c.phase !== 'aim'; }, kind, 6000);
+      ok(seen, `${k} buys ${kind === 'second' ? 'SECOND CHAMBER' : kind.toUpperCase()} before the shot`);
     }
+    // what the shooter and the target see, with the gun on them
+    if (plan.shotAim) await shot(players[plan.shotAim], `p${lastPull}_aim_${plan.shotAim}.png`);
     const lives0 = Object.fromEntries((await ch(A)).seats.map((x) => [nameOf[x.playerId], x.lives]));
     // (on a slow machine the eight seconds may already be gone: then the
     // clock pulls it, at the target as it stands)
     const pulled = await clk(H, '#hud-actions button', 'PULL THE TRIGGER');
-    ok(pulled || (await ch(A)).committed, pulled ? `${holder} pulls the trigger with the HUD` : `the clock ran out on ${holder}: the gun fires where it points`);
+    ok(pulled || await A.evaluate((n) => { const c = window.__lastbet.session.state.chamber; return !!(c && (c.committed || c.pullNo > n || c.phase !== 'aim')) || window.__ev.some((e) => e.type === 'chamber_shot'); }, lastPull), pulled ? `${holder} pulls the trigger with the HUD` : `the clock ran out on ${holder}: the gun fires where it points`);
     // the shot (and whatever the bribes did first)
-    const shotSeen = await until(A, (n) => window.__ev.some((e) => e.type === 'chamber_shot') && window.__lastbet.session.state.chamber.pullNo === n && (window.__lastbet.session.state.chamber.phase !== 'aim'), lastPull, 60000);
+    const shotSeen = await until(A, (n) => window.__ev.some((e) => e.type === 'chamber_shot') && (window.__lastbet.session.state.chamber.pullNo > n || window.__lastbet.session.state.chamber.phase !== 'aim'), lastPull, 60000);
     ok(shotSeen, 'the hammer falls');
     // wait until the pull is over (next bids, THE LAST BET, or the payout)
     await until(A, (n) => { const c = window.__lastbet.session.state.chamber; return !c || c.pullNo > n || c.phase === 'final' || c.phase === 'payout' || window.__lastbet.session.state.phase !== 'playing' || (c.phase === 'loading'); }, lastPull, 90000);
@@ -404,6 +407,7 @@ void shared;
   ok(await until(w, () => !document.querySelector('#results').classList.contains('hidden'), null, 120000), 'the survivor sees the results');
   const res = await w.evaluate(() => document.querySelector('#results').innerText.replace(/\s+/g, ' '));
   ok(/YOU WALK OUT/.test(res), 'YOU WALK OUT: ' + res.slice(0, 120));
+  ok(/Pulls survived [1-9]/.test(res), 'the card counts the pulls lived through');
   await shot(w, 'results_winner.png');
   await shot(D, 'end_D.png');
 

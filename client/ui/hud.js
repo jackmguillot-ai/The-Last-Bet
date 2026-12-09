@@ -540,7 +540,7 @@ export class TableHUD {
     this.myPlate.append(cv, h('div', {},
       h('div', { class: 'pn' }, me.username + (isHost ? ' ◆ HOST' : '')),
       h('div', { class: 'pb' }, pb + (!pk && me.card && !me.card.hidden && (me.peeked || me.revealed) ? '  ·  ' + cardLabel(me.card) : '')),
-      h('div', { class: `ps st-${me.status}` + (pk || hl ? ' hand-st' : '') }, st)),
+      h('div', { class: `ps st-${me.status}` + (pk || hl ? ' hand-st' : '') + (hl && hl.wide ? ' wide' : '') }, st)),
       ...(hole.length ? [h('div', { class: 'my-cards' + (seat.folded ? ' folded' : '') }, hole.map((c) => cardTag(c, 'big')))] : []),
       ...(houseCards ? [houseCards] : []));
     this.myPlate.onclick = (e) => { e.stopPropagation(); this.showCard(me, 60, 200); };
@@ -981,7 +981,7 @@ export class TableHUD {
     R.append(
       h('div', { class: 'big' + (won ? ' win' : '') }, won ? 'YOU WALK OUT' : 'SETTLED'),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Finish'), h('span', { class: 'value' }, `${ordinal(place || players)} of ${players}`)),
-      h('div', { class: 'row' }, h('span', { class: 'label' }, this.state && this.state.game !== 'high-card' ? 'Hands survived' : 'Rounds survived'), h('span', { class: 'value' }, String(rounds))),
+      h('div', { class: 'row' }, h('span', { class: 'label' }, this.state && this.state.game === 'chamber' ? 'Pulls survived' : this.state && this.state.game !== 'high-card' ? 'Hands survived' : 'Rounds survived'), h('span', { class: 'value' }, String(rounds))),
       h('div', { class: 'row' }, h('span', { class: 'label' }, won ? 'You keep' : 'You lost'), h('span', { class: 'value' + (won ? ' money' : ' st-eliminated') }, won ? money(balance) : money(stake || 0))),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Money saved'), h('span', { class: 'value money' }, money(won ? balance : TABLE.STARTING_BALANCE))),
       h('div', { class: 'small-text muted', style: { textAlign: 'center' } }, won ? 'Saved. It comes with you to the next table.' : `The house stakes you ${money(TABLE.STARTING_BALANCE)} again.`),
