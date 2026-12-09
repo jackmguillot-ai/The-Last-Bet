@@ -334,6 +334,10 @@ export class ChamberRig {
     if (!active) return h.phase === 'wait' ? ch.gunG.position.clone() : null;
     if (id === h.id) {
       if (h.target && h.target !== id) return ch.cast.headWorld(ch._keyOf(ch._seatOf(h.target)));
+      // on themselves: eyes straight ahead across the table, not down at the
+      // gun (the gun sits against the head, so looking at it would chase it
+      // down into the lap)
+      if (h.target === id || h.selfK > 0.3) return V(0, 1.22, 0);
       return ch.gunG.position.clone();
     }
     // everyone else: the gun, the one aimed at most of all

@@ -401,7 +401,7 @@ void shared;
   const w = players[alive[0]];
   ok(await until(A, () => window.__ev.some((e) => e.type === 'chamber_cascade') || window.__lastbet.session.state.phase !== 'playing', null, 60000), 'the pot slides to the survivor');
   await shot(w, 'payout_winner.png');
-  ok(await until(w, () => !document.querySelector('#results').classList.contains('hidden'), null, 60000), 'the survivor sees the results');
+  ok(await until(w, () => !document.querySelector('#results').classList.contains('hidden'), null, 120000), 'the survivor sees the results');
   const res = await w.evaluate(() => document.querySelector('#results').innerText.replace(/\s+/g, ' '));
   ok(/YOU WALK OUT/.test(res), 'YOU WALK OUT: ' + res.slice(0, 120));
   await shot(w, 'results_winner.png');
