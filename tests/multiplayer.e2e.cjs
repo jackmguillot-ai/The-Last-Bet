@@ -45,6 +45,19 @@ async function open(ctx, name, hash = '') {
   page.on('pageerror', (e) => { errorsOf.get(page).push(name + ': ' + e.message); console.log(`  ! ${name} page error: ${e.message}`, (e.stack || '').split('\n').slice(1, 4).join(' | ')); });
   page.on('console', (m) => { if (m.type() === 'error' && !/ws|WebSocket|ERR_FAILED|404/.test(m.text())) errorsOf.get(page).push(name + ' console: ' + m.text()); });
   page._name = name;
+  // Three tabs drawing 3D share one software-GL process (about a frame a
+  // second each), slow enough for turn clocks to run out under the test.
+  // Once the cast is built, draw only for screenshots (shot()); the game's
+  // state, HUD, nameplate placement and animation still run every frame.
+  // An init script, so a reloaded tab is throttled the same way.
+  await page.addInitScript(() => {
+    const iv = setInterval(() => {
+      const L = window.__lastbet;
+      if (!L || !L.ready || !L.room || L.room.building !== 0 || !L.renderer) return;
+      clearInterval(iv);
+      const R = L.renderer; R._render = R.render; R.render = () => { if (window.__draw) R._render(); };
+    }, 250);
+  });
   await page.goto(ORIGIN + '/index.html' + hash);
   await page.waitForFunction(() => window.__lastbet && window.__lastbet.ready, null, { timeout: 180000 });
   await page.keyboard.press('Space');
@@ -54,6 +67,12 @@ async function open(ctx, name, hash = '') {
   await page.waitForFunction(() => window.__lastbet.room.building === 0, null, { timeout: 600000 });
   await sleep(1500);
   return page;
+}
+async function shot(page, file) {
+  await page.evaluate(() => { window.__draw = true; });
+  await sleep(900);
+  await page.screenshot({ path: SHOTS + file });
+  await page.evaluate(() => { window.__draw = false; });
 }
 const st = (page) => page.evaluate(() => {
   const s = window.__lastbet.session;
@@ -84,15 +103,15 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   const B = await open(ctx, 'B');
   const C = await open(ctx, 'C');
   for (const p of [A, B, C]) ok((await p.evaluate(() => window.__lastbet.network.mode)) === 'arka-test', `${p._name} is in Arka test mode`);
-  await B.screenshot({ path: SHOTS + '0_menu_B.png' });
+  await shot(B, '0_menu_B.png');
   await B.click('.menu-item[data-action="private"]');
   await sleep(400);
   ok(/TEST MODE|THIS ROOM/.test(await B.textContent('#panel-body')), 'private panel explains Arka rooms');
-  await B.screenshot({ path: SHOTS + '0_private_B.png' });
+  await shot(B, '0_private_B.png');
   await B.click('.menu-item[data-action="character"]');
   await sleep(300);
   ok(await B.isDisabled('#panel-body input[type=text]') && /FROM ARKA/.test(await B.textContent('#panel-body')), 'username locked to the Arka name');
-  await B.screenshot({ path: SHOTS + '0_character_B.png' });
+  await shot(B, '0_character_B.png');
   await B.click('.panel-close');
   await play(A); await play(B); await play(C);
   await until(A, () => window.__lastbet.session.state.players.length === 3);
@@ -132,8 +151,8 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   await until(A, () => window.__lastbet.session.state.players.every((p) => p.seat != null));
   sa = await st(A); sb = await st(B); sc = await st(C);
   ok(seatsSig(sa) === seatsSig(sb) && seatsSig(sb) === seatsSig(sc), 'seats identical on every tab: ' + seatsSig(sa));
-  await A.screenshot({ path: SHOTS + '1_lobby_A.png' });
-  await B.screenshot({ path: SHOTS + '1_lobby_B.png' });
+  await shot(A, '1_lobby_A.png');
+  await shot(B, '1_lobby_B.png');
 
   console.log('\n[3] chat, gestures, lean');
   // a slow tab can miss a short-lived bubble between two polls: count them
@@ -149,7 +168,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok(await until(A, () => [...document.querySelectorAll('.bubble.gesture')].some((b) => /KNOCK/.test(b.textContent))), 'A sees C knock');
   const animKnock = await A.evaluate(() => window.__lastbet.seating.slots.some((s) => s.anim && s.anim.emote && s.anim.emote.kind === 'knock'));
   ok(animKnock, 'C\'s character plays the knock gesture on A\'s screen');
-  await A.screenshot({ path: SHOTS + '2_chat_emote_A.png' });
+  await shot(A, '2_chat_emote_A.png');
   await B.keyboard.press('l');
   ok(await until(A, () => window.__lastbet.session.state.players.some((p) => p.username.startsWith('Tab') && p.lean)), 'B leans in, A sees the pose');
   // chat spam is rate-limited by the authority
@@ -200,7 +219,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok(/\d/.test(await B.textContent('#poker-bar')) && !(await B.$('#my-plate .my-cards .card-tag')) && /LOOK AT YOUR CARDS/.test(await B.textContent('#my-plate')), 'B sees the pot bar; its plate hides its cards until it peeks');
   // B looks (checked once the hand is played: the turn clock is running)
   await B.evaluate(() => window.__lastbet.session.peek(0));
-  await B.screenshot({ path: SHOTS + '3_playing_B.png' });
+  await shot(B, '3_playing_B.png');
   // play the hand out through the HUD: whoever is on the clock checks or
   // calls with [C]; someone who is not on the clock pressing it does nothing
   const pages = new Map([[sa.meId, A], [sb.meId, B], [sc.meId, C]]);
@@ -208,8 +227,9 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   // slow; the table moves on 15 s later, so the checks read this record)
   for (const P of [A, B, C]) await P.evaluate(() => {
     const S = window.__lastbet.session;
-    window.__handEnd = null; window.__nextReady = [];
+    window.__handEnd = null; window.__nextReady = []; window.__evlog = [];
     S.on('event', (e) => {
+      window.__evlog.push(e.type + (e.handNo != null ? '#' + e.handNo : ''));
       if (e.type === 'hand_end' && !window.__handEnd) setTimeout(() => { window.__handEnd = JSON.parse(JSON.stringify({ ...S.state, meId: S.meId })); }, 0);
       if (e.type === 'next_ready') window.__nextReady.push(e.playerId);
     });
@@ -239,7 +259,12 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   }
   ok(barsOk, 'only the player on the clock gets the action bar');
   ok(moves >= 3, `the hand was played through the HUD (${moves} moves)`);
-  ok(await until(B, () => !!window.__handEnd, null, 60000), 'the hand reaches a result');
+  const resulted = await until(B, () => !!window.__handEnd, null, 60000);
+  ok(resulted, 'the hand reaches a result');
+  if (!resulted) {
+    for (const [n, P] of [['A', A], ['B', B], ['C', C]]) console.log(`    ${n} events:`, await P.evaluate(() => window.__evlog.slice(-40).join(' ')));
+    console.log('    B poker now:', await B.evaluate(() => { const k = window.__lastbet.session.state.poker; return JSON.stringify({ hand: k.handNo, street: k.street, next: k.next, result: !!k.result, turn: k.turn && k.turn.playerId }); }));
+  }
   ok(await until(B, () => !!document.querySelector('#my-plate .my-cards .card-tag') || window.__lastbet.session.state.poker.handNo > 1, null, 5000) && (await B.evaluate(() => window.__lastbet.session.me.peeked || window.__lastbet.session.state.poker.handNo > 1)), 'after peeking, B\'s own cards show on its plate');
   ok(await until(B, () => !document.querySelector('#hand-result').classList.contains('hidden') || window.__lastbet.session.state.poker.handNo > 1, null, 5000), 'B sees who took the pot');
   // ready for the next hand (the table waits 15 s at most)
@@ -249,13 +274,14 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   } else console.log('    (the 15 s between hands ran out before B\'s tab could show DEAL ME IN: not checked)');
   for (const P of [A, B, C]) await until(P, () => !!window.__handEnd, null, 20000);
   sa = await ended(A); sb = await ended(B); sc = await ended(C);
+  if (!sa || !sb || !sc) throw new Error('a tab never recorded the end of the hand: ' + [sa, sb, sc].map((x) => !!x).join(','));
   ok(sb.poker.board.length === 5, 'all five community cards were dealt: ' + sb.poker.board.map(key).join(' '));
   ok(new Set([...holes, ...sb.poker.board.map(key)]).size === 11, 'no card appears twice');
   ok(balSig(sa) === balSig(sb) && balSig(sb) === balSig(sc), 'after the payout balances still agree: ' + balSig(sb));
   ok(sb.players.reduce((m, p) => m + p.balance, 0) === 3000, 'no chip made or lost');
   const shownOk = [sa, sb, sc].every((s) => s.poker.seats.every((x) => x.shown ? x.cards.every((c) => c.rank) : x.playerId === s.meId || x.cards.every((c) => c.hidden)));
   ok(shownOk, 'at the showdown the shown hands are face up for everyone');
-  await B.screenshot({ path: SHOTS + '3b_result_B.png' });
+  await shot(B, '3b_result_B.png');
 
   console.log('\n[6] host leaves → another tab takes over, chairs kept');
   const preSeats = seatsSig(sb);
@@ -298,7 +324,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok(await until(guestPage, () => window.__lastbet.session.state.players.some((p) => p.isBot)), 'host seats a house player; guest sees it labelled');
   const tag = await guestPage.textContent('#plates');
   ok(/HOUSE/.test(tag), 'house player is clearly tagged HOUSE');
-  await hostPage.screenshot({ path: SHOTS + '4_host_tools.png' });
+  await shot(hostPage, '4_host_tools.png');
   await hostPage.click('.host-tools .btn:has-text("− HOUSE")');
   ok(await until(guestPage, () => !window.__lastbet.session.state.players.some((p) => p.isBot)), 'host removes the house player');
   // guest forging a host action is refused
@@ -343,7 +369,7 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   ok((await st(Q)).phase === 'intro', 'one of two is not a majority');
   await Q.evaluate(() => document.querySelector('#hud-actions .btn.skip-vote').click());
   ok(await until(P, () => window.__lastbet.session.state.phase === 'playing', null, 20000), 'both voted: the directions are skipped and play begins');
-  await Q.screenshot({ path: SHOTS + '5_public_Q.png' });
+  await shot(Q, '5_public_Q.png');
 
   const errs = [...errorsOf.values()].flat();
   ok(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.slice(0, 5).join(' | ') : ''));
