@@ -236,9 +236,11 @@ const seatsSig = (s) => s.players.map((p) => `${p.username}:${p.seat}`).sort().j
   });
   const ended = (P) => P.evaluate(() => window.__handEnd);
   let moves = 0, outOfTurnTried = false, barsOk = true;
-  for (let guard = 0; guard < 40; guard++) {
+  // play until the hand ends: a time limit, not a poll count (the dealer's
+  // pauses between streets are long on software GL and would use up polls)
+  for (const stop = Date.now() + 300000; Date.now() < stop;) {
     const s = await st(B);
-    if (s.poker && s.poker.next) break;
+    if ((s.poker && (s.poker.next || s.poker.result)) || await B.evaluate(() => !!window.__handEnd)) break;
     const t = s.poker && s.poker.turn;
     if (!t) { await sleep(400); continue; }
     const P = pages.get(t.playerId);
