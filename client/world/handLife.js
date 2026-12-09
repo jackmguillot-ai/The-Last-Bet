@@ -64,8 +64,8 @@ export class HandLife {
         th += env * (0.55 + Math.sin(f.t * 15) * 0.25);
         break;
       case 'stretch':  // fingers straighten and splay, then settle
-        for (let i = 0; i < 4; i++) c[i] += (-0.25 - c[i] * 0.8) * env;
-        sp += 0.9 * env; th -= 0.25 * env;
+        for (let i = 0; i < 4; i++) c[i] += (-0.06 - c[i] * 0.7) * env;
+        sp += 0.55 * env; th -= 0.1 * env;
         break;
       case 'tap': {    // one finger lifts and taps twice
         const tap = Math.max(0, Math.sin(k * Math.PI * 4));

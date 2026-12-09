@@ -310,7 +310,9 @@ export class Cast {
     const breath = Math.sin(t * 1.5 + ph);
     // posture: lean in, breathe, laugh
     const lean = o.lean || 0;
-    m.rot('spine', 0.04 + lean * 0.12 + breath * 0.008, 0, 0);
+    // a slow weight shift in the chair, never quite still
+    const sway = Math.sin(t * 0.23 + ph * 1.7) * 0.6 + Math.sin(t * 0.61 + ph) * 0.4;
+    m.rot('spine', 0.04 + lean * 0.12 + breath * 0.008, sway * 0.025, sway * 0.018);
     m.rot('chest', 0.03 + lean * 0.1 + breath * 0.012, 0, 0);
     const shDY = -(o.shoulderDY || 0) * 0.06; // up is +
     m.rot('clavL', 0, 0, shDY + breath * 0.01);
@@ -360,6 +362,9 @@ export class Cast {
     const tL = bL.clone().addScaledVector(fwd, lean * 0.08).add(V(spread * 0.08, spread * 0.05, -spread * 0.04));
     let tR = bR.clone().addScaledVector(fwd, lean * 0.08).add(V(-spread * 0.08, spread * 0.05, -spread * 0.04));
     let curlR = [0.15, 0.2, 0.22, 0.25], thumbR = 0.1, curlL = [0.15, 0.2, 0.22, 0.25], thumbL = 0.1;
+    // resting hands drift a little on the felt (a slide, a settle)
+    const drift = (k) => Math.sin(t * (0.31 + k * 0.07) + ph * (2 + k)) * 0.006;
+    tL.add(V(drift(1), 0, drift(2))); tR.add(V(drift(3), 0, drift(4)));
     if (o.tap && !o.knock) {
       curlR = [0, 1, 2, 3].map((i) => 0.15 + Math.max(0, Math.sin(t * 13 - i * 0.9)) * 0.45);
       tR.y += 0.008;
@@ -624,7 +629,8 @@ export class Cast {
     // forearms over the padded rail, hands down on the felt just inside it,
     // wide of the shoulders, elbows bent out (the surface pass below keeps
     // every finger above the leather and the cloth)
-    let L = V(0.27, tableY + 0.03, rimZ + 0.2), R = V(-0.23, tableY + 0.03, rimZ + 0.2); // the right a little in: the revolver stands just outside it
+    const dd = (k) => Math.sin(t * (0.27 + k * 0.05) + k * 1.9) * 0.008;   // his resting hands creep a little
+    let L = V(0.27 + dd(1), tableY + 0.03, rimZ + 0.2 + dd(2)), R = V(-0.23 + dd(3), tableY + 0.03, rimZ + 0.2 + dd(4)); // the right a little in: the revolver stands just outside it
     let poseL = 'rest', poseR = 'rest';
     const toM = (p) => this._toModel(m, p);
     const shoulder = (side) => m.modelPos('uarm' + side);
@@ -657,7 +663,11 @@ export class Cast {
     }
     // dealing: the right hand goes out toward the chair the card flies to,
     // flicking it off the top of the deck in the left
-    const deal = this.table && this.table.dealing;
+    // dealing: between two cards the hands stay where they work (the deck
+    // held, the other hand ready) rather than dropping to the felt each time
+    let deal = this.table && this.table.dealing;
+    if (deal) st.lastDeal = { to: deal.to.clone ? deal.to.clone() : deal.to, at: t };
+    else if (st.lastDeal && t - st.lastDeal.at < 0.7) deal = { to: st.lastDeal.to, k: 1 };
     if (deal && g !== 'point' && g !== 'door') {
       const d = toM(deal.to);
       const out = V(d.x, 0, d.z).normalize();
@@ -726,14 +736,16 @@ export class Cast {
       else if (pose === 'open') { c = [0.05, 0.05, 0.08, 0.1]; th = -0.1; sp = 1; idle = 0.3; }
       else if (pose === 'hold') {
         // the deck in the palm, the thumb pushing the top card over for the other hand
-        c = [0.55, 0.6, 0.7, 0.8]; th = 0.5 + (deal ? Math.sin(Math.min(1, deal.k * 2.2) * Math.PI) * 0.35 : 0); sp = 0.2; k = 1.5;
+        c = [0.85, 0.95, 1.05, 1.15]; th = 0.75 + (deal ? Math.sin(Math.min(1, deal.k * 2.2) * Math.PI) * 0.2 : 0); sp = 0.05; k = 1.5;
       } else if (pose === 'rest') { c = [0.35, 0.42, 0.5, 0.58]; th = 0.2; sp = 0.2; idle = 1; }
       else if (pose === 'drum') { c = [0, 1, 2, 3].map((i) => 0.1 + Math.max(0, Math.sin(t * 12 - i * 0.8)) * 0.5); th = 0.1; sp = 0.25; k = 2.4; }
       else if (pose === 'deal') {
         // finger and thumb close on the card, then spring open as it flies
         const kk = deal ? deal.k : 1;
         const rel = kk > 0.42 ? Math.min(1, (kk - 0.42) / 0.12) : 0;
-        c = [0.55 - 0.5 * rel, 0.45 - 0.35 * rel, 0.6 - 0.4 * rel, 0.7 - 0.45 * rel]; th = 0.85 - 0.7 * rel; sp = 0.1 + 0.3 * rel; k = 1.8;
+        const relax = kk > 0.6 ? Math.min(1, (kk - 0.6) / 0.35) : 0;   // and settles, loose, for the next
+        c = [0.55 - 0.5 * rel, 0.45 - 0.35 * rel, 0.6 - 0.4 * rel, 0.7 - 0.45 * rel].map((v, i) => v + ([0.3, 0.35, 0.4, 0.45][i] - v) * relax);
+        th = 0.85 - 0.55 * rel + 0.15 * relax; sp = 0.1 + 0.25 * rel - 0.15 * relax; k = 1.8;
       } else idle = 0.5;
       fp[side] = D.hl[side].step(dt, t, c, th, sp, { idle, k, tension: (a.eyeGlow || 0) * 0.3 });
     }
