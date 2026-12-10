@@ -13,6 +13,7 @@
 // and restore() puts the original back. Coordinates are the model's bind
 // space; the head's sculpt origin is J.headC, the face toward +z.
 import * as THREE from '../vendor/three/three.module.js';
+import { syncOver } from './materials.js';
 import { B } from './anatomy.js';
 import { noise3, fbm3 } from './sculpt.js';
 
@@ -38,7 +39,7 @@ function segDist(p, a, b) {
 export function damageHead(model, stage, seed = 1, side = 1) {
   const geo = model.mesh.geometry;
   const orig = {};
-  for (const k of ['position', 'normal', 'color', 'aMat']) { orig[k] = geo.attributes[k]; geo.setAttribute(k, orig[k].clone()); }
+  for (const k of ['position', 'normal', 'color', 'aMat', 'aOver']) { if (!geo.attributes[k]) continue; orig[k] = geo.attributes[k]; geo.setAttribute(k, orig[k].clone()); }
   const P = geo.attributes.position.array, Cc = geo.attributes.color.array, M = geo.attributes.aMat.array;
   const O = { P: orig.position.array, N: orig.normal.array };
   const si = geo.attributes.skinIndex.array, sw = geo.attributes.skinWeight.array;
@@ -161,6 +162,7 @@ export function damageHead(model, stage, seed = 1, side = 1) {
   }
   geo.computeVertexNormals();
   for (const k of ['position', 'color', 'aMat']) geo.attributes[k].needsUpdate = true;
+  syncOver(geo, orig.color.array);
   return {
     stage,
     restore() { for (const k of Object.keys(orig)) geo.setAttribute(k, orig[k]); },

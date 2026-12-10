@@ -4,7 +4,7 @@
 // turn, the hammer can go back. Gun space: barrel +x, the gun's "up" is -z,
 // its width is y (centre plane y = GYC).
 import * as THREE from '../vendor/three/three.module.js';
-import { geometryFrom, sculptMaterial } from './materials.js';
+import { geometryFrom, propMaterial } from './materials.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export const GYC = 0.012;
@@ -19,7 +19,7 @@ export function buildRevolver(builder, prio = 8) {
   const cylG = new THREE.Group(); cylG.position.copy(CYL_IN_CRANE); crane.add(cylG);
   const hammer = new THREE.Group(); hammer.position.copy(HAMMER_AT); root.add(hammer);
   const part = (name, parent) => builder.prop(name, prio).then((geo) => {
-    const m = new THREE.Mesh(geometryFrom(geo, { skinned: false }), sculptMaterial({ skinned: false }));
+    const m = new THREE.Mesh(geometryFrom(geo, { skinned: false }), propMaterial(geo));
     m.castShadow = true; m.receiveShadow = true;
     parent.add(m);
     return m;

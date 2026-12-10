@@ -5,7 +5,7 @@
 // same ordered dither as the frame. The settled get the sheet instead.
 import * as THREE from '../vendor/three/three.module.js';
 import { CharacterModel } from './characterModel.js';
-import { geometryFrom, sculptMaterial } from './materials.js';
+import { geometryFrom, sculptMaterial, propMaterial } from './materials.js';
 import { getCharacter } from '../../shared/characters.js';
 import { quantizeImageData } from '../render/palette.js';
 
@@ -128,7 +128,7 @@ export class Portraits {
 
   _shootSheet(g) {
     if (!this.sheetGeo) this.sheetGeo = geometryFrom(g, { skinned: false });
-    const mesh = new THREE.Mesh(this.sheetGeo, sculptMaterial({ skinned: false }));
+    const mesh = new THREE.Mesh(this.sheetGeo, propMaterial(g));
     this.sheetGeo.computeBoundingBox();
     const bb = this.sheetGeo.boundingBox;
     const top = bb.max.y;

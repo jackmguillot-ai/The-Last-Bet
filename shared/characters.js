@@ -111,3 +111,10 @@ export const CHARACTER_IDS = CHARACTERS.map((c) => c.id);
 export function getCharacter(id) {
   return CHARACTERS.find((c) => c.id === id) || CHARACTERS[0];
 }
+
+// THE HOUSE: the dealer's look (client-side art only)
+export const DEALER_LOOK = {
+  build: 'dealer', skin: '#9c8e76', hair: { style: 'slick', color: '#1a1410' },
+  coat: { style: 'suit', color: '#5a1214', trim: '#2a0a0a' }, shirt: '#857c70',
+  tie: { type: 'bow', color: '#0a0a0a' }, face: {}, hat: null,
+};

@@ -900,7 +900,7 @@ export function handFrame(J, side) {
 // Yields while it works; returns { geo, transparent, J, hand } in character space.
 export const PROF = {};
 const _pt = (k, t0) => { PROF[k] = (PROF[k] || 0) + performance.now() - t0; };
-export function* buildCharacter(id, look, q = 1) {
+export function* buildCharacter(id, look, q = 1, keepParts = false) {
   const spec = makeSpec(id, look);
   let t0 = performance.now();
   const J = joints(spec);
@@ -927,6 +927,7 @@ export function* buildCharacter(id, look, q = 1) {
   _pt('teeth', t0); t0 = performance.now();
   // eyes and lids, in the sockets
   const parts = [gBody, gHead, gTU, gTL];
+  const names = ['body', 'head', 'teethU', 'teethL'];
   const eyeC = {};
   for (const s of [1, -1]) {
     const { sc, r } = sculptEye(spec, s);
@@ -935,12 +936,12 @@ export function* buildCharacter(id, look, q = 1) {
     const c = [HC[0] + s * 0.032, HC[1] + 0.008, HC[2] + 0.0715 - deep * 0.006];
     eyeC[s > 0 ? 'L' : 'R'] = c;
     xformGeo(ge, (p) => v3.add(p, c), (n) => n);
-    parts.push(ge);
+    parts.push(ge); names.push('eye' + (s > 0 ? 'L' : 'R'));
     if (!spec.face.mask || true) {
       for (const up of [true, false]) {
         const gl = yield* meshSculpt(sculptLid(spec, r, up, s), [-0.017, -0.017, -0.017], [0.017, 0.017, 0.017], 0.001 * Math.min(res, 1.25));
         xformGeo(gl, (p) => v3.add(p, c), (n) => n);
-        parts.push(gl);
+        parts.push(gl); names.push((up ? 'lidU' : 'lidD') + (s > 0 ? 'L' : 'R'));
       }
     }
   }
@@ -966,7 +967,7 @@ export function* buildCharacter(id, look, q = 1) {
       const t = basisXform(fr.X, fr.Y, fr.Z, fr.O);
       xformGeo(g, t.p, t.n);
     }
-    parts.push(g);
+    parts.push(g); names.push('hand' + side);
   }
   _pt('hands', t0); t0 = performance.now();
   const geo = mergeGeos(parts);
@@ -989,5 +990,5 @@ export function* buildCharacter(id, look, q = 1) {
     geo.extra = gm;
     // the chain to the lapel is drawn as part of the body pass
   }
-  return { geo, trans, J, spec, eyeC, hand: G, monocle: geo.extra || null };
+  return { geo, trans, J, spec, eyeC, hand: G, monocle: geo.extra || null, parts: keepParts ? parts.map((g, i) => ({ name: names[i], geo: g })) : null };
 }

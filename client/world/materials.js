@@ -33,6 +33,54 @@ export function sculptMaterial({ skinned = true, transparent = false, opacity = 
   return m;
 }
 
+// The Blender assets' material: the same light model as sculptMaterial, but
+// colour, normal and roughness/sheen/subsurface/AO come from baked maps.
+// Wounds (damage.js, gore.js) still paint the vertex colour and material:
+// where aOver > 0 they win over the maps.
+export function texturedMaterial(maps, { skinned = true, transparent = false, opacity = 1, side = THREE.FrontSide } = {}) {
+  const m = new THREE.MeshStandardMaterial({ map: maps.a, normalMap: maps.n, normalScale: new THREE.Vector2(1, -1), vertexColors: true, roughness: 1, metalness: 0, transparent, opacity, side });
+  m.userData.maps = maps;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.mMap = { value: maps.m };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aMat;\nattribute float aOver;\nvarying vec3 vMat;\nvarying float vOver;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = aMat; vOver = aOver;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D mMap;\nvarying vec3 vMat;\nvarying float vOver;\nvec4 mTex;')
+      // the map is the albedo; the vertex colour only where a wound painted it
+      .replace('#include <color_fragment>', `mTex = texture2D(mMap, vMapUv);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vColor.rgb, clamp(vOver, 0.0, 1.0));`)
+      .replace('#include <map_fragment>', `#ifdef USE_MAP
+        vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+        diffuseColor *= sampledDiffuseColor;
+      #endif`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        if (!(dot(vNormal, vNormal) > 1e-12) || any(isnan(normal))) { normal = vec3(0.0, 0.0, 1.0); nonPerturbedNormal = normal; }`)
+      .replace('#include <roughnessmap_fragment>', `vec3 surf = mix(mTex.rgb, vMat, clamp(vOver, 0.0, 1.0));
+        float roughnessFactor = clamp(surf.x, 0.04, 1.0);`)
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = surf.x < 0.3 && surf.z < 0.05 && surf.y < 0.05 ? 0.35 : 0.0;')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        {
+          float ao = mix(mTex.a, 1.0, clamp(vOver, 0.0, 1.0));
+          reflectedLight.indirectDiffuse *= ao;
+          float fres = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+          reflectedLight.indirectDiffuse += surf.y * fres * 0.35 * diffuseColor.rgb * (reflectedLight.directDiffuse + 0.15);
+          reflectedLight.indirectDiffuse += surf.z * diffuseColor.rgb * vec3(0.16, 0.035, 0.025) * (0.25 + length(reflectedLight.directDiffuse));
+          reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.06, 0.96, 0.92), surf.z * 0.6);
+        }`);
+  };
+  m.customProgramCacheKey = () => 'tex' + (skinned ? 1 : 0) + (transparent ? 't' : '');
+  return m;
+}
+
+// a prop's material: its baked maps when it was built in Blender, else the
+// sculptor's vertex colours (one material per set of maps, shared)
+export function propMaterial(geo) {
+  if (!geo.maps) return sculptMaterial({ skinned: false });
+  if (!geo.maps.__mat) Object.defineProperty(geo.maps, '__mat', { value: texturedMaterial(geo.maps, { skinned: false }), enumerable: false });
+  return geo.maps.__mat;
+}
+
 // sRGB colour from the sculptor -> linear, for the vertex colour attribute
 export function toLinear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
 
@@ -45,11 +93,27 @@ export function geometryFrom(g, { skinned = true } = {}) {
   for (let i = 0; i < col.length; i++) col[i] = toLinear(Math.max(0, Math.min(1, g.col[i])));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setAttribute('aMat', new THREE.BufferAttribute(g.mat, 3));
-  if (skinned) {
+  if (g.uv) geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
+  geo.setAttribute('aOver', new THREE.BufferAttribute(new Float32Array(g.count || g.pos.length / 3), 1));
+  if (skinned && g.skin) {
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(g.skin, 4));
     geo.setAttribute('skinWeight', new THREE.BufferAttribute(g.weight, 4));
   }
   geo.setIndex(new THREE.BufferAttribute(g.index, 1));
   geo.computeBoundingSphere();
   return geo;
+}
+
+// After a wound paints the vertex colours: where they moved away from the
+// original, the vertex colour wins over the baked maps (aOver), so blood,
+// raw flesh and bone show on a Blender-textured model as on a sculpted one.
+export function syncOver(geo, origColor) {
+  const a = geo.attributes.aOver;
+  if (!a) return;
+  const C = geo.attributes.color.array, O = origColor, A = a.array;
+  for (let i = 0, n = A.length; i < n; i++) {
+    const d = Math.abs(C[i * 3] - O[i * 3]) + Math.abs(C[i * 3 + 1] - O[i * 3 + 1]) + Math.abs(C[i * 3 + 2] - O[i * 3 + 2]);
+    A[i] = d > 0.004 ? Math.min(1, d * 6) : 0;
+  }
+  a.needsUpdate = true;
 }

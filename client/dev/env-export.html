@@ -1,0 +1,108 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>
+<canvas id="screen" width="320" height="180"></canvas>
+<script type="module">
+// Environment blueprint for the Blender pipeline: builds the bar exactly as
+// the game does, runs its animations for a while to find what moves or
+// changes (that stays live in code), and hands back every static mesh in
+// world space with its material and its painted textures (as PNG).
+import * as THREE from '../vendor/three/three.module.js';
+import { World3D } from '../world/world3d.js';
+const w = new World3D(document.getElementById('screen'), { bloom: false, limitedPalette: false, dither: false, grain: 0, flicker: 0 });
+const bar = w.bar, g = bar.group;
+g.updateMatrixWorld(true);
+const objs = [];
+g.traverse((o) => { if (o.isMesh || o.isLine || o.isPoints || o.isSprite) objs.push(o); });
+const state = (o) => {
+  const m = Array.isArray(o.material) ? o.material[0] : o.material;
+  const a = [...o.matrixWorld.elements, o.visible ? 1 : 0];
+  if (m) {
+    if (m.color) a.push(...m.color.toArray());
+    if (m.emissive) a.push(...m.emissive.toArray(), m.emissiveIntensity);
+    a.push(m.opacity);
+    for (const k of ['map', 'emissiveMap', 'alphaMap']) if (m[k]) a.push(m[k].version);
+  }
+  return a.join(',');
+};
+const before = new Map(objs.map((o) => [o, state(o)]));
+const dyn = new Set();
+let t = 0;
+for (let i = 0; i < 900; i++) {
+  t += 1 / 30;
+  const fx = { ...w.fx, flicker: (i % 37) / 37, lightning: i % 200 < 6 ? 1 : 0, neon: (i % 53) / 53, last: i > 450 ? 1 : 0, tension: (i % 90) / 90 };
+  try { bar.update(t, fx, 1 / 30); } catch (e) { /* some anims want more fx: fine */ }
+  g.updateMatrixWorld(true);
+  if (i % 15 === 0) for (const o of objs) if (!dyn.has(o) && state(o) !== before.get(o)) dyn.add(o);
+}
+// a parent moving makes its whole subtree dynamic
+const dynRoots = new Set();
+for (const o of dyn) dynRoots.add(o);
+const isDyn = (o) => { for (let p = o; p && p !== g; p = p.parent) if (dynRoots.has(p)) return true; return false; };
+
+const texCache = new Map();
+const texId = (t) => {
+  if (!t || !t.image) return null;
+  if (texCache.has(t)) return texCache.get(t).id;
+  const img = t.image;
+  const c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  c.getContext('2d').drawImage(img, 0, 0);
+  const id = 'tex' + texCache.size;
+  texCache.set(t, { id, png: c.toDataURL('image/png'), repeat: t.repeat.toArray(), offset: t.offset.toArray(), wrap: t.wrapS === THREE.RepeatWrapping ? 'repeat' : 'clamp', srgb: t.colorSpace === THREE.SRGBColorSpace });
+  return id;
+};
+const matCache = new Map();
+const matId = (m) => {
+  if (matCache.has(m)) return matCache.get(m).id;
+  const id = 'mat' + matCache.size;
+  matCache.set(m, {
+    id, type: m.type, color: m.color ? '#' + m.color.getHexString() : null, roughness: m.roughness ?? null, metalness: m.metalness ?? null,
+    emissive: m.emissive ? '#' + m.emissive.getHexString() : null, emissiveIntensity: m.emissiveIntensity ?? 0,
+    transparent: !!m.transparent, opacity: m.opacity, side: m.side, toneMapped: m.toneMapped, vertexColors: !!m.vertexColors,
+    map: texId(m.map), bumpMap: texId(m.bumpMap), bumpScale: m.bumpScale, roughnessMap: texId(m.roughnessMap), emissiveMap: texId(m.emissiveMap), alphaMap: texId(m.alphaMap), alphaTest: m.alphaTest,
+  });
+  return id;
+};
+const meshes = [], kept = [];
+for (const [ti, o] of objs.entries()) {
+  const path = []; for (let p = o; p && p !== g; p = p.parent) path.unshift(p.name || p.type);
+  if (isDyn(o) || !o.isMesh || o.isInstancedMesh && false) { kept.push({ path: path.join('/'), type: o.type, dyn: isDyn(o) }); continue; }
+  const geo = o.geometry.index ? o.geometry : o.geometry.clone();
+  const p = geo.attributes.position;
+  const count = o.isInstancedMesh ? o.count : 1;
+  for (let k = 0; k < count; k++) {
+    const M = o.matrixWorld.clone();
+    if (o.isInstancedMesh) { const im = new THREE.Matrix4(); o.getMatrixAt(k, im); M.multiply(im); }
+    const N = new THREE.Matrix3().getNormalMatrix(M);
+    const pos = new Float32Array(p.count * 3), nrm = new Float32Array(p.count * 3);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).applyMatrix4(M); pos.set([v.x, v.y, v.z], i * 3);
+      if (geo.attributes.normal) { v.fromBufferAttribute(geo.attributes.normal, i).applyMatrix3(N).normalize(); nrm.set([v.x, v.y, v.z], i * 3); }
+    }
+    const idx = geo.index ? Array.from(geo.index.array) : Array.from({ length: p.count }, (_, i) => i);
+    const uv = geo.attributes.uv ? Array.from(geo.attributes.uv.array) : null;
+    const col = geo.attributes.color ? Array.from(geo.attributes.color.array) : null;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const groups = geo.groups && geo.groups.length && Array.isArray(o.material) ? geo.groups.map((gr) => ({ start: gr.start, count: gr.count, mat: matId(mats[gr.materialIndex]) })) : null;
+    meshes.push({ ti, path: path.join('/'), pos: Array.from(pos), nrm: Array.from(nrm), uv, col, idx, mat: groups ? null : matId(mats[0]), groups, cast: o.castShadow, recv: o.receiveShadow, flip: M.determinant() < 0 });
+  }
+}
+// every light, as it stands at rest (the Blender bake of indirect light uses them)
+for (let i = 0; i < 5; i++) bar.update(100 + i / 30, { ...w.fx }, 1 / 30);
+g.updateMatrixWorld(true);
+const lights = [];
+g.traverse((o) => {
+  if (!o.isLight) return;
+  const p = new THREE.Vector3(); o.getWorldPosition(p);
+  const L = { type: o.type, pos: p.toArray(), color: '#' + o.color.getHexString(), intensity: o.intensity, distance: o.distance ?? 0, decay: o.decay ?? 2 };
+  if (o.isSpotLight) { const tp = new THREE.Vector3(); o.target.getWorldPosition(tp); L.target = tp.toArray(); L.angle = o.angle; L.penumbra = o.penumbra; }
+  if (o.isHemisphereLight) L.ground = '#' + o.groundColor.getHexString();
+  lights.push(L);
+});
+window.result = {
+  meshes, kept, lights, nObjs: objs.length,
+  materials: [...matCache.values()],
+  textures: [...texCache.values()],
+};
+window.done = true;
+</script></body></html>

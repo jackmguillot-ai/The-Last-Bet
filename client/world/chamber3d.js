@@ -26,7 +26,7 @@
 import * as THREE from '../vendor/three/three.module.js';
 import { buildRevolver, GYC, CRANE_AT, CYL_IN_CRANE, HAMMER_AT, HAMMER_BACK, CH_R, CYL_REAR } from './revolver3d.js';
 import { TABLE, SLOT_ANG, seatFrame } from './layout3d.js';
-import { geometryFrom, sculptMaterial } from './materials.js';
+import { geometryFrom, propMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
 import { CardMesh } from './table3d.js';
 import { GRIP_PT, MUZZLE, PALM, GRIP_Q } from './execution.js';
@@ -155,7 +155,7 @@ export class Chamber3D {
   _build(builder) {
     const g = this.group;
     const sculpt = (name, prio, fn) => builder.prop(name, prio).then((geo) => {
-      const m = new THREE.Mesh(geometryFrom(geo, { skinned: false }), sculptMaterial({ skinned: false }));
+      const m = new THREE.Mesh(geometryFrom(geo, { skinned: false }), propMaterial(geo));
       m.castShadow = true; m.receiveShadow = true;
       fn(m);
       return m;

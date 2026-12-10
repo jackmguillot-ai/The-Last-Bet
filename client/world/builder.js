@@ -6,6 +6,7 @@
 import { buildCharacter } from './anatomy.js';
 import { meshSculpt } from './sculpt.js';
 import { PROPS } from './props3d.js';
+import { hasAsset, loadCharacter, loadProp } from './assets.js';
 
 let seq = 0;
 
@@ -33,6 +34,7 @@ export class Builder {
     this.cache = new Map();    // key -> Promise
     this.local = null;         // main-thread fallback job in progress
     this.useWorkers = true;
+    this.loading = 0;
     for (let i = 0; i < this.n; i++) {
       const w = spawn();
       if (!w) { this.useWorkers = false; break; }
@@ -42,17 +44,34 @@ export class Builder {
     }
   }
 
-  get busy() { return this.pending.size + this.queue.length + (this.local ? 1 : 0); }
+  get busy() { return this.pending.size + this.queue.length + (this.local ? 1 : 0) + this.loading; }
+  // count an asset load as work in progress until it settles
+  _track(p) { this.loading++; const done = () => { this.loading--; }; p.then(done, done); return p; }
 
   character(id, look, q = 1, prio = 0) {
     const key = `c:${id}:${q}:${JSON.stringify(look)}`;
-    if (!this.cache.has(key)) this.cache.set(key, this._enqueue({ kind: 'character', id, look, q }, prio));
+    // the Blender-built character when there is one (one model for every
+    // distance), else the sculptor's
+    if (!this.cache.has(key)) {
+      const sculpt = () => this._enqueue({ kind: 'character', id, look, q }, prio);
+      const p = hasAsset(id + '.lbm').then((yes) => (yes
+        ? loadCharacter(id).catch((e) => { console.warn('asset failed, sculpting', id, e); return sculpt(); })
+        : sculpt()));
+      this.cache.set(key, this._track(p));
+    }
     else this._bump(key, prio);
     return this.cache.get(key);
   }
   prop(name, prio = 0) {
     const key = `p:${name}`;
-    if (!this.cache.has(key)) this.cache.set(key, this._enqueue({ kind: 'prop', name }, prio));
+    if (!this.cache.has(key)) {
+      // the Blender-built prop (geometry + its maps) when there is one
+      const sculpt = () => this._enqueue({ kind: 'prop', name }, prio);
+      const p = hasAsset('prop_' + name + '.lbm').then((yes) => (yes
+        ? loadProp('prop_' + name).then((r) => ({ ...r.geo, maps: r.maps })).catch((e) => { console.warn('asset failed, sculpting', name, e); return sculpt(); })
+        : sculpt()));
+      this.cache.set(key, this._track(p));
+    }
     return this.cache.get(key);
   }
 

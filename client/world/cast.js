@@ -9,19 +9,14 @@
 import * as THREE from '../vendor/three/three.module.js';
 import { CharacterModel } from './characterModel.js';
 import { HandLife, seedOf } from './handLife.js';
-import { geometryFrom, sculptMaterial } from './materials.js';
+import { geometryFrom, sculptMaterial, propMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
 import { TABLE, SLOT_ANG, DEALER_Z, seatFrame, tableSurfaceY } from './layout3d.js';
 import { hashId } from './execution.js';
 import { DOOR } from './bar.js';
-import { getCharacter } from '../../shared/characters.js';
+import { getCharacter, DEALER_LOOK } from '../../shared/characters.js';
 import { STATUS } from '../../shared/constants.js';
 
-const DEALER_LOOK = {
-  build: 'dealer', skin: '#9c8e76', hair: { style: 'slick', color: '#1a1410' },
-  coat: { style: 'suit', color: '#5a1214', trim: '#2a0a0a' }, shirt: '#857c70',
-  tie: { type: 'bow', color: '#0a0a0a' }, face: {}, hat: null,
-};
 const OPP_Q = 1.3;      // the far seats are sculpted a little coarser
 const DEALER_SCALE = 1.1, DEALER_LIFT = 0.17;
 
@@ -72,7 +67,7 @@ export class Cast {
     this.ready = false;
     // the dealer first: he is there from the first frame of the menu
     this._ensureDealer();
-    builder.prop('chair', 9).then((g) => { this.chairGeo = geometryFrom(g, { skinned: false }); this.chairMat = sculptMaterial({ skinned: false }); });
+    builder.prop('chair', 9).then((g) => { this.chairGeo = geometryFrom(g, { skinned: false }); this.chairMat = propMaterial(g); });
   }
 
   // warm the cache: every playable character, so seats fill instantly later

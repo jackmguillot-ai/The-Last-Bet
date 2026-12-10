@@ -4,7 +4,7 @@
 // same animation state the table views already produce.
 import * as THREE from '../vendor/three/three.module.js';
 import { BONE_NAMES, BONE_PARENT, B, handFrame } from './anatomy.js';
-import { sculptMaterial, geometryFrom } from './materials.js';
+import { sculptMaterial, texturedMaterial, geometryFrom } from './materials.js';
 
 const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _v = new THREE.Vector3(), _m = new THREE.Matrix4();
@@ -51,7 +51,8 @@ export class CharacterModel {
     this.root.updateMatrixWorld(true);
     this.skeleton = new THREE.Skeleton(bones);
     const geo = geometryFrom(built.geo);
-    this.mesh = new THREE.SkinnedMesh(geo, sculptMaterial());
+    // a Blender-built character carries baked maps; the sculptor's own does not
+    this.mesh = new THREE.SkinnedMesh(geo, built.maps ? texturedMaterial(built.maps) : sculptMaterial());
     this.mesh.castShadow = castShadow; this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
     this.mesh.bind(this.skeleton);

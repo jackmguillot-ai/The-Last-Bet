@@ -12,6 +12,7 @@
 // Every material here is created (and drawn once, too small to see) before
 // the first shot, so the moment itself never stalls on a shader compile.
 import * as THREE from '../vendor/three/three.module.js';
+import { syncOver } from './materials.js';
 import { TABLE, tableSurfaceY } from './layout3d.js';
 import { B } from './anatomy.js';
 import { noise3, fbm3 } from './sculpt.js';
@@ -410,7 +411,7 @@ const C_BRAIN = lin('#a8787a'), C_BRAIN2 = lin('#7a4a50'), C_BONE = lin('#d6c6a8
 export function woundHead(model, u, seed = 1) {
   const geo = model.mesh.geometry;
   const orig = {};
-  for (const k of ['position', 'normal', 'color', 'aMat']) { orig[k] = geo.attributes[k]; geo.setAttribute(k, orig[k].clone()); }
+  for (const k of ['position', 'normal', 'color', 'aMat', 'aOver']) { if (!geo.attributes[k]) continue; orig[k] = geo.attributes[k]; geo.setAttribute(k, orig[k].clone()); }
   const P = geo.attributes.position.array, N = geo.attributes.normal.array, Cc = geo.attributes.color.array, M = geo.attributes.aMat.array;
   const O = { P: orig.position.array, N: orig.normal.array, C: orig.color.array, M: orig.aMat.array };
   const si = geo.attributes.skinIndex.array, sw = geo.attributes.skinWeight.array;
@@ -550,6 +551,7 @@ export function woundHead(model, u, seed = 1) {
       }
       geo.attributes.color.needsUpdate = true;
       geo.attributes.aMat.needsUpdate = true;
+      syncOver(geo, orig.color.array);
     },
     restore() {
       for (const k of Object.keys(orig)) geo.setAttribute(k, orig[k]);

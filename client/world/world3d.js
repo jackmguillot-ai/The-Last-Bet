@@ -7,6 +7,7 @@
 import * as THREE from '../vendor/three/three.module.js';
 import { FxDriver } from './fx.js';
 import { PixelPost } from './post.js';
+import { applyEnvBake } from './envBake.js';
 import { Bar } from './bar.js';
 import { ROOM, TABLE, LAMP_POS } from './layout3d.js';
 
@@ -38,6 +39,9 @@ export class World3D {
     this.camera = new THREE.PerspectiveCamera(60, PW / PH, 0.03, 30);
     this.bar = new Bar();
     this.scene.add(this.bar.build());
+    // the room's light baked in Blender, laid over the static surfaces when it loads
+    this.env = null;
+    applyEnvBake(this.bar).then((e) => { this.env = e; }).catch((e) => console.warn('env bake', e));
     // camera rig: a pose we ease toward (menu: standing by the door; table: your eyes)
     this.view = { pos: new THREE.Vector3(0.9, 1.62, 2.05), look: new THREE.Vector3(-0.05, 1.12, -1.0), fov: 56 };
     this.cam = { pos: this.view.pos.clone(), look: this.view.look.clone(), fov: 56 };
@@ -79,6 +83,7 @@ export class World3D {
     this.driver.settings = this.settings;
     this.driver.update(dt, t);
     this.bar.update(t, this.fx, dt);
+    if (this.env) this.env.update(this.fx, this.lastBet);
     this.hurt = Math.max(0, this.hurt - dt * 0.25);
     this.flash = Math.max(0, this.flash - dt * 7);
     this.suspense += (this.suspenseTarget - this.suspense) * Math.min(1, dt * (this.suspenseTarget > this.suspense ? 1.6 : 0.8));

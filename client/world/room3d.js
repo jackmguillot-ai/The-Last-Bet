@@ -12,7 +12,7 @@ import { Smoke } from './smoke.js';
 import { BloodFX } from './gore.js';
 import { Execution } from './execution.js';
 import { Chamber3D } from './chamber3d.js';
-import { geometryFrom, sculptMaterial } from './materials.js';
+import { geometryFrom, propMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
 import { TABLE, SLOT_ANG, ROOM, seatFrame } from './layout3d.js';
 import { CHARACTERS } from '../../shared/characters.js';
@@ -151,7 +151,7 @@ export class Room3D {
     whisky.position.set(0.55, TT + 0.033, 0.08); g.add(whisky);
     // sculpted things arrive as they are built
     const put = (name, fn, prio = 0) => this.builder.prop(name, prio).then((geo) => {
-      const m = new THREE.Mesh(geometryFrom(geo, { skinned: false }), sculptMaterial({ skinned: false }));
+      const m = new THREE.Mesh(geometryFrom(geo, { skinned: false }), propMaterial(geo));
       m.castShadow = true; m.receiveShadow = true;
       fn(m); g.add(m);
     });
