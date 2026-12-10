@@ -72,6 +72,85 @@ export class ChamberSfx {
     n.start(t, Math.random()); n.stop(t + dur + 0.05); lfo.start(t); lfo.stop(t + dur);
   }
 
+  // a motor's whine gliding between two pitches
+  _whine(t, dur, f0, f1, v, pan) {
+    const ctx = this.ctx, o = ctx.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f1, t + dur);
+    const lp = ctx.createBiquadFilter(); lp.type = 'bandpass'; lp.frequency.value = 900; lp.Q.value = 2;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.15);
+    g.gain.setValueAtTime(v, t + dur - 0.2); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(lp).connect(g); this.a._out(g, 'sfx', pan, 0.5); o.start(t); o.stop(t + dur + 0.05);
+  }
+  // a throat that no longer works: a low, ragged buzz of slack vocal folds
+  // and phlegm, the pitch sagging
+  _croak(t, dur, f, v, pan) {
+    const ctx = this.ctx;
+    const o = ctx.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.7, t + dur);
+    // irregular: the folds flapping
+    const lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 11 + Math.random() * 7;
+    const lg = ctx.createGain(); lg.gain.value = f * 0.25; lfo.connect(lg).connect(o.frequency);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 4;
+    const fm = ctx.createBiquadFilter(); fm.type = 'peaking'; fm.frequency.value = 340; fm.gain.value = 9; fm.Q.value = 2;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + dur * 0.3);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(lp).connect(fm).connect(g); this.a._out(g, 'sfx', pan, 0.2);
+    o.start(t); o.stop(t + dur + 0.05); lfo.start(t); lfo.stop(t + dur + 0.05);
+  }
+  // the coils charging: mains hum and its harmonics swelling, a rising whine
+  // over it, held until the current is cut
+  _hum(t, dur, rise, pan) {
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(0.22, t + rise);
+    out.gain.setValueAtTime(0.22, t + dur - 0.3); out.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.6);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(300, t); lp.frequency.exponentialRampToValueAtTime(2400, t + rise); lp.Q.value = 3;
+    for (const [f, v, ty] of [[60, 0.5, 'sawtooth'], [120, 0.35, 'square'], [180, 0.15, 'sawtooth'], [60.6, 0.3, 'sawtooth']]) {
+      const o = ctx.createOscillator(); o.type = ty; o.frequency.value = f;
+      const g = ctx.createGain(); g.gain.value = v;
+      o.connect(g).connect(lp); o.start(t); o.stop(t + dur + 0.7);
+    }
+    const wh = ctx.createOscillator(); wh.type = 'sine'; wh.frequency.setValueAtTime(400, t); wh.frequency.exponentialRampToValueAtTime(3200, t + rise + 0.3);
+    const wg = ctx.createGain(); wg.gain.value = 0.08;
+    wh.connect(wg).connect(out); wh.start(t); wh.stop(t + dur + 0.7);
+    lp.connect(out);
+    this.a._out(out, 'sfx', pan, 0.4);
+  }
+  // the current going through: a tearing buzz under a storm of crackles,
+  // heavier and longer with the power
+  _zap(t, dur, p, pan) {
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(0.5 * p, t + 0.015);
+    out.gain.setValueAtTime(0.5 * p, t + dur * 0.85); out.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.08);
+    // the buzz: a hard-clipped sawtooth at mains and its octave, wobbling
+    const shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(256); for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(x * 6); }
+    shaper.curve = curve;
+    for (const f of [120, 241, 60]) {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 13 + Math.random() * 9;
+      const lg = ctx.createGain(); lg.gain.value = f * 0.06; lfo.connect(lg).connect(o.frequency);
+      const g = ctx.createGain(); g.gain.value = 0.3;
+      o.connect(g).connect(shaper); o.start(t); o.stop(t + dur + 0.1); lfo.start(t); lfo.stop(t + dur + 0.1);
+    }
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 0.7;
+    shaper.connect(bp).connect(out);
+    // white noise sizzle
+    const n = this.a._noise();
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3000;
+    const ng = ctx.createGain(); ng.gain.value = 0.35;
+    n.connect(hp).connect(ng).connect(out); n.start(t, Math.random()); n.stop(t + dur + 0.1);
+    this.a._out(out, 'sfx', pan, 0.5);
+    // the crackles: sharp snaps at random, thick at the strike
+    const N = Math.round(dur * 70 * p);
+    for (let i = 0; i < N; i++) { const d = Math.random() ** 1.5 * dur; this._tick(t + d, 2000 + Math.random() * 5000, 1.5, (0.12 + Math.random() * 0.25) * p, 0.008 + Math.random() * 0.01, pan, 0.4); }
+    this._tick(t, 1800, 0.7, 0.7 * p, 0.04, pan, 0.7, 'highpass');
+    this._thump(t, 90, 40, 0.5 * p, 0.25, pan, 0.4);
+  }
+
   // ---------------------------------------------------------------- the sounds
   play(kind, pan = 0, x = {}) {
     if (!this.ctx) return;
@@ -148,6 +227,90 @@ export class ChamberSfx {
         break;
       case 'breath': this._breath(t, 0.9, 0.16, pan, 1); break;
       case 'eyes': this._tick(t, 5200, 2, 0.03, 0.08, pan, 0.4); break;
+      case 'gasp':
+        // the first breath back: a sharp, rattling pull of air
+        this._breath(t, 0.45, 0.22, pan, 0.8);
+        this._tick(t, 2600, 1.2, 0.05, 0.3, pan, 0.2);
+        break;
+      // a death, after the shot (throes.js)
+      case 'convulse':
+        // everything going stiff at once: the chair taking the jolt, a groan
+        // of wood, the breath forced out through the teeth
+        this._thump(t, 95, 50, 0.32, 0.22, pan, 0.3);
+        this._drag(t + 0.02, 0.5, 520, 0.06, pan, 1.4, 0.1);
+        this._breath(t + 0.05, 0.35, 0.07, pan, 1.6);
+        break;
+      case 'drum':
+        // a heel on the chair leg, a hand on the wood
+        this._thump(t, 150 + Math.random() * 40, 80, 0.16 * (x.p || 1) + 0.03, 0.06, pan, 0.25, 'triangle');
+        if (Math.random() < 0.5) this._tick(t + 0.005, 900 + Math.random() * 600, 3, 0.05 * (x.p || 1), 0.02, pan, 0.2);
+        break;
+      case 'agonal': {
+        // a breath that does nothing: dragged in through a throat full of
+        // blood, a snore and a click, then a long wet let-go
+        const p = x.p || 1;
+        this._breath(t, 0.5, 0.18 * p, pan, 1.8);
+        this._croak(t, 0.42, 72, 0.05 * p, pan);
+        this._tick(t + 0.45, 1900, 1.5, 0.05 * p, 0.05, pan, 0.2);
+        this._breath(t + 0.55, 1.1, 0.08 * p, pan, 1.2);
+        break;
+      }
+      case 'deathRattle':
+        // the last breath out: a slow wet rattle and the chair creaking as
+        // the body settles into it
+        this._breath(t, 1.6, 0.12, pan, 2.4);
+        this._croak(t + 0.1, 1.2, 58, 0.04, pan);
+        this._drag(t + 0.4, 0.9, 340, 0.045, pan, 1.2, 0.1);
+        this._tick(t + 1.2, 700, 3, 0.05, 0.08, pan, 0.3);
+        break;
+      // the rig
+      case 'rigClank':
+        // something let go of in the dark overhead: iron on iron, a long ring
+        this._thump(t, 110, 60, 0.4, 0.35, pan, 0.8, 'triangle');
+        this._tick(t, 1500, 3, 0.4, 0.06, pan, 0.8);
+        this._ring(t + 0.01, [420, 690, 1130], 0.08, 1.6, pan, 0.9);
+        break;
+      case 'rigDown': {
+        // the winch paying out: a chain rattling through a pulley, a motor whine
+        const dur = x.dur || 1.7;
+        for (let i = 0; i < dur * 26; i++) this._tick(t + i / 26 + Math.random() * 0.012, 2200 + Math.random() * 1600, 5, 0.05 + 0.03 * Math.random(), 0.02, pan, 0.6);
+        this._whine(t, dur, 180, 120, 0.06, pan);
+        break;
+      }
+      case 'rigUp': {
+        const dur = x.dur || 1.8;
+        for (let i = 0; i < dur * 22; i++) this._tick(t + i / 22 + Math.random() * 0.014, 2000 + Math.random() * 1500, 5, 0.045 * (1 - i / (dur * 22)) + 0.01, 0.02, pan, 0.6);
+        this._whine(t, dur, 130, 210, 0.05, pan);
+        break;
+      }
+      case 'rigStop':
+        // it fetches up short on its rod and swings
+        this._thump(t, 140, 70, 0.35, 0.2, pan, 0.6, 'triangle');
+        this._tick(t, 900, 2, 0.25, 0.08, pan, 0.6);
+        this._drag(t + 0.1, 0.9, 600, 0.03, pan, 6, 0.4);
+        break;
+      case 'rigClamp':
+        // the helmet seats on the skull: a dull clunk, the screws biting, a strap
+        this._thump(t, 180, 90, 0.45, 0.12, pan, 0.3, 'triangle');
+        this._tick(t, 1200, 2, 0.3, 0.05, pan, 0.3);
+        for (let i = 0; i < 3; i++) this._tick(t + 0.14 + i * 0.07, 3000, 6, 0.07, 0.02, pan, 0.2);
+        this._drag(t + 0.35, 0.2, 1400, 0.04, pan, 1.5, 0.2);
+        break;
+      case 'rigHum': this._hum(t, x.dur || 3.6, x.rise || 0.65, pan); break;
+      case 'zap': this._zap(t, x.dur || 0.5, x.power || 1, pan); break;
+      case 'twitch': this._thump(t, 90, 50, 0.25 * (x.power || 1), 0.12, pan, 0.2); this._drag(t, 0.1, 500, 0.04, pan, 1); break;
+      case 'rigPop':
+        // something in the yoke burns out: a crack and a shower of fizzing
+        this._tick(t, 2500, 0.8, 0.6, 0.05, pan, 0.6, 'highpass');
+        this._thump(t, 200, 40, 0.5, 0.25, pan, 0.5);
+        for (let i = 0; i < 30; i++) this._tick(t + 0.03 + Math.random() * 0.6, 4000 + Math.random() * 4000, 3, 0.05 * Math.random(), 0.01, pan, 0.4);
+        break;
+      case 'rigRelease':
+        // the clamps open: a hiss of steam off the scalp, the helmet lifting
+        this._drag(t, 0.8, 4200, 0.06, pan, 0.7, 0.3);
+        this._thump(t + 0.05, 160, 100, 0.25, 0.1, pan, 0.4, 'triangle');
+        this._tick(t + 0.05, 1600, 3, 0.15, 0.04, pan, 0.4);
+        break;
       default: break;
     }
   }

@@ -9,15 +9,22 @@
 //   squeezes: a dry click and a flinch, or the flash and the kick. Then the
 //   gun is laid back on the carriage.
 //   The hit: the head snaps from the bullet, blood on the felt, the body
-//   goes slack and the arms fall. The revival: a held silence, a jerk, the
-//   spine cracking upright in three, the hands clawing at the rail, the head
-//   rolling back into place, a wet breath, and the eyes opening wrong.
+//   goes slack and the arms fall. The revival: the rig comes down out of the
+//   dark (reviveRig.js), the helmet clamps on the lolling head and the
+//   current goes through three times: the body arched rigid, arms thrown
+//   out, fingers splayed, the jaw locked, the eyes rolled up, twitching after
+//   each. Then the jerk, the spine cracking upright in three, the hands
+//   clawing at the rail, the head rolling back into place, a wet breath, and
+//   the eyes opening wrong.
 //   Your own seat plays the same rig in first person.
 import * as THREE from '../vendor/three/three.module.js';
 import { TABLE, SLOT_ANG, seatFrame } from './layout3d.js';
 import { GRIP_PT, MUZZLE, PALM, GRIP_Q } from './execution.js';
 import { HandLife, seedOf } from './handLife.js';
 import { springVec } from './spring.js';
+import { REV, shockAt } from './reviveRig.js';
+import { throes, throeSounds } from './throes.js';
+import { hashId } from './execution.js';
 
 const TT = TABLE.top;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -105,7 +112,7 @@ export class ChamberRig {
       case 'chamber_shot': this._shot(e); break;
       case 'chamber_revive': {
         const v = this.victims.get(e.playerId);
-        if (v) { v.phase = 'revive'; v.t = 0; v.w0 = wall(); }
+        if (v) { v.hitT = v.phase === 'hit' ? v.t : 2.4; v.phase = 'revive'; v.t = 0; v.w0 = wall(); }
         ch.sound('reviveStart', { seat: e.seat, playerId: e.playerId });
         break;
       }
@@ -274,14 +281,42 @@ export class ChamberRig {
       v.t = v.w0 != null ? Math.max(v.t + dt, wall() - v.w0) : v.t + dt;
       v.flinch = Math.max(0, (v.flinch || 0) - dt * 2.2);
       if (v.phase === 'flinch' && v.flinch <= 0) this.victims.delete(id);
+      // dying, until the rig gets to them (throes.js): the convulsion, the
+      // heels, the breaths
+      if (v.phase === 'hit' || (v.phase === 'revive' && v.t < REV.SHOCKS[0][0])) {
+        const a0 = v.phase === 'hit' ? prevT : (v.hitT ?? 2.4) + prevT, a1 = v.phase === 'hit' ? v.t : (v.hitT ?? 2.4) + v.t;
+        v.snd ||= throeSounds(hashId(id)).filter((x) => x[1] !== 'deathRattle');
+        for (const [at, kind, p] of v.snd) if (a0 < at && a1 >= at && a1 - at < 0.5) ch.sound(kind, { seat: v.seat, p });
+      }
       if (v.phase === 'revive') {
         const at = (k) => prevT < k && v.t >= k;
-        for (const k of [1.25, 1.62, 2.22, 2.82]) if (at(k)) ch.sound(k === 1.25 ? 'jerk' : 'crack', { seat: v.seat, i: k });
-        if (at(2.5)) ch.sound('claw', { seat: v.seat });
-        if (at(3.6)) ch.sound('neck', { seat: v.seat });
-        if (at(4.45)) ch.sound('breath', { seat: v.seat });
-        if (at(5.0)) ch.sound('eyes', { seat: v.seat, playerId: id });
-        if (v.t > 6.3) this.victims.delete(id);
+        // the rig: down out of the dark, clamped on, three shocks, gone
+        if (at(REV.CLANK)) ch.sound('rigClank', { seat: v.seat });
+        if (at(REV.DOWN[0])) ch.sound('rigDown', { seat: v.seat, dur: REV.DOWN[1] - REV.DOWN[0] });
+        if (at(REV.DOWN[1])) ch.sound('rigStop', { seat: v.seat });
+        if (at(REV.CLAMP)) ch.sound('rigClamp', { seat: v.seat });
+        if (at(REV.HUM[0])) ch.sound('rigHum', { seat: v.seat, dur: REV.POP - REV.HUM[0], rise: REV.HUM[1] - REV.HUM[0] });
+        // from the first shock the body is a corpse brought back: the burns,
+        // and the colour going out of it, deeper with each life lost
+        const dmg = ch._damageOf(id);
+        if (at(REV.SHOCKS[0][0])) { dmg.burns = Math.max(dmg.burns, dmg.stage); dmg.dead0 = dmg.dead; }
+        if (v.t >= REV.SHOCKS[0][0]) dmg.dead = Math.max(dmg.dead0 ?? dmg.dead, (dmg.stage >= 2 ? 0.92 : 0.62) * seg(v.t, REV.SHOCKS[0][0], REV.BODY + 5));
+        for (const [t0, d, pw] of REV.SHOCKS) {
+          if (at(t0)) ch.sound('zap', { seat: v.seat, dur: d, power: pw, playerId: id });
+          if (at(t0 + d)) ch.sound('twitch', { seat: v.seat, power: pw });
+        }
+        if (at(REV.POP)) ch.sound('rigPop', { seat: v.seat });
+        if (at(REV.RELEASE)) ch.sound('rigRelease', { seat: v.seat });
+        if (at(REV.UP[0])) ch.sound('rigUp', { seat: v.seat, dur: REV.UP[1] - REV.UP[0] });
+        // ... and the body's own return, after it
+        const B0 = REV.BODY;
+        for (const k of [1.25, 1.62, 2.22, 2.82]) if (at(B0 + k)) ch.sound(k === 1.25 ? 'jerk' : 'crack', { seat: v.seat, i: k });
+        if (at(B0 + 1.3)) ch.sound('gasp', { seat: v.seat });
+        if (at(B0 + 2.5)) ch.sound('claw', { seat: v.seat });
+        if (at(B0 + 3.6)) ch.sound('neck', { seat: v.seat });
+        if (at(B0 + 4.45)) ch.sound('breath', { seat: v.seat });
+        if (at(B0 + 5.0)) ch.sound('eyes', { seat: v.seat, playerId: id });
+        if (v.t > REV.END) this.victims.delete(id);
       }
     }
     // your own view: black, ringing, then the red edge, and back
@@ -292,7 +327,7 @@ export class ChamberRig {
       fp.black = fp.hitT < 1.1 ? 1 : Math.max(0, 1 - (fp.hitT - 1.1) / 1.6);
       const reviving = me && me.phase === 'revive';
       if (me) {
-        fp.red = Math.min(1, Math.max(0, (fp.hitT - 1.0) / 0.8)) * (reviving ? 1 - seg(me.t, 5.5, 6.3) * 0.65 : 1);
+        fp.red = Math.min(1, Math.max(0, (fp.hitT - 1.0) / 0.8)) * (reviving ? 1 - seg(me.t - REV.BODY, 5.5, 6.3) * 0.65 : 1);
         fp.redHeld = fp.red;
       } else {
         // up again: the red ebbs away
@@ -625,8 +660,16 @@ export class ChamberRig {
     const age = v.phase === 'hit' ? v.t : 99;
     const imp = age < 2 ? (age / 0.04) * Math.exp(1 - age / 0.04) : 0;
     const sl = age > 3 ? 1 : clamp(1 - Math.exp(-age / 0.3) * (Math.cos(age * 7) + 0.5 * Math.sin(age * 7)), 0, 1.08);
-    // ---- ... and the revival out of it
-    const r = v.phase === 'revive' ? v.t : -1;
+    // ---- ... and the revival out of it (the body's own, once the rig has
+    // done its work; before that the current through it)
+    const rt = v.phase === 'revive' ? v.t : -1;
+    const r = rt >= 0 ? rt - REV.BODY : -1;
+    const Z = rt >= 0 ? shockAt(rt).k : 0;
+    // the twitching after each shock: sharp small jerks, dying away
+    let after = 0;
+    if (rt >= 0) for (const [t0, d, p] of REV.SHOCKS) { const x = rt - (t0 + d); if (x > 0 && x < 1.1) after = Math.max(after, p * Math.exp(-x * 3.2)); }
+    const jt = after * Math.sign(Math.sin(rt * 23.7)) * Math.max(0, Math.sin(rt * 41) * Math.sin(rt * 9.3));
+    const zj = (k) => Z * (Math.sin(t * 61 + k) * 0.6 + Math.sin(t * 97 + k * 2.3) * 0.4);
     const jerk = r > 1.2 && r < 1.6 ? Math.sin(((r - 1.2) / 0.4) * Math.PI) : 0;
     // the spine: three cracks, each a quick partial straightening that overshoots
     let up = 0;
@@ -646,6 +689,24 @@ export class ChamberRig {
     m.rot('spine', -0.05 * SL - 0.22 * imp * back + 0.04 * up + 0.2 * pull + 0.15 * jerk, 0, -s * 0.07 * SL - 0.12 * imp * lat);
     m.rot('chest', -0.04 * SL - 0.12 * imp * back + 0.03 * up + 0.12 * pull + 0.1 * jerk, s * 0.1 * SL, -s * 0.06 * SL);
     m.rot('clavL', 0, 0, -0.06 * SL + 0.08 * pull); m.rot('clavR', 0, 0, 0.06 * SL - 0.08 * pull);
+    // dying in the chair until the rig's current takes over (throes.js)
+    const dAge = v.phase === 'hit' ? v.t : rt >= 0 ? (v.hitT ?? 2.4) + rt : 99;
+    const TH = throes(dAge, hashId(id), false, false);
+    const thk = rt < 0 ? 1 : 1 - seg(rt, 2.4, 3.25);
+    if (thk > 0) {
+      m.rot('spine', TH.spine[0] * thk, 0, TH.spine[2] * thk);
+      m.rot('chest', TH.chest[0] * thk, TH.chest[1] * thk, 0);
+      m.rot('clavL', 0, 0, TH.clav * thk); m.rot('clavR', 0, 0, -TH.clav * thk);
+      m.rot('thighL', TH.legs[0] * thk, 0, 0); m.rot('shinL', TH.legs[1] * thk, 0, 0);
+      m.rot('thighR', TH.legs[2] * thk, 0, 0); m.rot('shinR', TH.legs[3] * thk, 0, 0);
+    }
+    if (Z > 0 || after > 0) {
+      // the current: arched back rigid, the shoulders hunched up to the ears,
+      // shuddering; after it, the twitches
+      m.rot('spine', -0.3 * Z + 0.03 * zj(1) + 0.06 * jt, 0.02 * zj(2), 0.04 * zj(3));
+      m.rot('chest', -0.22 * Z + 0.03 * zj(4) + 0.05 * jt, 0, 0.03 * zj(5));
+      m.rot('clavL', 0, 0, 0.2 * Z + 0.04 * jt); m.rot('clavR', 0, 0, -0.2 * Z - 0.04 * jt);
+    }
     // neck and head: from rolled back and over, round, to upright
     const k1 = [-0.28 * sl - 0.55 * imp * back, s * 0.18 * sl, -s * 0.34 * sl - 0.5 * imp * lat];
     const k2 = [-0.42 * sl - 0.75 * imp * back, s * 0.24 * sl, -s * 0.3 * sl - 0.6 * imp * lat];
@@ -663,6 +724,9 @@ export class ChamberRig {
       hp -= 0.18 * br; m.rot('chest', 0.06 * br * Math.sin(r * 9), 0, 0);
     }
     np *= 1 - settle; nr *= 1 - settle; ny *= 1 - settle; hp *= 1 - settle; hr *= 1 - settle; hy *= 1 - settle;
+    np += TH.neck[0] * thk; nr += TH.neck[2] * thk; hp += TH.head[0] * thk; hy += TH.head[1] * thk; hr += TH.head[2] * thk;
+    // in the helmet: the head forced back against it, shaking
+    np += -0.16 * Z + 0.05 * zj(6) + 0.08 * jt; hp += -0.12 * Z + 0.05 * zj(7) + 0.06 * jt; nr += 0.04 * zj(8);
     m.rot('neck', np + tw, ny, nr);
     m.rot('head', hp, hy, hr);
     v.headPitch = (np + hp) * 0.8; v.headRoll = (nr + hr) * 0.8; v.drop = SL;
@@ -680,6 +744,23 @@ export class ChamberRig {
         ep = 0.45 * (1 - seg(r, 5.35, 5.45)); epR = 0.45 * (1 - seg(r, 5.75, 5.85)) - 0.12 * seg(r, 5.75, 5.85) * (1 - settle);
         ey = 0; eyR = 0.28 * seg(r, 5.75, 5.85) * (1 - settle);
       } else { lidL = lidR = 0.92; ep = epR = 0.3; ey = eyR = 0; }
+    }
+    if (thk > 0) {
+      jaw = clamp(jaw + TH.jaw * thk, 0, 0.62);
+      lidL += TH.lidL * thk; lidR += TH.lidR * thk;
+      const E = TH.eyes;
+      ey += E.yL * thk; ep += E.pL * thk; eyR += E.yR * thk; epR += E.pR * thk;
+    }
+    if (Z > 0) {
+      // the jaw locked shut, the eyes flung open and rolled up white
+      const zk = Math.min(1, Z * 3);
+      jaw *= 1 - zk;
+      lidL = lidL + (-0.18 - lidL) * zk; lidR = lidR + (-0.18 - lidR) * zk;
+      ep = ep + (0.55 + 0.05 * zj(9) - ep) * zk; epR = epR + (0.5 + 0.05 * zj(10) - epR) * zk;
+      ey = ey * (1 - zk) + 0.08 * zj(11) * zk; eyR = eyR * (1 - zk) - 0.1 * zj(12) * zk;
+    } else if (after > 0.05) {
+      lidL = Math.min(lidL, 0.45 + 0.4 * (1 - after)); lidR = Math.min(lidR, 0.4 + 0.45 * (1 - after));
+      ep = Math.max(ep, 0.45 * after);
     }
     m.jaw(jaw);
     eyesApart(m, ey, ep, eyR, epR);
@@ -703,16 +784,43 @@ export class ChamberRig {
       else if (r < 2.8 + (side === 'L' ? 0 : 0.18)) T2 = over.clone().lerp(claw, 0.4);
       else if (r < 5.2) T2 = claw.clone().add(V(0, Math.sin(r * 13 + sx) * 0.004 * (1 - seg(r, 4.2, 5)), 0.02 * pull));
       else T2 = claw.clone().lerp(rest, seg(r, 5.2, 6.1));
+      if (Z > 0.02) {
+        // the current through every muscle at once, and the flexors win: the
+        // elbows bent and driven out, the fists clenched and dragged up to
+        // the chest, the whole arm shaking
+        const fl = V(sh.x - sx * 0.08 + 0.012 * zj(17 + sx), sh.y - 0.01 + 0.02 * zj(13 + sx), sh.z + 0.16 + 0.02 * zj(15 + sx));
+        T2 = T2.clone().lerp(fl, Math.min(1, Z * 4));
+      } else if (after > 0.05) T2 = T2.clone().add(V(sx * 0.05 * jt, 0.04 * jt, 0.03 * jt));
+      else if (thk > 0 && r < 0) { const hj = TH.hand[side]; T2 = T2.clone().add(V(sx * hj[0] * thk, hj[1] * thk, hj[2] * thk)); }
       const sp = st[side];
       if (!sp.p) { sp.p = T2.clone(); sp.v = V(); }
-      const stiff = r >= 0 ? 90 : 70, damp = r >= 0 ? 13 : 8.5;
+      const stiff = Z > 0.02 ? 320 : r >= 0 || after > 0.05 ? 90 : 70, damp = Z > 0.02 ? 20 : r >= 0 ? 13 : 8.5;
       springVec(sp.p, sp.v, T2, Math.min(dt, 0.05), stiff, damp);
-      const pole = V(sx * 1, -0.3, -0.7).normalize();
+      const zk = Math.min(1, Z * 4);
+      const pole = V(sx * 1, -0.3 - 0.2 * zk, -0.7 + 0.5 * zk).normalize();
       m.reach(side, sp.p, pole);
+      // the wrists cranked down hard into the fists
+      if (zk > 0) m.rot('hand' + side, (0.75 + 0.08 * zj(24 + sx)) * zk, 0, sx * 0.2 * zk);
       const clawing = r >= 2.6 && r < 5.4;
       const limp = r < 0 && age < 0.12 ? [-0.15, -0.1, -0.05, 0] : [0.32, 0.42, 0.52, 0.62];
-      m.fingers(side, clawing ? CLAW.map((c, i) => c + Math.sin(r * 11 + i) * 0.06 * (1 - seg(r, 4.5, 5.2))) : r >= 5.4 ? lerpArr(CLAW, REST_C, seg(r, 5.4, 6)) : limp, clawing ? 0.8 : 0.3, 0.15);
+      if (Z > 0.02) m.fingers(side, [1.3, 1.4, 1.45, 1.5].map((c, i) => c + 0.08 * zj(20 + i)), 0.95 + 0.06 * zj(26), -0.1);
+      else if (after > 0.05) m.fingers(side, lerpArr(limp, [0.9, 1.1, 1.2, 1.25], Math.abs(jt) * 0.8), 0.3, 0.2);
+      else if (r < 0 && thk > 0) {
+        const F = TH.fingers[side];
+        m.fingers(side, limp.map((c, i) => clamp(c + F.curl[i] * thk, -0.3, 1.5)), 0.3 + F.thumb * thk, Math.max(-0.5, 0.15 + F.spread * thk));
+      } else m.fingers(side, clawing ? CLAW.map((c, i) => c + Math.sin(r * 11 + i) * 0.06 * (1 - seg(r, 4.5, 5.2))) : r >= 5.4 ? lerpArr(CLAW, REST_C, seg(r, 5.4, 6)) : limp, clawing ? 0.8 : 0.3, 0.15);
       ch.cast._corpseClear(m, side, sp.p, pole);
+    }
+    // the rig follows the head it is working on
+    if (rt >= 0 && ch.revRig) {
+      const hq = m.modelQuat('head');
+      const rootQ = m.root.getWorldQuaternion(new THREE.Quaternion());
+      const Hq = rootQ.clone().multiply(hq);
+      const J = m.built.J;
+      const hc = V(J.headC[0] - m.bind.head[0], J.headC[1] - m.bind.head[1], J.headC[2] - m.bind.head[2]);
+      const Hc = m.root.localToWorld(m.modelPos('head').add(hc.applyQuaternion(hq)));
+      const fw = V(0, 0, 1).applyQuaternion(rootQ);
+      ch.revRig.follow(id, rt, { c: Hc, q: Hq, s: m.root.getWorldScale(V()).x, yaw: Math.atan2(fw.x, fw.z) }, dt);
     }
     return true;
   }

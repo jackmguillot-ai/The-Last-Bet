@@ -17,6 +17,7 @@ import { DOOR } from './bar.js';
 import { getCharacter, DEALER_LOOK } from '../../shared/characters.js';
 import { STATUS } from '../../shared/constants.js';
 import { springS, springVec } from './spring.js';
+import { throes } from './throes.js';
 
 const OPP_Q = 1.3;      // the far seats are sculpted a little coarser
 const DEALER_SCALE = 1.1, DEALER_LIFT = 0.17;
@@ -516,9 +517,13 @@ export class Cast {
   // ------------------------------------------------------------------ the dead
   // Shot: the head snaps away from the bullet, everything goes slack. They
   // sag in the chair, the head rolled back and over to one side, jaw open,
-  // eyes half open and turned up, and the arms drop off the table to hang at
-  // their sides (lifted clear of the rail on the way, never through it, and
-  // clear of the chair's seat). The wound opens on this model.
+  // and the arms drop off the table to hang at their sides (lifted clear of
+  // the rail on the way, never through it, and clear of the chair's seat).
+  // Then the death itself, on top of that (throes.js): a stiff, shaking
+  // second, clonic jerks that slow and stop, three dragging breaths, fingers
+  // twitching on their own, the heels drumming, and at last the breath going
+  // out and the body sliding down into the chair with its eyes half open and
+  // not looking the same way. The wound opens on this model.
   _poseCorpse(rec, key, d, dt, id) {
     const m = rec.model, st = rec.state;
     if (!rec.wasDead) { rec.wasDead = true; }
@@ -528,18 +533,24 @@ export class Cast {
     m.reset();
     const age = d.age, s = d.side, u = d.uModel;
     const settled = age === Infinity;
+    const T = throes(age, d.seed || hashId(id), !!d.noWound);
     // the blow (peaks ~40 ms after the shot) and the slump (a soft settle)
     const imp = settled ? 0 : (age / 0.04) * Math.exp(1 - age / 0.04);
     const sl = settled ? 1 : clamp(1 - Math.exp(-age / 0.3) * (Math.cos(age * 7) + 0.5 * Math.sin(age * 7)), 0, 1.08);
     const back = clamp(-u.z, -1, 1), lat = clamp(u.x, -1, 1);
-    m.rot('spine', -0.05 * sl - 0.22 * imp * back, 0, -s * 0.07 * sl - 0.12 * imp * lat);
-    m.rot('chest', -0.04 * sl - 0.12 * imp * back, s * 0.1 * sl, -s * 0.06 * sl);
-    m.rot('clavL', 0, 0, -0.06 * sl); m.rot('clavR', 0, 0, 0.06 * sl);
-    m.rot('neck', -0.28 * sl - 0.55 * imp * back, s * 0.18 * sl, -s * 0.34 * sl - 0.5 * imp * lat);
-    m.rot('head', -0.42 * sl - 0.75 * imp * back, s * 0.24 * sl, -s * 0.3 * sl - 0.6 * imp * lat);
-    m.jaw(0.05 + 0.3 * sl + 0.15 * imp);
-    m.eyes(s * 0.18 * sl, 0.34 * sl);
-    m.lids(0.32 * sl, 0.48 * sl);
+    const sd = T.slide;
+    m.rot('spine', -0.05 * sl - 0.22 * imp * back + T.spine[0], 0, -s * 0.07 * sl - 0.12 * imp * lat + s * 0.03 * sd + T.spine[2]);
+    m.rot('chest', -0.04 * sl - 0.12 * imp * back + T.chest[0], s * 0.1 * sl + T.chest[1], -s * 0.06 * sl);
+    m.rot('clavL', 0, 0, -0.06 * sl + T.clav); m.rot('clavR', 0, 0, 0.06 * sl - T.clav);
+    m.rot('neck', -0.28 * sl - 0.55 * imp * back + T.neck[0], s * 0.18 * sl, -s * 0.34 * sl - 0.5 * imp * lat - s * 0.08 * sd + T.neck[2]);
+    m.rot('head', -0.42 * sl - 0.75 * imp * back + T.head[0], s * 0.24 * sl + T.head[1], -s * 0.3 * sl - 0.6 * imp * lat - s * 0.06 * sd + T.head[2]);
+    // the legs: the heels drumming, then sliding forward
+    m.rot('thighL', T.legs[0], 0, 0); m.rot('shinL', T.legs[1], 0, 0);
+    m.rot('thighR', T.legs[2], 0, 0); m.rot('shinR', T.legs[3], 0, 0);
+    m.jaw(clamp(0.05 + 0.3 * sl + 0.15 * imp + T.jaw, 0, 0.62));
+    const E = T.eyes, ey = s * 0.18 * sl, ep = 0.34 * sl;
+    m.eyesEach(ey * (1 - E.k * 0.5) + E.yL, ep * (1 - E.k * 0.5) + E.pL, ey * (1 - E.k * 0.5) + E.yR, ep * (1 - E.k * 0.5) + E.pR);
+    m.lids(clamp(0.32 * sl + T.lidL, 0, 0.92), clamp(0.48 * sl + T.lidR, 0, 0.92));
     // the arms
     st.L ||= {}; st.R ||= {};
     for (const side of ['L', 'R']) {
@@ -547,15 +558,18 @@ export class Cast {
       const sh = m.modelPos('uarm' + side);
       const rest = V(...m.bind['hand' + side]);
       const over = V(sx * 0.25, 0.99, 0.05);                 // up and back over the rail
-      const hang = V(sh.x + sx * 0.2, 0.57, sh.z + 0.05);      // down beside the seat
-      let T;
-      if (settled || age > 0.75) T = hang;
-      else if (age < 0.1) T = rest.clone().add(V(0, 0.1 * (age / 0.1), 0.02));
-      else if (age < 0.42) T = over;
-      else T = hang;
+      const hang = V(sh.x + sx * 0.2, 0.57 - 0.03 * sd, sh.z + 0.05 + 0.02 * sd);  // down beside the seat
+      let P;
+      if (settled || age > 0.75) P = hang.clone();
+      else if (age < 0.1) P = rest.clone().add(V(0, 0.1 * (age / 0.1), 0.02));
+      else if (age < 0.42) P = over.clone();
+      else P = hang.clone();
+      // stiff and jerking while it convulses
+      const hj = T.hand[side];
+      P.x += sx * hj[0]; P.y += hj[1]; P.z += hj[2];
       const sp = st[side];
-      if (settled || !sp.p) { sp.p = T.clone(); sp.v = V(); }
-      else springV(sp, T, dt, 70, 8.5);
+      if (settled || !sp.p) { sp.p = P.clone(); sp.v = V(); }
+      else springV(sp, P, dt, 70 + 160 * T.tonic, 8.5 + 6 * T.tonic);
       const pole = V(sx * 1, -0.3, -0.7).normalize();
       m.reach(side, sp.p, pole);
       const hk = settled ? 1 : clamp((age - 0.45) / 0.5, 0, 1);
@@ -566,9 +580,15 @@ export class Cast {
         const X = Y.clone().cross(Z).normalize();
         m.orientHand(side, X, Y, Z);
         b.quaternion.copy(q0.slerp(b.quaternion.clone(), ease(hk)));
+        // the wrist flexed hard while stiff, flicking with the jerks
+        m.rot('hand' + side, 0.5 * T.tonic + 0.25 * T.J, 0, 0);
       }
-      const limp = age < 0.12 && !settled ? [-0.15, -0.1, -0.05, 0] : [0.32, 0.42, 0.52, 0.62];
-      m.fingers(side, limp, age < 0.12 && !settled ? -0.2 : 0.3, age < 0.12 && !settled ? 1 : 0.15);
+      // the fingers: the blow flings them open, then limp, clawed while it
+      // convulses, then each twitching on its own
+      const F = T.fingers[side];
+      const open = age < 0.12 && !settled;
+      const limp = open ? [-0.15, -0.1, -0.05, 0] : [0.32, 0.42, 0.52, 0.62];
+      m.fingers(side, limp.map((c, i) => clamp(c + F.curl[i], -0.3, 1.5)), (open ? -0.2 : 0.3) + F.thumb, Math.max(-0.5, (open ? 1 : 0.15) + F.spread));
       this._corpseClear(m, side, sp.p, pole);
     }
   }

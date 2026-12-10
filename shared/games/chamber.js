@@ -48,7 +48,7 @@ export const CHAMBER_T = Object.freeze({
   HUSH_MS: 1300,            // the silence before the trigger
   CLICK_MS: 1900,           // a dry click and the breath out
   HIT_MS: 2400,             // the shot, the head going back, the slump
-  REVIVE_MS: 6200,          // the dead get up
+  REVIVE_MS: 10800,         // the rig comes down, the current goes through, the dead get up
   PUT_MS: 1300,             // the gun laid back on the turntable
   POCKET_MS: 2800,          // swung out, a round palmed into the vest, shut
   VETO_MS: 1500,            // the barrel pushed aside, the turntable swings

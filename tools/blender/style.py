@@ -96,6 +96,11 @@ def detail(cid, part, p, nrm, col, mat, R, e, meta):
             c = c * (1 - sk[:, None] * marb[:, None] * 0.6) + sk[:, None] * marb[:, None] * 0.6 * np.array([0.15, 0.19, 0.16])
             disp -= skin * marb * 0.00012
             rough = rough - sk * marb * 0.12
+            # the hollows of the skull go dark and grey, the bone's edges catch
+            # the light: shadowed pits at the temples, cheeks and sockets
+            hol = lb.smooth_field(e, n, np.clip(cav_n, 0, 1), iters=6, k=0.6)
+            c *= 1 - (sk * smoothstep(0.05, 0.5, hol) * 0.32)[:, None] * np.array([0.85, 0.95, 0.9])
+            c *= 1 + (sk * smoothstep(0.1, 0.6, lb.smooth_field(e, n, np.clip(-cav_n, 0, 1), iters=4, k=0.6)) * 0.12)[:, None]
 
     # ---- the head: the face's own lines
     if part == 'head':
@@ -160,6 +165,37 @@ def detail(cid, part, p, nrm, col, mat, R, e, meta):
             disp += m * 0.0005 + np.exp(-(dd / 0.004) ** 2) * skin * ridge(t * 22, 2) * 0.0002
             c = c * (1 - m[:, None] * 0.5) + m[:, None] * 0.5 * np.array([0.78, 0.52, 0.5])
 
+        # THE RUIN (the players): open pores and old pits, a greasy shine on
+        # the brow and nose, burst capillaries over the nose and cheeks, a
+        # blotched complexion, crust at the nostrils and the mouth's corners,
+        # dark hollows under every eye
+        if cid != 'dealer':
+            young = 1 - smoothstep(0.2, 0.6, age)
+            # (pores: relief only, at a size the maps can hold; colour this
+            # fine only aliases into spots)
+            pores = smoothstep(0.55, 0.85, ufbm(ps * 700, 1)) * front
+            disp -= skin * pores * 0.00004
+            nose = np.exp(-((q[:, 0] / 0.016) ** 2 + ((q[:, 1] + 0.018) / 0.024) ** 2)) * front
+            cheeks = sum(np.exp(-(((q[:, 0] - s * 0.045) / 0.02) ** 2 + ((q[:, 1] + 0.022) / 0.02) ** 2)) for s in (1, -1)) * front
+            cn = np.abs(fbm(ps * 160, 3)) / 0.176
+            cap = smoothstep(0.07, 0.0, cn) * np.clip(nose * 1.2 + cheeks * 0.9, 0, 1) * (0.5 + 0.8 * F.get('ruddy', 0) + 0.4 * age)
+            c = c * (1 - (skin * cap * 0.5)[:, None]) + (skin * cap * 0.5)[:, None] * np.array([0.55, 0.1, 0.12])
+            # broad, soft, uneven patches of high colour, not spots
+            blot = smoothstep(0.45, 0.85, ufbm(ps * 7 + 3, 2)) * front
+            c *= 1 + (skin * blot * 0.6)[:, None] * np.array([0.05, -0.09, -0.05])
+            tz = (np.exp(-((q[:, 0] / 0.03) ** 2)) * smoothstep(0.02, 0.06, q[:, 1]) + nose) * front
+            rough = rough - skin * np.clip(tz, 0, 1) * (0.18 + young * 0.1)
+            crust = np.zeros(n, np.float32)
+            for cx, cy, r in ((0.007, -0.04, 0.005), (-0.007, -0.04, 0.005), (0.024, mouthY, 0.004), (-0.024, mouthY, 0.004)):
+                crust += np.exp(-(((q[:, 0] - cx) ** 2 + (q[:, 1] - cy) ** 2) / r ** 2)) * front
+            crust = np.clip(crust, 0, 1) * smoothstep(0.4, 0.7, ufbm(ps * 900, 2))
+            c = c * (1 - (skin * crust * 0.6)[:, None]) + (skin * crust * 0.6)[:, None] * np.array([0.42, 0.3, 0.16])
+            disp += skin * crust * 0.00012
+            for s in (1, -1):
+                r = np.linalg.norm((q - np.array([s * 0.032, -0.009, 0.07])) * np.array([1, 2.0, 1]), axis=1)
+                m = np.exp(-(r / 0.018) ** 2) * skin
+                c *= 1 - (m * 0.3)[:, None] * np.array([0.55, 0.75, 0.6])
+
     # ---- hands: knuckle creases, tendons, dirty nails
     if part.startswith('hand'):
         kn = ridge(fbm(ps * 60, 2) * 3 + ps[:, 2] * 260, 5)
@@ -175,9 +211,13 @@ def detail(cid, part, p, nrm, col, mat, R, e, meta):
         q = p - hc
         lf = F.get('longFace', 1)
         gum = np.abs(q[:, 1] + 0.056 * lf)
-        rot = smoothstep(0.004, 0.012, gum) * (0.6 if cid == 'dealer' else 0.3)
+        rot = smoothstep(0.004, 0.012, gum) * (0.6 if cid == 'dealer' else 0.5)
         stain = smoothstep(0.4, 0.9, ufbm(ps * 400, 3))
         c = c * (1 - hard[:, None] * (rot + stain * 0.3)[:, None]) + hard[:, None] * (rot + stain * 0.3)[:, None] * np.array([0.32, 0.22, 0.1])
+        # black decay between the teeth and in pits on their faces
+        decay = smoothstep(0.7, 0.85, ufbm(ps * 650 + 2, 2)) * (0.8 if cid == 'kid' else 1.0)
+        c = c * (1 - (hard * decay * 0.75)[:, None]) + (hard * decay * 0.75)[:, None] * np.array([0.08, 0.05, 0.03])
+        disp -= hard * decay * 0.00006
         crack = smoothstep(0.93, 0.99, 1 - np.abs(noise3(ps * np.array([700, 200, 700]))))
         disp -= hard * crack * 0.00008
         c *= 1 - (hard * crack * 0.4)[:, None]
@@ -495,6 +535,10 @@ PROP = {
     'roundBlock': dict(faces=5000, blood=0.2, grime=0.7),
     'spentDish': dict(faces=3000, blood=0.3, grime=0.7),
     'roundTin': dict(faces=4000, blood=0.15, grime=0.7),
+    # the revival rig: thin riveted shells and coils need the faces
+    'rigHelmet': dict(atlas=1024, faces=16000, blood=0.25, grime=0.7),
+    'rigYoke': dict(atlas=1024, faces=10000, blood=0.05, grime=0.8),
+    'rigAntenna': dict(faces=6000, blood=0.0, grime=0.7),
 }
 for k, v in list(PROP.items()):
     if k != '_default':

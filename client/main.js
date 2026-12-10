@@ -483,6 +483,9 @@ async function boot() {
     } else setTimeout(() => audio.setTension(0), 1500);
   });
   ex.on('slump', (j) => audio.bodySlump(seatPan(j.seat)));
+  // the death going on after the shot (throes.js): not for your own, which
+  // the death cam has already taken you out of
+  ex.on('throe', (j) => { if (j.seat != null && j.playerId !== session.meId) chamberSfx.play(j.kind, seatPan(j.seat), j); });
   ex.on('down', () => audio.gunDown(-0.3));
   session.on('event', (e) => {
     room.house.onEvent(e);
@@ -699,6 +702,13 @@ async function boot() {
         else setTimeout(() => audio.setTension(0.1), 1500);
         break;
       case 'eyes': if (toMe) audio.setTension(0.2); break;
+      // the revival rig: the room jumps with each shock, your own skull most
+      case 'rigClank': renderer.fx.shake = Math.max(renderer.fx.shake, 0.25); break;
+      case 'zap':
+        renderer.fx.shake = Math.max(renderer.fx.shake, toMe ? 1.8 * x.power : 0.35 * x.power);
+        if (toMe) { renderer.flash = 0.8 * x.power; audio.heartbeat(2); }
+        break;
+      case 'rigPop': renderer.fx.shake = Math.max(renderer.fx.shake, 0.5); break;
       default: break;
     }
   });

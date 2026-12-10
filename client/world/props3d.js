@@ -427,7 +427,119 @@ function roundTin() {
   return { sc, min: [-0.044, -0.001, -0.044], max: [0.044, 0.078, 0.034], h: 0.0012 };
 }
 
+// ---------------------------------------------------------------- THE RIG
+// What brings the shot back: it comes down out of the dark over the chair on
+// a steel rod. A riveted iron yoke with copper coils wound on it and a dial
+// on its hub; at each end an insulator stack and a hinged antenna, a copper
+// rod with porcelain ribs and a brass ball at its tip; and between them,
+// hanging from the hub, the helmet: a riveted copper skullcap gone green at
+// the seams, a brass electrode at each temple with a ball terminal for the
+// antennas to strike, a sweat-black leather band and chin straps.
+const COPPER = (x, y, z) => {
+  const v = smoothstep(0.55, 0.78, fbm3(x * 50 + 5, y * 50, z * 50, 3));
+  const burnt = smoothstep(0.6, 0.85, fbm3(x * 20, y * 20 + 4, z * 20, 2));
+  return mixc(mixc(hex('#8a4a28'), hex('#b8703c'), 0.3 + 0.5 * fbm3(x * 90, y * 90, z * 90, 2)), mixc(hex('#3c6a52'), hex('#1a1210'), burnt), v * 0.75);
+};
+const IRON = (x, y, z) => mixc(hex('#24221f'), hex('#5a3a22'), smoothstep(0.5, 0.8, fbm3(x * 40, y * 40, z * 40, 4)) * 0.8);
+const PORC = (x, y, z) => mulc(hex('#d8d0bc'), 0.8 + 0.25 * fbm3(x * 80, y * 80, z * 80, 6));
+const M_COPPER = [0.32, 0.8, 0], M_IRON = [0.55, 0.5, 0], M_PORC = [0.15, 0, 0.2];
+const SWEAT = (x, y, z) => mulc(hex('#2a1a12'), 0.6 + 0.4 * fbm3(x * 120, y * 120, z * 120, 8));
+
+// the helmet: origin at the centre of the head it goes on, +z the face
+function rigHelmet() {
+  const sc = new Sculpt({ wSigma: 0.008, cSigma: 0.001 });
+  const Cu = { col: COPPER, mat: M_COPPER, k: 0.002 }, Br = { col: (x, y, z) => mulc(hex('#b8903e'), 0.75 + 0.35 * fbm3(x * 70, y * 70, z * 70, 2)), mat: [0.3, 0.75, 0], k: 0.0015 };
+  // the rim: lower over the ears and the back of the skull than the brow
+  const rimY = (x, z) => 0.03 - smoothstep(0.02, -0.1, z) * 0.035 - smoothstep(0.05, 0.1, Math.abs(x)) * 0.012;
+  const shell = (x, y, z) => {
+    const o = ellipsoid([0, 0.025, -0.012], [0.106, 0.112, 0.122]).d(x, y, z);
+    const i = ellipsoid([0, 0.022, -0.012], [0.096, 0.102, 0.112]).d(x, y, z);
+    return Math.max(o, -i, rimY(x, z) - y);
+  };
+  sc.add({ d: shell, bound: [0, 0.07, -0.012, 0.16] }, Cu);
+  // the rolled rim and the riveted seams: a band round the edge, four
+  // straps over the crown, rivets along them
+  sc.add({ d: (x, y, z) => Math.max(ellipsoid([0, 0.025, -0.012], [0.11, 0.116, 0.126]).d(x, y, z), -ellipsoid([0, 0.022, -0.012], [0.094, 0.1, 0.11]).d(x, y, z), Math.abs(y - rimY(x, z) - 0.008) - 0.008), bound: [0, 0.02, -0.012, 0.16] }, { col: IRON, mat: M_IRON, k: 0.0015 });
+  for (const a of [0, Math.PI / 2]) {
+    const R = rotXYZ(0, a, 0);
+    sc.add({ d: (x, y, z) => { const lx = x * Math.cos(a) - z * Math.sin(a); return Math.max(ellipsoid([0, 0.025, -0.012], [0.11, 0.116, 0.126]).d(x, y, z), -ellipsoid([0, 0.022, -0.012], [0.096, 0.102, 0.112]).d(x, y, z), Math.abs(lx) - 0.007, rimY(x, z) - y); }, bound: [0, 0.07, -0.012, 0.16] }, { col: IRON, mat: M_IRON, k: 0.0015 });
+    void R;
+  }
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2, x = Math.sin(a) * 0.108, z = Math.cos(a) * 0.122 - 0.012;
+    sc.add(ellipsoid([x, rimY(x, z) + 0.008, z], [0.0035, 0.0035, 0.0035]), { col: hex('#6a5a4a'), mat: M_IRON, k: 0.001 });
+  }
+  for (let i = 1; i < 7; i++) for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+    const t = (i / 7) * Math.PI / 2, y = 0.025 + Math.sin(t) * 0.116, r = Math.cos(t);
+    sc.add(ellipsoid([Math.sin(a) * 0.11 * r, y, Math.cos(a) * 0.126 * r - 0.012], [0.003, 0.003, 0.003]), { col: hex('#6a5a4a'), mat: M_IRON, k: 0.001 });
+  }
+  // the temple electrodes: a brass drum through the shell at each side, a
+  // ball terminal on a stalk outside it, a black sponge pad inside
+  for (const s of [1, -1]) {
+    sc.add(limb([s * 0.088, 0.012, 0.03], [s * 0.118, 0.014, 0.03], 0.019, 0.017), Br);
+    sc.add(torus([s * 0.113, 0.014, 0.03], 0.018, 0.0035, rotXYZ(0, 0, Math.PI / 2)), Br);
+    sc.add(limb([s * 0.118, 0.014, 0.03], [s * 0.138, 0.02, 0.03], 0.005, 0.004), { col: hex('#d8d0bc'), mat: M_PORC, k: 0.001 });
+    sc.add(ellipsoid([s * 0.146, 0.022, 0.03], [0.0105, 0.0105, 0.0105]), Br);
+    sc.add(ellipsoid([s * 0.084, 0.012, 0.03], [0.007, 0.016, 0.016]), { col: hex('#141010'), mat: [0.9, 0, 0.3], k: 0.002 });
+    // a braided lead from the terminal up over the shell to the crown
+    const pts = [[s * 0.122, 0.03, 0.03], [s * 0.112, 0.07, 0.02], [s * 0.078, 0.11, 0.0], [s * 0.026, 0.134, -0.012]];
+    sc.add(displace(chain(pts, [0.0038, 0.0038, 0.0036, 0.0034]), (x, y, z) => Math.sin((x + y + z) * 2400), 0.0006), { col: hex('#1a1612'), mat: [0.7, 0, 0.1], k: 0.002 });
+    // the chin strap: hanging open from the rim over the ear, a buckle
+    sc.add(flatLimb([s * 0.1, -0.01, -0.004], [s * 0.094, -0.1, 0.012], 0.0085, 0.008, 0.22, [1, 0, 0]), { col: SWEAT, mat: [0.6, 0.05, 0.2], k: 0.002 });
+    sc.add(torus([s * 0.096, -0.085, 0.01], 0.009, 0.0016, rotXYZ(0, 0, Math.PI / 2)), Br);
+  }
+  // the sweatband inside the rim, black with use
+  sc.add({ d: (x, y, z) => Math.max(Math.abs(ellipsoid([0, 0.022, -0.012], [0.094, 0.1, 0.11]).d(x, y, z) + 0.002) - 0.0022, Math.abs(y - rimY(x, z) - 0.012) - 0.011), bound: [0, 0.02, -0.012, 0.13] }, { col: SWEAT, mat: [0.6, 0.05, 0.3], k: 0.0015 });
+  // the crown: a porcelain insulator post with a ring for the hanger
+  sc.add(limb([0, 0.13, -0.012], [0, 0.16, -0.012], 0.014, 0.011), { col: PORC, mat: M_PORC, k: 0.002 });
+  for (const y of [0.137, 0.147, 0.156]) sc.add(torus([0, y, -0.012], 0.014, 0.0025), { col: PORC, mat: M_PORC, k: 0.001 });
+  sc.add(torus([0, 0.172, -0.012], 0.009, 0.0025, rotXYZ(Math.PI / 2, 0, 0)), Br);
+  return { sc, min: [-0.16, -0.11, -0.15], max: [0.16, 0.185, 0.13], h: 0.0024 };
+}
+
+// the yoke: origin at the bar's centre, the bar along x; the antennas hinge
+// at (+-0.24, -0.085, 0); the rod comes in at the hub's top (y = 0.07)
+function rigYoke() {
+  const sc = new Sculpt({ wSigma: 0.012, cSigma: 0.0015 });
+  const Fe = { col: IRON, mat: M_IRON, k: 0.003 };
+  sc.add(rbox([0, 0, 0], [0.235, 0.016, 0.02], 0.004), Fe);
+  for (let i = -7; i <= 7; i++) for (const z of [-0.021, 0.021]) sc.add(ellipsoid([i * 0.03, 0.004, z], [0.003, 0.003, 0.002]), { col: hex('#5a4a3a'), mat: M_IRON, k: 0.001 });
+  // the hub, a collar for the rod, the dial on its face
+  sc.add(limb([0, -0.03, 0], [0, 0.07, 0], 0.034, 0.024), Fe);
+  for (const y of [-0.02, 0.03, 0.062]) sc.add(torus([0, y, 0], 0.031, 0.004), { col: hex('#3a3430'), mat: M_IRON, k: 0.002 });
+  sc.add(limb([0, -0.005, 0.03], [0, -0.005, 0.046], 0.028, 0.028), { col: (x, y, z) => mixc(hex('#e0d6bc'), hex('#2a2018'), Math.abs(Math.sin(Math.atan2(y + 0.005, x) * 12)) < 0.12 && Math.hypot(x, y + 0.005) > 0.018 ? 1 : 0), mat: M_PORC, k: 0.002 });
+  sc.add(torus([0, -0.005, 0.046], 0.028, 0.0035, rotXYZ(Math.PI / 2, 0, 0)), { col: hex('#b8903e'), mat: [0.3, 0.75, 0], k: 0.001 });
+  sc.add(limb([0, -0.005, 0.049], [0.016, 0.008, 0.049], 0.0016, 0.001), { col: hex('#8a1010'), mat: M_IRON, k: 0.0005 });
+  // the coils: copper windings on the bar either side of the hub
+  for (const s of [1, -1]) {
+    sc.add({ d: (x, y, z) => { const u = s * x; if (u < 0.06 || u > 0.17) return Math.max(0.06 - u, u - 0.17); const r = Math.hypot(y, z) - 0.03; const ph = Math.sin(u * 900); return Math.max(Math.abs(r) - 0.006 - ph * 0.0012, Math.max(0.06 - u, u - 0.17)); }, bound: [s * 0.115, 0, 0, 0.08] }, { col: COPPER, mat: M_COPPER, k: 0.001 });
+    for (const u of [0.056, 0.174]) sc.add(cyl([s * u, 0, 0], 0.04, 0.005, 0.002, 'x'), { col: hex('#2a1a10'), mat: [0.5, 0, 0.2], k: 0.002 });
+    // the insulator stack and the hinge the antenna hangs from
+    sc.add(limb([s * 0.235, -0.012, 0], [s * 0.235, -0.068, 0], 0.011, 0.011), { col: PORC, mat: M_PORC, k: 0.002 });
+    for (let i = 0; i < 5; i++) sc.add(torus([s * 0.235, -0.02 - i * 0.011, 0], 0.019 - i * 0.0012, 0.0035), { col: PORC, mat: M_PORC, k: 0.0015 });
+    for (const dz of [-0.012, 0.012]) sc.add(rbox([s * 0.235, -0.08, dz], [0.009, 0.014, 0.003], 0.002), { col: hex('#b8903e'), mat: [0.3, 0.75, 0], k: 0.001 });
+    sc.add(cyl([s * 0.235, -0.085, 0], 0.005, 0.018, 0.001, 'z'), { col: hex('#6a6460'), mat: M_IRON, k: 0.001 });
+  }
+  return { sc, min: [-0.26, -0.1, -0.05], max: [0.26, 0.075, 0.055], h: 0.0026 };
+}
+
+// one antenna: origin at its hinge, hanging down -y; the ball's centre at
+// y = -0.215
+function rigAntenna() {
+  const sc = new Sculpt({ wSigma: 0.008, cSigma: 0.001 });
+  sc.add(cyl([0, 0, 0], 0.009, 0.0088, 0.002, 'z'), { col: hex('#b8903e'), mat: [0.3, 0.75, 0], k: 0.001 });
+  sc.add(limb([0, -0.004, 0], [0, -0.03, 0], 0.007, 0.007), { col: hex('#b8903e'), mat: [0.3, 0.75, 0], k: 0.002 });
+  sc.add(limb([0, -0.03, 0], [0, -0.085, 0], 0.008, 0.008), { col: PORC, mat: M_PORC, k: 0.002 });
+  for (let i = 0; i < 5; i++) sc.add(torus([0, -0.036 - i * 0.011, 0], 0.016, 0.0034), { col: PORC, mat: M_PORC, k: 0.0015 });
+  sc.add(limb([0, -0.085, 0], [0, -0.2, 0], 0.0058, 0.0045), { col: COPPER, mat: M_COPPER, k: 0.002 });
+  // a spiral of wire round the rod
+  sc.add({ d: (x, y, z) => { if (y > -0.11 || y < -0.16) return Math.max(-0.11 - y, y + 0.16) + 0.004; const a = Math.atan2(z, x), ph = ((y * 220 - a / (Math.PI * 2)) % 1 + 1) % 1; const r = Math.hypot(x, z) - 0.0105; return Math.hypot(r, (Math.min(ph, 1 - ph)) / 220) - 0.0016; }, bound: [0, -0.135, 0, 0.035] }, { col: COPPER, mat: M_COPPER, k: 0.0006 });
+  sc.add(ellipsoid([0, -0.215, 0], [0.016, 0.016, 0.016]), { col: (x, y, z) => mixc(hex('#c8a04a'), hex('#2a1a10'), smoothstep(0.55, 0.8, fbm3(x * 200, y * 200, z * 200, 3)) * 0.7), mat: [0.25, 0.8, 0], k: 0.002 });
+  return { sc, min: [-0.022, -0.235, -0.022], max: [0.022, 0.012, 0.022], h: 0.0008 };
+}
+
 export const PROPS = {
   chair, sheet, deerSkull, saint, revolver, jarThings,
   chamberFrame, chamberCylinder, chamberHammer, chamberCrane, turntableBase, turntableBoom, turntableCarriage, bidCup, croupierCane, roundBlock, spentDish, roundTin,
+  rigHelmet, rigYoke, rigAntenna,
 };

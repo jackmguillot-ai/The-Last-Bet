@@ -130,9 +130,32 @@ waits through other players' turns.
   may be cheap; it is the centrepiece of the stage.
   - **Hit:** muzzle flash, recoil in the shooter's arms, the head snaps back,
     blood spray onto the felt (the existing blood system), the body slumps.
-  - **Revival:** after a held silence, the body jerks. The spine cracks upright
-    in stages, the hands claw at the table edge, and the head rolls back into
-    place. There is a wet, rasping breath, and the eyes open wrong.
+    Then the body starts to die in the chair (the same throes as a real
+    death, below): a stiff, shaking second, clonic jerks that slow and stop,
+    the heels drumming on the chair legs, agonal breaths dragging the jaw
+    open, and fingers twitching on their own.
+  - **Revival: the rig.** Something lets go in the dark overhead and a rig
+    comes down out of the ceiling on a rod: an iron yoke wound with copper
+    coils, a riveted copper helmet hanging under it, and an antenna hinged at
+    each end of the yoke. The helmet is lowered onto the dead head and
+    strapped on; the antennas swing down until their brass balls hang beside
+    the electrodes at the temples. The coils hum and glow as they charge and
+    the room's lamps brown out. Then three shocks, each stronger: arcs jump
+    from the antennas into the electrodes, the body goes rigid against the
+    chair, the back arched, the elbows driven out and the fists clenched up at
+    the chest, the eyes rolled up white, the whole body shaking; between the
+    shocks it twitches. The last overloads the rig in a shower of sparks. The
+    helmet lets go, the antennas fold up, and the rig is winched back into
+    the dark, smoking.
+  - **After the rig:** the body jerks. The spine cracks upright in stages, the
+    hands claw at the table edge, and the head rolls back into place. There is
+    a wet, rasping breath, and the eyes open wrong.
+  - **Brought back undead:** from the first shock on, the body is a corpse
+    walking: the skin goes the grey-green of the dead (deeper after the second
+    revival), the veins come up dark, the eyes sink into bruised pits, the
+    lips go blue and the nails black, and each electrode leaves a charred
+    burn at the temple. The bullet wound stays open: a black hole ringed raw
+    and stippled with powder, a dried run of blood down from it.
   - **Damage stays for the rest of the night and gets worse:**
     - **Second life:** a torn cheek and a missing ear, with a blood streak.
     - **Last life:** a hanging jaw, an empty eye socket and a split scalp.
@@ -144,7 +167,13 @@ waits through other players' turns.
     - Then the view tears back in with a red, cracked, slower edge.
     - The marks on your plate drop by one.
 - **The third life: death.** The existing execution gore plays: head
-  deformation, blood spray, pooled stains, a permanent slump. The death camera
+  deformation, blood spray, pooled stains. Then the death itself, over about
+  seven seconds, with its sounds: the body locks rigid and shakes, the
+  clonic jerks slow and stop, the heels drum on the chair legs, three agonal
+  breaths drag the jaw open (each weaker), the fingers keep twitching on
+  their own, and at last the breath goes out in a rattle and the body slides
+  down into the chair, the head rolling over, the jaw hanging, the eyes left
+  half open and not looking the same way. Then a permanent slump. The death camera
   takes the victim to the security feeds. The player is out of the night.
 - At the next lobby, the dead get up and the damage is mopped away (existing
   reset), along with the new revival damage.

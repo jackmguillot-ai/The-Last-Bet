@@ -17,6 +17,7 @@ import { glow } from './geom.js';
 import { buildRevolver, HAMMER_BACK, CH_R, CYL_REAR } from './revolver3d.js';
 import { woundHead, decorateWound } from './gore.js';
 import { STATUS } from '../../shared/constants.js';
+import { throeSounds, THROES_END } from './throes.js';
 
 const TT = TABLE.top;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -227,7 +228,7 @@ export class Execution {
     let u = head.clone().sub(muzzle);
     if (u.lengthSq() < 1e-6) u.set(1, 0, 0);
     u.normalize();
-    const d = { age: 0, u, key, seed, early: true };
+    const d = { age: 0, u, key, seed, early: true, seat };
     this._finish(d, key);
     this.dead.set(playerId, d);
     const E = head.clone().addScaledVector(u, -0.085);
@@ -246,7 +247,7 @@ export class Execution {
     const key = keyForSeat(this.seating, seat);
     if (!key) return;
     const f = seatFrame(SLOT_ANG[key]);
-    const d = { age: 0, u: V(-f.nz, -0.3, f.nx).normalize(), key, seed: hashId(playerId), early: true, noWound: true };
+    const d = { age: 0, u: V(-f.nz, -0.3, f.nx).normalize(), key, seed: hashId(playerId), early: true, noWound: true, seat };
     this._finish(d, key);
     this.dead.set(playerId, d);
     this.emit('slump', { playerId, seat, isMe, key, seed: d.seed, quiet: true });
@@ -255,7 +256,19 @@ export class Execution {
   // ---------------------------------------------------------------- frame
   update(dt, cast) {
     this.time += dt;
-    for (const d of this.dead.values()) if (d.age !== Infinity) d.age += dt;
+    for (const [playerId, d] of this.dead) {
+      if (d.age === Infinity) continue;
+      d.age += dt;
+      // the death's own sounds as it happens (throes.js): the convulsion,
+      // the heels on the chair, the breaths, the last one
+      d.snd ||= throeSounds(d.seed || 1, !!d.noWound);
+      d.si ||= 0;
+      while (d.si < d.snd.length && d.snd[d.si][0] <= d.age) {
+        const [at, kind, p] = d.snd[d.si++];
+        // (a hidden tab catching up stays quiet)
+        if (d.age < THROES_END && d.age - at < 0.5) this.emit('throe', { playerId, seat: d.seat, key: d.key, kind, p });
+      }
+    }
     const j = this.jobs[0];
     if (j) {
       const t0 = j.t;
@@ -300,7 +313,7 @@ export class Execution {
     const muzzle = this.muzzleWorld();
     const head = this._aimPoint(j, head0, head0.clone().sub(muzzle).setY(0).normalize());
     const u = head.clone().sub(muzzle).normalize();
-    const d = { age: 0, u, key, seed: j.seed };
+    const d = { age: 0, u, key, seed: j.seed, seat: j.seat };
     this._finish(d, key);
     this.dead.set(j.playerId, d);
     // where the bullet goes in and comes out, in the world, for the spray

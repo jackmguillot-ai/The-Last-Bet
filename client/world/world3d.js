@@ -60,6 +60,9 @@ export class World3D {
     // THE LAST BET: the room goes down to the one red lamp and the gun's;
     // every light not marked userData.keepLit dims with it
     this.lastBet = 0;
+    // the revival rig drawing current: the lights brown out (0..1) and the
+    // arcs flash the frame (0..1)
+    this.brown = 0; this.zap = 0;
     this._lights = null; this._lightsAt = -1;
     this.fixed = false;   // no head bob / parallax (security cameras)
     this.cctv = false;
@@ -83,7 +86,7 @@ export class World3D {
     this.driver.settings = this.settings;
     this.driver.update(dt, t);
     this.bar.update(t, this.fx, dt);
-    if (this.env) this.env.update(this.fx, this.lastBet);
+    if (this.env) this.env.update(this.fx, Math.max(this.lastBet, this.brown * 0.9));
     this.hurt = Math.max(0, this.hurt - dt * 0.25);
     this.flash = Math.max(0, this.flash - dt * 7);
     this.suspense += (this.suspenseTarget - this.suspense) * Math.min(1, dt * (this.suspenseTarget > this.suspense ? 1.6 : 0.8));
@@ -111,6 +114,10 @@ export class World3D {
     }
     // the shot punches the view: a jolt upward that falls back
     if (this.flash > 0.01) c.rotation.x += this.flash * this.flash * 0.035;
+    if (this.zap > 0.02) {
+      c.rotation.z += (Math.random() - 0.5) * 0.012 * this.zap;
+      c.rotation.x += (Math.random() - 0.5) * 0.008 * this.zap;
+    }
     if (Math.abs(this.roll) > 0.0005) c.rotateZ(this.roll);
     if (Math.abs(c.fov - this.cam.fov) > 0.01) { c.fov = this.cam.fov; c.updateProjectionMatrix(); }
   }
@@ -123,20 +130,22 @@ export class World3D {
     // THE LAST BET: every light but the kept ones down to a fraction
     const lb = this.lastBet;
     let dimmed = null;
-    if (lb > 0.001) {
+    const br = this.brown || 0;
+    if (lb > 0.001 || br > 0.001) {
       if (!this._lights || this.frameNo - this._lightsAt > 90) {
         this._lights = [];
         this.scene.traverse((o) => { if (o.isLight && !o.userData.keepLit) this._lights.push(o); });
         this._lightsAt = this.frameNo;
       }
       dimmed = this._lights.map((l) => l.intensity);
-      const k = 1 - 0.86 * lb;
-      for (const l of this._lights) l.intensity *= l.isAmbientLight || l.isHemisphereLight ? 1 - 0.7 * lb : k;
+      const k = (1 - 0.86 * lb) * (1 - 0.88 * br);
+      const ka = (1 - 0.7 * lb) * (1 - 0.6 * br);
+      for (const l of this._lights) l.intensity *= l.isAmbientLight || l.isHemisphereLight ? ka : k;
     }
     this.post.render(this.scene, this.camera, {
       bright: fx.brightness, bloom: s.bloom !== false, limited: s.limitedPalette !== false,
       dither: s.dither !== false, grain: (s.grain ?? 0.6) * 0.06, hurt: Math.max(this.hurt, this.red),
-      exposure: (this.cctv ? 1.9 : 1.0) * (1 + this.flash * this.flash * 0.85) * (1 - Math.min(1, this.black)),   // the security cameras gain up in the dark
+      exposure: (this.cctv ? 1.9 : 1.0) * (1 + this.flash * this.flash * 0.85 + (this.zap || 0) * 0.22) * (1 - Math.min(1, this.black)),   // the security cameras gain up in the dark
       vignette: 0.55 + this.suspense * 0.75 + lb * 0.45 + this.red * 0.4,
     });
     if (dimmed) this._lights.forEach((l, i) => { l.intensity = dimmed[i]; });

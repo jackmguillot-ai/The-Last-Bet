@@ -7,7 +7,7 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BP = os.path.join(ROOT, 'tools', 'blender', 'blueprints')
-OUT = os.path.join(ROOT, 'client', 'assets')
+OUT = os.environ.get('LB_OUT') or os.path.join(ROOT, 'client', 'assets')
 LOG_T0 = time.time()
 
 

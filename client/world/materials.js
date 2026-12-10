@@ -8,10 +8,16 @@ export function sculptMaterial({ skinned = true, transparent = false, opacity = 
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, transparent, opacity, side });
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aMat;\nvarying vec3 vMat;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = aMat;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 aMat;\nattribute float aDead;\nvarying vec3 vMat;\nvarying float vDead;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = aMat; vDead = aDead;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMat;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMat;\nvarying float vDead;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float dead = clamp(vDead, 0.0, 1.0);
+          float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          diffuseColor.rgb = mix(diffuseColor.rgb, lum * vec3(0.8, 0.92, 0.76) * 0.95, dead * 0.85);
+        }`)
       // where a sculpted fold's vertex normals face apart, the interpolated
       // normal passes through zero and normalize() gives NaN; a NaN pixel is
       // then smeared by the bloom into a black block. Fall back to the view.
@@ -25,8 +31,8 @@ export function sculptMaterial({ skinned = true, transparent = false, opacity = 
           float fres = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
           reflectedLight.indirectDiffuse += vMat.y * fres * 0.35 * diffuseColor.rgb * (reflectedLight.directDiffuse + 0.15);
           // subsurface: skin never goes fully grey in shadow; it glows warm
-          reflectedLight.indirectDiffuse += vMat.z * diffuseColor.rgb * vec3(0.16, 0.035, 0.025) * (0.25 + length(reflectedLight.directDiffuse));
-          reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.06, 0.96, 0.92), vMat.z * 0.6);
+          reflectedLight.indirectDiffuse += vMat.z * (1.0 - 0.85 * clamp(vDead, 0.0, 1.0)) * diffuseColor.rgb * vec3(0.16, 0.035, 0.025) * (0.25 + length(reflectedLight.directDiffuse));
+          reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.06, 0.96, 0.92), vMat.z * 0.6 * (1.0 - clamp(vDead, 0.0, 1.0)));
         }`);
   };
   m.customProgramCacheKey = () => 'sculpt' + (skinned ? 1 : 0);
@@ -47,12 +53,18 @@ export function texturedMaterial(maps, { skinned = true, transparent = false, op
     sh.uniforms.mMap = { value: maps.m };
     if (m2) sh.fragmentShader = '#define MFMT2\n' + sh.fragmentShader;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aMat;\nattribute float aOver;\nvarying vec3 vMat;\nvarying float vOver;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = aMat; vOver = aOver;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 aMat;\nattribute float aOver;\nattribute float aDead;\nvarying vec3 vMat;\nvarying float vOver;\nvarying float vDead;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = aMat; vOver = aOver; vDead = aDead;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D mMap;\nvarying vec3 vMat;\nvarying float vOver;\nvec4 mTex;')
-      // the map is the albedo; the vertex colour only where a wound painted it
+      .replace('#include <common>', '#include <common>\nuniform sampler2D mMap;\nvarying vec3 vMat;\nvarying float vOver;\nvarying float vDead;\nvec4 mTex;')
+      // the map is the albedo; the vertex colour only where a wound painted
+      // it; the brought-back (damage.js aDead) gone the grey-green of a corpse
       .replace('#include <color_fragment>', `mTex = texture2D(mMap, vMapUv);
+        {
+          float dead = clamp(vDead, 0.0, 1.0);
+          float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          diffuseColor.rgb = mix(diffuseColor.rgb, lum * vec3(0.8, 0.92, 0.76) * 0.95, dead * 0.85);
+        }
         diffuseColor.rgb = mix(diffuseColor.rgb, vColor.rgb, clamp(vOver, 0.0, 1.0));`)
       .replace('#include <map_fragment>', `#ifdef USE_MAP
         vec4 sampledDiffuseColor = texture2D(map, vMapUv);
@@ -76,8 +88,8 @@ export function texturedMaterial(maps, { skinned = true, transparent = false, op
           reflectedLight.indirectDiffuse *= ao;
           float fres = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
           reflectedLight.indirectDiffuse += surf.y * fres * 0.35 * diffuseColor.rgb * (reflectedLight.directDiffuse + 0.15);
-          reflectedLight.indirectDiffuse += surf.z * diffuseColor.rgb * vec3(0.16, 0.035, 0.025) * (0.25 + length(reflectedLight.directDiffuse));
-          reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.06, 0.96, 0.92), surf.z * 0.6);
+          reflectedLight.indirectDiffuse += surf.z * (1.0 - 0.85 * clamp(vDead, 0.0, 1.0)) * diffuseColor.rgb * vec3(0.16, 0.035, 0.025) * (0.25 + length(reflectedLight.directDiffuse));
+          reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.06, 0.96, 0.92), surf.z * 0.6 * (1.0 - clamp(vDead, 0.0, 1.0)));
         }`);
   };
   m.customProgramCacheKey = () => 'tex' + (skinned ? 1 : 0) + (transparent ? 't' : '') + (m2 ? 'm2' : '');
@@ -106,6 +118,8 @@ export function geometryFrom(g, { skinned = true } = {}) {
   geo.setAttribute('aMat', new THREE.BufferAttribute(g.mat, 3));
   if (g.uv) geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
   geo.setAttribute('aOver', new THREE.BufferAttribute(new Float32Array(g.count || g.pos.length / 3), 1));
+  // (always there, so no other program's stray generic value is read for it)
+  geo.setAttribute('aDead', new THREE.BufferAttribute(new Float32Array(g.count || g.pos.length / 3), 1));
   if (skinned && g.skin) {
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(g.skin, 4));
     geo.setAttribute('skinWeight', new THREE.BufferAttribute(g.weight, 4));

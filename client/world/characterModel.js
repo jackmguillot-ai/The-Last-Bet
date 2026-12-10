@@ -216,6 +216,11 @@ export class CharacterModel {
       b.quaternion.setFromEuler(new THREE.Euler(-pitch, yaw, 0, 'YXZ'));
     }
   }
+  // each eye on its own (a dead stare does not converge)
+  eyesEach(yL, pL, yR, pR) {
+    this.bones[B.eyeL].quaternion.setFromEuler(new THREE.Euler(-pL, yL, 0, 'YXZ'));
+    this.bones[B.eyeR].quaternion.setFromEuler(new THREE.Euler(-pR, yR, 0, 'YXZ'));
+  }
   // 0 open .. 1 shut, per eye
   lids(l, r = l) {
     for (const [s, k] of [['L', l], ['R', r]]) {

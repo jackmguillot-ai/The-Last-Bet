@@ -31,6 +31,7 @@ import { lathe, glow } from './geom.js';
 import { CardMesh } from './table3d.js';
 import { GRIP_PT, MUZZLE, PALM, GRIP_Q } from './execution.js';
 import { ChamberRig } from './chamberRig.js';
+import { ReviveRig } from './reviveRig.js';
 import { damageHead } from './damage.js';
 
 const TT = TABLE.top;
@@ -147,6 +148,7 @@ export class Chamber3D {
     this.lastBet = 0; this.lastBetTarget = 0;
     this.damage = new Map();    // playerId -> { stage, model, handle, seed, side }
     this.rig = new ChamberRig(this);
+    this.revRig = new ReviveRig(this, builder);
     this._v = V(); this._q = new THREE.Quaternion();
   }
   on_(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
@@ -428,6 +430,7 @@ export class Chamber3D {
     this.lastBetTarget = 0;
     this.stickState.held = false; this._stickRest();
     this.rig.reset();
+    this.revRig.stop();
     this.restoreDamage();
     this.pot.shown = this.pot.target = 0;
   }
@@ -439,7 +442,9 @@ export class Chamber3D {
     let d = this.damage.get(id);
     if (!d) {
       let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) | 0;
-      d = { stage: 0, model: null, handle: null, seed: (Math.abs(h) % 997) + 1, side: (Math.abs(h) & 1) ? 1 : -1, applied: 0 };
+      // stage: the wounds; burns: brought back by the rig (its marks, the
+      // corpse colour); dead: how far gone the colour is now (0..1)
+      d = { stage: 0, model: null, handle: null, seed: (Math.abs(h) % 997) + 1, side: (Math.abs(h) & 1) ? 1 : -1, applied: -1, burns: 0, dead: 0 };
       this.damage.set(id, d);
     }
     return d;
@@ -449,12 +454,14 @@ export class Chamber3D {
     if (!this.on && !this.damage.has(id)) return;
     const d = this.damage.get(id);
     if (!d || d.stage <= 0) return;
-    if (d.model !== model || d.applied !== d.stage) {
+    const key = d.stage * 10 + Math.min(9, d.burns);
+    if (d.model !== model || d.applied !== key) {
       if (d.handle && d.model === model) d.handle.restore();
       d.model = model;
-      d.handle = damageHead(model, d.stage, d.seed, d.side);
-      d.applied = d.stage;
+      d.handle = damageHead(model, d.stage, d.seed, d.side, d.burns);
+      d.applied = key;
     }
+    d.handle.setDead(d.dead);
   }
   damageStage(id) { const d = this.damage.get(id); return d ? d.stage : 0; }
 
@@ -851,6 +858,7 @@ export class Chamber3D {
     this.carriage.position.x = b.r;
     this._updateQueue(dt);
     this.rig.update(dt, t);
+    this.revRig.idle(dt);
     // the cylinder: indexing (a chamber at a time), spinning (decaying), swung
     const G = this.gun;
     if (G.rhoTo != null) { G.rho += (G.rhoTo - G.rho) * Math.min(1, dt * 22); if (Math.abs(G.rhoTo - G.rho) < 0.002) { G.rho = G.rhoTo; G.rhoTo = null; } }

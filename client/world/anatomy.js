@@ -68,7 +68,7 @@ const FACES = {
   saint: { female: 1, jaw: 0.85, cheek: 1.06, gaunt: 0.85, nose: 1.0, noseHook: 0.45, brow: 0.7, lipsFull: 0.6, sockets: 1.3, ears: 1.12, age: 1, wrinkles: 1, chin: 0.95, cataract: 1 },
   kid: { female: 0, jaw: 0.88, cheek: 0.95, gaunt: 0.1, nose: 0.85, noseHook: 0, brow: 0.85, lipsFull: 1.0, sockets: 1.0, ears: 1.2, age: 0, chin: 0.85, freckles: 1, roundFace: 1, bigEyes: 1 },
   masque: { female: 0, jaw: 1.0, cheek: 1.0, gaunt: 0.3, nose: 1.0, noseHook: 0.2, brow: 0.8, lipsFull: 0.9, sockets: 1.1, ears: 0.95, age: 0.4, chin: 1.0, mask: 1 },
-  dealer: { female: 0, jaw: 1.18, cheek: 1.3, gaunt: 1.6, nose: 0.9, noseHook: 0.25, brow: 1.3, lipsFull: 0.35, sockets: 1.65, eyeDark: 1, ears: 1.25, age: 0.9, chin: 1.25, longFace: 1.22, grin: 1, wrinkles: 0.6 },
+  dealer: { female: 0, jaw: 1.18, cheek: 1.3, gaunt: 1.6, nose: 0.9, noseHook: 0.25, brow: 1.3, lipsFull: 0.35, sockets: 1.65, eyeDark: 1, ears: 1.25, age: 0.9, chin: 1.25, longFace: 1.22, grin: 1, wrinkles: 0.6, skull: 1 },
 };
 const BUILDS = {
   slim: { sw: 0.93, depth: 0.9, limb: 0.86, belly: 0, height: 1.0 },
@@ -589,6 +589,36 @@ function sculptNeckwear(sc, spec) {
 
 // ---------------------------------------------------------------- head
 // Built in head space (origin between the ears at eye level, +z face).
+// THE HOUSE's skull showing through his face: the real head's surface sunk
+// at the temples, under the cheekbones, in the tear troughs below the
+// sockets, under the jaw and between the cords of the neck, so the bone
+// stands out (the cheekbones, the brow, the jaw's edge left proud of it)
+export function skeletalHead(G0, info) {
+  const my = info.biteY;
+  const gs = (x, y, z, c, r) => { const dx = (x - c[0]) / r[0], dy = (y - c[1]) / r[1], dz = (z - c[2]) / r[2]; const q = dx * dx + dy * dy + dz * dz; return q > 9 ? 0 : Math.exp(-q); };
+  return (x, y, z) => {
+    const d = G0(x, y, z);
+    if (d > 0.035 || d < -0.035) return d;
+    const ax = Math.abs(x);
+    let h = 0;
+    h += 0.022 * gs(ax, y, z, [0.068, 0.028, 0.03], [0.016, 0.027, 0.032]);               // the temples
+    h += 0.004 * gs(ax, y, z, [0.062, 0.05, 0.01], [0.016, 0.03, 0.04]);                  // ... up into the scalp
+    h += 0.028 * gs(ax, y, z, [0.049, my + 0.036, 0.052], [0.016, 0.02, 0.032]);          // under the cheekbones
+    h += 0.012 * gs(ax, y, z, [0.054, my + 0.012, 0.04], [0.014, 0.019, 0.03]);           // ... and down to the jaw
+    h -= 0.009 * gs(ax, y, z, [0.056, -0.014, 0.052], [0.019, 0.0065, 0.022]);            // the cheekbones stand out
+    h += 0.012 * gs(ax, y, z, [0.033, -0.0115, 0.07], [0.017, 0.0058, 0.018]);           // the tear troughs
+    h += 0.012 * gs(ax, y, z, [0.046, 0.012, 0.064], [0.01, 0.015, 0.016]);
+    h += 0.008 * gs(ax, y, z, [0.03, 0.019, 0.074], [0.015, 0.0045, 0.014]);                // under the brow, over the eye
+    h += 0.0036 * gs(ax, y, z, [0.011, -0.02, 0.1], [0.004, 0.012, 0.01]);                 // the nose pinched thin
+    h += 0.0022 * gs(ax, y, z, [0.009, 0.006, 0.095], [0.004, 0.012, 0.01]);                 // ... up the bridge
+    h -= 0.0045 * gs(ax, y, z, [0.026, 0.026, 0.08], [0.02, 0.006, 0.015]);                // the brow ridge, heavier
+    h += 0.011 * gs(ax, y, z, [0.036, my - 0.046, 0.026], [0.017, 0.012, 0.03]);          // under the jaw
+    h += 0.0048 * gs(ax, y, z, [0.018, my - 0.095, 0.035], [0.012, 0.03, 0.02]);           // between the neck's cords
+    h += 0.0022 * gs(x, y, z, [0, my - 0.14, 0.035], [0.016, 0.014, 0.02]);                // the notch over the breastbone
+    return d + h;
+  };
+}
+
 function sculptHead(spec) {
   const f = spec.face, L = spec.look, id = spec.id;
   const sc = new Sculpt({ wSigma: 0.006, cSigma: 0.0008 });
@@ -597,7 +627,8 @@ function sculptHead(spec) {
   const round = f.roundFace ? 1 : 0;
   const S = (o = {}) => ({ col: skin, mat: f.sweat ? M_SKIN_WET : M_SKIN, ...o });
   const H = B.head, JW = B.jaw, NK = B.neck;
-  const A = ANAT[id];
+  const A0 = ANAT[id];
+  const A = A0 && f.skull ? { ...A0, head: skeletalHead(A0.head, A0.info) } : A0;
   const G = A ? A.head : null;
   const nz = f.nose, hook = f.noseHook || 0;
   const tipY = -0.026 * nz, tipZ = 0.104 + 0.007 * nz - (hook ? 0.002 : 0);
@@ -663,6 +694,14 @@ function sculptHead(spec) {
   const my = A ? A.info.biteY : -0.056 * lf;
   if (f.grin) sculptGrin(sc, spec, my, skin, G, onFace);
   if (id === 'dealer' && A) sculptHouseRot(sc, spec, A, my);
+  if (f.skull && A) {
+    // the hollows in shadow, grey-violet, the sockets near black
+    for (const s of [1, -1]) {
+      sc.paint(ellipsoid([s * 0.05, my + 0.034, 0.05], [0.021, 0.022, 0.04]), (x, y, z) => [0.14, 0.1, 0.11, 0.85 * smoothstep(0.026, 0.004, Math.hypot(x - s * 0.05, (y - my - 0.034) * 0.9))]);
+      sc.paint(ellipsoid([s * 0.07, 0.03, 0.03], [0.022, 0.032, 0.035]), (x, y, z) => [0.16, 0.12, 0.12, 0.75 * smoothstep(0.034, 0.006, Math.hypot(x - s * 0.07, (y - 0.03) * 0.7))]);
+      sc.paint(ellipsoid([s * 0.033, 0.005, 0.07], [0.027, 0.022, 0.03]), (x, y, z) => [0.03, 0.015, 0.02, 0.92 * smoothstep(0.03, 0.01, Math.hypot(x - s * 0.033, (y - 0.005) * 1.1))]);
+    }
+  }
   else if (A) {
     // the real lips, parted by a cut along the mouth line, the dark behind
     const tz = A.info.teethZ;
@@ -717,6 +756,7 @@ function sculptHead(spec) {
       sc.add({ d: (x, y, z) => Math.max(lump.d(x, y, z), G(x, y, z) - 0.0035), bound: lump.bound }, S({ bone: H, k: 0.003 }));
     }
   }
+  if (A && id !== 'dealer') sculptRuin(sc, spec, A, my);
   // marks: scars, stubble, freckles, wrinkles, bruises, sweat, the bandage
   if (f.scar) {
     const pts = [[0.022, 0.03, 0.085], [0.04, 0.0, 0.08], [0.052, -0.03, 0.066], [0.05, -0.06, 0.06]].map((p) => onFace(p, -0.0004));
@@ -794,14 +834,32 @@ function sculptHead(spec) {
     const face = A ? (x, y, z) => A.head(x, y, z) - 0.0045 : (x, y, z) => ellipsoid([0, -0.012, 0.04], [0.071, 0.1, 0.071]).d(x, y, z) - 0.004;
     // on the real head the cast lies solid on the face (no thin gap behind
     // it for the low-poly rebuild to tear through)
+    // (on the real head the piece broken out of it shows the face beneath)
+    const hole = A ? masqueHole(my) : () => 1;
     const shell = A
-      ? { d: (x, y, z) => Math.max(face(x, y, z) - 0.0028, 0.035 - z, y - 0.07), bound: [0, -0.01, 0.07, 0.12] }
+      ? { d: (x, y, z) => Math.max(face(x, y, z) - 0.0028, 0.035 - z, y - 0.07, -hole(x, y)), bound: [0, -0.01, 0.07, 0.12] }
       : { d: (x, y, z) => Math.max(Math.abs(face(x, y, z)) - 0.0028, 0.035 - z, y - 0.07), bound: [0, -0.01, 0.07, 0.12] };
     const porc = (x, y, z) => {
       const crack = A
         ? 1 - 0.7 * smoothstep(0.022, 0.006, Math.abs(noise3(x * 45, y * 45, z * 45, 77) - 0.5)) * smoothstep(0.005, 0.03, x) * smoothstep(-0.03, 0.0, y)
         : Math.abs(noise3(x * 120, y * 120, z * 120, 77) - 0.5) < 0.012 && x > 0 && y > -0.02 ? 0.25 : 1;
-      return mulc([0.9, 0.87, 0.82], crack * (0.95 + noise3(x * 50, y * 50, z * 50, 2) * 0.08));
+      // hairline cracks running out from the break, and the grime in them
+      let rad = 1;
+      if (A) {
+        const hd = hole(x, y);
+        if (hd < 0.045) {
+          const a = Math.atan2(y - (my + 0.022), x + 0.034);
+          for (const [a0, len] of [[0.35, 0.05], [1.45, 0.035], [2.5, 0.042], [-1.2, 0.03], [3.9, 0.025]]) {
+            const w = a0 + noise3(x * 90, y * 90, 0, 31 + a0 * 10) * 0.5 - 0.25;
+            const da = Math.abs(Math.atan2(Math.sin(a - w), Math.cos(a - w)));
+            const r = Math.hypot(x + 0.034, y - my - 0.022);
+            if (hd < len && r * Math.sin(Math.min(da, 1.5)) < 0.0007 * (1 - hd / len) + 0.0002) rad = 0.3;
+          }
+          // the broken edge itself: chipped, grey, dirty
+          if (hd < 0.0025) rad = Math.min(rad, 0.55 + hd * 120);
+        }
+      }
+      return mulc([0.9, 0.87, 0.82], crack * rad * (0.95 + noise3(x * 50, y * 50, z * 50, 2) * 0.08));
     };
     sc.add(shell, { col: porc, mat: M_PORCELAIN, bone: H, k: 0.002 });
     for (const s of [1, -1]) sc.sub(ellipsoid([s * 0.031, 0.006, 0.09], [0.015, 0.0075, 0.03], rotXYZ(0, 0, s * 0.18)), { bone: H, k: 0.002, col: [0.02, 0.015, 0.015], mat: M_INSIDE });
@@ -967,6 +1025,206 @@ function sculptHouseRot(sc, spec, A, my) {
   sc.sub({ d: (x, y, z) => Math.max(Math.abs(y - ys(x, z)) - 0.0011, -(G(x, y, z) + 0.0016)), bound: [0, by - 0.085, 0, 0.11] }, { col: [0.25, 0.04, 0.05], mat: M_SKIN_WET, bone: NK, k: 0.0006 });
 }
 
+// THE RUIN of the players: what the nights have done to each of them, cut,
+// sewn, rotted and burnt into the real face (on top of the traits above).
+// Every mark is laid on the head's own surface; below the mouth line it
+// rides the jaw, below the chin the neck.
+function sculptRuin(sc, spec, A, my) {
+  const G = A.head, id = spec.id, H = B.head, JW = B.jaw, NK = B.neck;
+  const on = (p, off = 0) => { const z = surfaceZ(G, p[0], p[1], 0.16, -0.03); return z === null ? [p[0], p[1], p[2] ?? 0.06] : [p[0], p[1], z + off]; };
+  const yb = (x) => my + smoothstep(0.022, 0.07, Math.abs(x)) * (-0.004 - my);
+  const boneAt = (p) => (p[1] < my - 0.068 - Math.max(0, p[2]) * 0.6 ? NK : p[1] < yb(p[0]) ? JW : H);
+  const rag = (k, seed) => (x, y, z) => noise3(x * k, y * k, z * k, seed) - 0.5;
+  const skinC = spec.skin;
+  // a badly healed scar: a shiny trench, livid purple-pink, the edges
+  // puckered up into ropy welts, the old stitch holes in pairs either side
+  const scar = (pts, w = 0.0016, holes = 0) => {
+    const P = pts.map((q) => on(q, -0.0003)), bone = boneAt(P[0]);
+    sc.sub(chain(P, P.map((_, i) => w * (i === 0 || i === P.length - 1 ? 0.6 : 1))), { col: [0.6, 0.32, 0.36], mat: M_SKIN_WET, bone, k: 0.0015 });
+    for (const side of [1, -1]) {
+      const E = P.map((q, i) => { const n = v3.norm(v3.sub(P[Math.min(i + 1, P.length - 1)], P[Math.max(i - 1, 0)])); return on(v3.add(q, v3.mul([-n[1] * side, n[0] * side, 0], w * 1.5)), 0.0003); });
+      sc.add(displace(chain(E, E.map(() => w * 0.6)), rag(900, 59 + side), w * 0.25), { col: [0.76, 0.52, 0.5], mat: M_SKIN_WET, bone, k: 0.0008 });
+    }
+    sc.paint(chain(P, P.map(() => w * 3.4)), [0.62, 0.36, 0.38, 0.6]);
+    for (let i = 0; i < holes; i++) {
+      const t = (i + 0.5) / holes * (P.length - 1), j = Math.min(P.length - 2, Math.floor(t)), u = t - j;
+      const c = v3.lerp(P[j], P[j + 1], u), n = v3.norm(v3.sub(P[j + 1], P[j]));
+      for (const side of [1, -1]) sc.paint(ellipsoid(on(v3.add(c, v3.mul([-n[1] * side, n[0] * side, 0], w * 3.4))), [0.0009, 0.0009, 0.0012]), [0.62, 0.4, 0.38, 0.8]);
+    }
+  };
+  // a fresh gash: a ragged groove of raw meat, swollen lips either side
+  const gash = (pts, w = 0.0022) => {
+    const P = pts.map((q) => on(q, 0.0004)), bone = boneAt(P[0]);
+    sc.sub(displace(chain(P, P.map((_, i) => w * (i === 0 || i === P.length - 1 ? 0.5 : 1))), rag(600, 61), 0.0008), { col: [0.26, 0.02, 0.025], mat: M_SKIN_WET, bone, k: 0.001 });
+    for (const side of [1, -1]) {
+      const E = P.map((q, i) => { const n = v3.norm(v3.sub(P[Math.min(i + 1, P.length - 1)], P[Math.max(i - 1, 0)])); return on(v3.add(q, v3.mul([-n[1] * side, n[0] * side, 0], w * 1.6)), 0.0003); });
+      sc.add(chain(E, E.map(() => w * 0.6)), { col: [0.58, 0.22, 0.2], mat: M_SKIN_WET, bone, k: 0.001 });
+    }
+    sc.paint(chain(P, P.map(() => w * 3.5)), [0.48, 0.14, 0.12, 0.65]);
+    return P;
+  };
+  // black thread across a line, tight, the skin bruised round each hole
+  const stitches = (P, n, span = 0.005) => {
+    const bone = boneAt(P[0]);
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n * (P.length - 1), j = Math.min(P.length - 2, Math.floor(t)), u = t - j;
+      const c = v3.lerp(P[j], P[j + 1], u), d = v3.norm(v3.sub(P[j + 1], P[j]));
+      const perp = [-d[1], d[0], 0];
+      const twist = (noise3(i * 3.1, P[0][0] * 90, 0, 63) - 0.5) * 0.4;
+      const a = on(v3.add(c, v3.add(v3.mul(perp, span), v3.mul(d, twist * span))), 0.0004), b = on(v3.add(c, v3.add(v3.mul(perp, -span), v3.mul(d, -twist * span))), 0.0004);
+      sc.add(chain([a, on(c, 0.0011), b], [0.00085, 0.0009, 0.00085]), { col: [0.03, 0.02, 0.02], mat: M_HAIR, bone, k: 0.0004 });
+      for (const e of [a, b]) sc.paint(ellipsoid(e, [0.0013, 0.0013, 0.0013]), [0.42, 0.1, 0.08, 0.75]);
+    }
+  };
+  // an open sore: a wet crater, a crust of yellow round it, an angry halo
+  const sore = (p, r) => {
+    const q = on(p), bone = boneAt(q);
+    sc.sub(displace(ellipsoid(q, [r, r, r * 0.6]), rag(900, 65), r * 0.3), { col: [0.32, 0.04, 0.035], mat: M_SKIN_WET, bone, k: 0.0007 });
+    sc.add(displace(torus(q, r * 1.05, r * 0.38, mmul3(rotXYZ(Math.PI / 2, 0, 0), frameAlong(v3.norm(v3.sub(q, [0, 0, -0.02])), [0, 1, 0]))), rag(1200, 67), r * 0.3), { col: [0.6, 0.48, 0.2], mat: M_SKIN, bone, k: 0.0005 });
+    sc.paint(ellipsoid(q, [r * 2.6, r * 2.6, r * 2.6]), [0.5, 0.18, 0.14, 0.55]);
+  };
+  // a pustule: a raised red dome with a yellow-white head
+  const pustule = (p, r) => {
+    const q = on(p), bone = boneAt(q);
+    sc.add(ellipsoid(on(p, -r * 0.2), [r, r, r * 0.8]), { col: (x, y, z) => mixc([0.62, 0.2, 0.17], [0.86, 0.8, 0.5], smoothstep(r * 0.6, r * 0.15, Math.hypot(x - q[0], y - q[1]))), mat: M_SKIN_WET, bone, k: r * 0.5 });
+    sc.paint(ellipsoid(q, [r * 2.3, r * 2.3, r * 2.3]), [0.6, 0.22, 0.18, 0.45]);
+  };
+  // a mole with coarse hairs out of it; a wart, crusted and lumpy
+  const mole = (p, r, hairs = 4) => {
+    const q = on(p), bone = boneAt(q), n = v3.norm(v3.sub(q, [0, my * 0.5, -0.02]));
+    sc.add(displace(ellipsoid(on(p, -r * 0.25), [r, r * 0.9, r * 0.8]), rag(1400, 69), r * 0.22), { col: [0.22, 0.13, 0.09], mat: M_SKIN, bone, k: r * 0.4 });
+    for (let i = 0; i < hairs; i++) {
+      const a = i * 2.4 + 0.3, base = v3.add(q, [Math.cos(a) * r * 0.4, Math.sin(a) * r * 0.4, r * 0.4]);
+      const tip = v3.add(base, v3.add(v3.mul(n, 0.006), [Math.cos(a) * 0.0035, Math.sin(a) * 0.0035 - 0.002, 0]));
+      sc.add(limb(base, tip, 0.00035, 0.0002), { col: [0.12, 0.1, 0.09], mat: M_HAIR, bone, k: 0.0002 });
+    }
+  };
+  const wart = (p, r) => {
+    const q = on(p, -r * 0.3), bone = boneAt(q);
+    sc.add(displace(ellipsoid(q, [r, r, r * 0.9]), rag(2200, 71), r * 0.45), { col: (x, y, z) => mulc([0.5, 0.42, 0.34], 0.75 + noise3(x * 3000, y * 3000, z * 3000, 73) * 0.4), mat: M_SKIN, bone, k: r * 0.5 });
+  };
+  // a cigarette burn: a round crater, shiny pink at the bottom, dark at the rim
+  const burn = (p, r) => {
+    const q = on(p), bone = boneAt(q);
+    sc.sub(ellipsoid(q, [r, r, r * 0.45]), { col: [0.62, 0.32, 0.3], mat: M_SKIN_WET, bone, k: 0.0005 });
+    sc.paint(torus(q, r * 1.1, r * 0.4, mmul3(rotXYZ(Math.PI / 2, 0, 0), frameAlong(v3.norm(v3.sub(q, [0, 0, -0.02])), [0, 1, 0]))), [0.18, 0.08, 0.06, 0.85]);
+  };
+  // pocks: old acne and pox scars, small pits
+  const pocks = (cx, cy, rx, ry, n, seed) => {
+    for (let i = 0; i < n; i++) {
+      const u = noise3(i * 7.1, seed, 1, 75) * 2 - 1, v = noise3(i * 5.3, seed, 2, 77) * 2 - 1, r = 0.0008 + noise3(i, seed, 3, 79) * 0.0011;
+      const q = on([cx + u * rx, cy + v * ry]);
+      sc.sub(ellipsoid(q, [r, r, r * 0.6]), { col: mulc(skinC, 0.78), mat: M_SKIN, bone: boneAt(q), k: 0.0004 });
+    }
+  };
+  // dried blood run down from a point
+  const run = (pts, w, a = 0.85) => sc.paint(chain(pts.map((q) => on(q)), pts.map((_, i) => w * (1 - i / pts.length * 0.6))), [0.3, 0.03, 0.03, a], { mat: [0.3, 0, 0.6] });
+
+  if (id === 'widow') {
+    // a razor's line across the throat, long healed; cold sores crusting at
+    // the corner of the mouth; the cheeks pitted; a weeping stye
+    scar([[0.042, my - 0.09], [0.015, my - 0.098], [-0.012, my - 0.096], [-0.04, my - 0.086]], 0.0014, 6);
+    for (const [dx, dy, r] of [[0.024, 0.0, 0.0017], [0.028, -0.004, 0.0013], [0.021, -0.006, 0.0012], [0.026, 0.005, 0.001]]) sore([dx, my + dy], r);
+    pocks(0.045, -0.02, 0.014, 0.016, 14, 1); pocks(-0.045, -0.02, 0.014, 0.016, 12, 2);
+    pustule([-0.022, -0.004], 0.0017);
+    mole([-0.03, my + 0.02], 0.0018, 2);
+  } else if (id === 'butcher') {
+    // a gash over the brow, sewn shut with butcher's twine; a harelip scar;
+    // boils in the fat of his neck; pocked, burst-veined cheeks
+    const P = gash([[-0.052, 0.05], [-0.04, 0.043], [-0.026, 0.04], [-0.014, 0.044]], 0.0024);
+    stitches(P, 6, 0.0058);
+    run([[-0.04, 0.04], [-0.042, 0.032], [-0.043, 0.024]], 0.0012, 0.7);
+    scar([[0.008, my + 0.024], [0.0095, my + 0.012], [0.011, my - 0.002], [0.012, my - 0.012]], 0.0015, 3);
+    for (const [x, y, r] of [[0.04, my - 0.085, 0.0034], [0.052, my - 0.072, 0.0026], [-0.046, my - 0.08, 0.003]]) pustule([x, y], r);
+    pocks(0.046, -0.022, 0.016, 0.018, 18, 3); pocks(-0.05, -0.02, 0.014, 0.018, 16, 4);
+    sore([-0.03, my - 0.03], 0.0022);
+  } else if (id === 'gent') {
+    // the drinker's nose gone to lumps (rhinophyma), a cyst on the brow, a
+    // weeping sore under the moustache, warts at the eye
+    let tip = [0, -0.02, -1];
+    for (let y = -0.005; y > -0.05; y -= 0.001) { const z = surfaceZ(G, 0, y, 0.16, -0.03); if (z !== null && z > tip[2]) tip = [0, y, z]; }
+    const bulb = (x, y, z) => mixc([0.62, 0.26, 0.26], [0.5, 0.18, 0.28], noise3(x * 900, y * 900, z * 900, 81));
+    for (const [dx, dy, dz, r] of [[0, -0.002, -0.004, 0.0085], [0.0075, -0.006, -0.008, 0.0062], [-0.007, -0.005, -0.008, 0.0058], [0.003, 0.006, -0.005, 0.005]]) {
+      sc.add(displace(ellipsoid([tip[0] + dx, tip[1] + dy, tip[2] + dz], [r, r * 0.9, r * 0.85]), rag(700, 83), r * 0.25), { col: bulb, mat: M_SKIN_WET, bone: H, k: 0.0025 });
+    }
+    sc.paint(ellipsoid(tip, [0.02, 0.02, 0.02]), [0.6, 0.22, 0.24, 0.5]);
+    sc.add(ellipsoid(on([0.026, 0.062], -0.002), [0.0055, 0.005, 0.0045]), { col: [0.78, 0.68, 0.5], mat: M_SKIN_WET, bone: H, k: 0.003 });
+    sore([-0.02, my + 0.004], 0.0016);
+    wart([0.052, 0.012], 0.0018); wart([0.056, 0.004], 0.0013);
+    mole([-0.05, -0.03], 0.002, 3);
+    pocks(0.045, -0.024, 0.014, 0.014, 10, 5);
+  } else if (id === 'drifter') {
+    // an old knife scar from the temple down across the cheek into the lip,
+    // the stitch holes still showing; a fresh cut at the hairline, sewn
+    // badly; scabs and a cold sore; the cheeks pitted
+    scar([[0.058, 0.03], [0.054, 0.006], [0.045, -0.02], [0.032, -0.042], [0.018, my + 0.004]], 0.0019, 8);
+    const P = gash([[-0.034, 0.072], [-0.02, 0.068], [-0.006, 0.07]], 0.002);
+    stitches(P, 4, 0.0052);
+    run([[-0.024, 0.066], [-0.026, 0.05], [-0.027, 0.038]], 0.0011, 0.65);
+    for (const [x, y] of [[-0.05, -0.012], [-0.044, 0.04], [0.02, my - 0.03]]) sc.paint(displace(ellipsoid(on([x, y]), [0.003, 0.0022, 0.003]), rag(1100, 85), 0.0012), [0.25, 0.06, 0.04, 0.9]);
+    sore([-0.022, my - 0.002], 0.0017);
+    pocks(-0.045, -0.024, 0.015, 0.016, 16, 6);
+  } else if (id === 'debtor') {
+    // the beating: the black eye swollen half shut, blood dried under the
+    // nose and down over the lip, cigarette burns on the cheek, a split
+    // chin sewn up, scratches down the neck
+    sc.add(ellipsoid(on([-0.036, -0.016], -0.004), [0.017, 0.008, 0.008]), { col: (x, y, z) => mixc([0.36, 0.2, 0.34], [0.3, 0.32, 0.2], smoothstep(0.004, 0.014, Math.hypot(x + 0.036, y + 0.016))), mat: M_SKIN_WET, bone: H, k: 0.006 });
+    sc.paint(ellipsoid(on([-0.032, 0.012]), [0.018, 0.008, 0.015]), [0.28, 0.12, 0.26, 0.7]);
+    for (const s of [1, -1]) run([[s * 0.006, -0.036], [s * 0.0065, -0.044], [s * 0.007, my + 0.008], [s * 0.0075, my + 0.002]], 0.0022, 0.85);
+    for (const [x, y] of [[0.046, -0.018], [0.052, -0.03], [0.04, -0.036]]) burn([x, y], 0.0022);
+    const P = gash([[-0.012, my - 0.038], [0.0, my - 0.041], [0.012, my - 0.038]], 0.0018);
+    stitches(P, 4, 0.0045);
+    for (let i = 0; i < 3; i++) sc.paint(chain([on([0.03 + i * 0.006, my - 0.07]), on([0.034 + i * 0.006, my - 0.1])], [0.0008, 0.0006]), [0.5, 0.08, 0.07, 0.85]);
+  } else if (id === 'saint') {
+    // a great hairy mole on the chin, warts beside the nose, a weeping sore
+    // at the corner of the blind eye, the lips cracked and crusted
+    mole([0.016, my - 0.03], 0.0032, 6);
+    wart([-0.016, -0.026], 0.002); wart([0.019, -0.012], 0.0015); wart([-0.044, 0.02], 0.0016);
+    sore([0.048, 0.0], 0.0018);
+    run([[0.046, -0.004], [0.047, -0.016], [0.046, -0.026]], 0.0009, 0.45);
+    for (const s of [1, -1]) sore([s * 0.02, my], 0.0012);
+  } else if (id === 'kid') {
+    // a face full of acne, a cut through the eyebrow sewn with four
+    // stitches, a scab on the lip
+    const spots = [[0.02, 0.055], [-0.03, 0.06], [0.038, 0.045], [-0.012, 0.07], [0.046, -0.02], [0.04, -0.034], [0.052, -0.006], [-0.044, -0.024], [-0.05, -0.008], [-0.038, -0.036], [0.012, my - 0.03], [-0.016, my - 0.035], [0.028, my - 0.022], [0.006, 0.04]];
+    spots.forEach(([x, y], i) => (i % 3 === 2 ? sore([x, y], 0.0011) : pustule([x, y], 0.0012 + (i % 4) * 0.0003)));
+    pocks(0.045, -0.02, 0.012, 0.016, 10, 7); pocks(-0.045, -0.02, 0.012, 0.016, 10, 8);
+    const P = gash([[0.026, 0.036], [0.034, 0.03], [0.042, 0.024]], 0.0017);
+    stitches(P, 4, 0.0044);
+    sc.paint(displace(ellipsoid(on([-0.008, my - 0.006]), [0.0035, 0.0022, 0.003]), rag(1300, 87), 0.001), [0.3, 0.07, 0.05, 0.95]);
+  } else if (id === 'masque') {
+    // under the mask: burn scars spilling out from its edges, down the jaw,
+    // the neck and over the ears (the mask's own break is cut after it)
+    const scarC = (x, y, z) => { const k = noise3(x * 500, y * 500, z * 500, 89), k2 = noise3(x * 1500, y * 1500, z * 1500, 91); return mixc(mixc([0.78, 0.58, 0.54], [0.55, 0.22, 0.2], smoothstep(0.45, 0.7, k)), [0.9, 0.8, 0.74], smoothstep(0.6, 0.8, k2) * 0.5); };
+    const zone = (x, y, z) => { const n = noise3(x * 60, y * 60, z * 60, 93); return y < my - 0.02 + n * 0.03 && y > my - 0.14 && z > -0.02 + n * 0.04 && Math.abs(x) > 0.01 + n * 0.02; };
+    const lumps = (x, y, z) => (noise3(x * 700, y * 700, z * 700, 95) - 0.5) * 2;
+    sc.add({ d: (x, y, z) => (zone(x, y, z) ? G(x, y, z) - 0.0006 - Math.max(0, lumps(x, y, z)) * 0.0011 : 1), bound: [0, my - 0.07, 0.02, 0.12] }, { col: scarC, mat: M_SKIN_WET, bone: NK, k: 0.0006 });
+    // under the broken piece: the whole cheek burnt to a shine, ridged and
+    // tight, the corner of the mouth pulled open by the scar onto two teeth
+    const hole = masqueHole(my);
+    for (const [bone, up] of [[H, 1], [JW, -1]]) {
+      sc.add({ d: (x, y, z) => (z > 0.03 && hole(x, y) < 0.003 && (y - yb(x) - 0.001) * up > 0 ? G(x, y, z) - 0.0005 - Math.max(0, lumps(x, y, z)) * 0.0014 : 1), bound: [-0.034, my + 0.022, 0.06, 0.035] }, { col: scarC, mat: M_SKIN_WET, bone, k: 0.0006 });
+    }
+    const lip = on([-0.024, my]);
+    sc.sub(ellipsoid(lip, [0.007, 0.003, 0.006], rotXYZ(0, 0, -0.35)), { col: [0.32, 0.08, 0.07], mat: M_SKIN_WET, bone: H, k: 0.001 });
+    const ex = A.info.earX || 0.095;
+    for (const s of [1, -1]) sc.add({ d: (x, y, z) => (s * x > ex - 0.02 && y > -0.03 && y < 0.04 && z > -0.04 && z < 0.03 ? G(x, y, z) - 0.0005 - Math.max(0, lumps(x, y, z)) * 0.0012 : 1), bound: [s * ex, 0.0, 0.0, 0.05] }, { col: scarC, mat: M_SKIN_WET, bone: H, k: 0.0006 });
+  }
+}
+
+// The Masque's porcelain is broken: a jagged piece gone from the cheek down
+// to the corner of the mouth, the burnt face under it showing. Signed
+// distance (2D, in the face's x-y) to the hole's edge, < 0 inside.
+function masqueHole(my) {
+  const cx = -0.034, cy = my + 0.022;
+  return (x, y) => {
+    const dx = x - cx, dy = (y - cy) * 1.08, a = Math.atan2(dy, dx);
+    // a broken edge: big chips and small teeth
+    const R = 0.02 + 0.0045 * Math.sin(a * 3 + 1.3) + 0.0028 * Math.sin(a * 7 + 0.4) + 0.0014 * Math.sin(a * 17 + 2.2) - 0.003 * Math.max(0, Math.sin(a - 0.6)) ** 6;
+    return Math.hypot(dx, dy) - R;
+  };
+}
+
 // hair: a sculpted mass over the scalp, with strand grooves along its flow
 function sculptHair(sc, spec, lf, A = null) {
   const L = spec.look, st = L.hair && L.hair.style;
@@ -986,16 +1244,25 @@ function sculptHair(sc, spec, lf, A = null) {
   const thick = st === 'short' ? 0.006 : st === 'slick' ? 0.0055 : st === 'messy' ? 0.011 : 0.009;
   // hairline: above the forehead, round the temples, down behind the ears
   const front = st === 'slick' ? 0.07 : 0.076;
+  const rec = (A && L.hair.recede) || 0;
   const line = A
     // the real head: a hairline over the brow, up round the temples and over
     // the ears, down behind them to the nape (or to the shoulders)
     ? (x, y, z) => {
       const ax = Math.abs(x);
-      const brow = z - front + Math.max(0, 0.03 - y) * 0.4 - ax * 0.25;
+      // a man's receding line (THE HOUSE's): the front pushed back off the
+      // forehead, the corners over the temples eaten much further back (an
+      // M), the forelock left as a blunt peak between them
+      const fr = rec ? front - rec * (0.002 + 0.03 * smoothstep(0.008, 0.028, ax) * (1 - smoothstep(0.058, 0.076, ax))) : front;
+      const brow = z - fr + Math.max(0, 0.03 - y) * 0.4 - ax * 0.25;
       const ear = smoothstep(-0.045, 0.005, z) * smoothstep(0.045, 0.065, ax);   // over the ear: lift the line
       const low = (st === 'long' ? -0.16 : -0.05) + ear * (st === 'long' ? 0.0 : 0.075) + smoothstep(-0.02, 0.04, z) * (st === 'long' ? 0.0 : 0.03);
       // below the temples the hair keeps behind the cheekbones
-      const side = z - 0.022 - smoothstep(-0.01, 0.045, y) * 0.12;
+      const side = rec
+        // cropped close at the sides, nothing in front of the ears but a
+        // short, thin sideburn
+        ? z + 0.004 - smoothstep(0.012, 0.06, y) * 0.12 - smoothstep(0.03, 0.0, Math.abs(z - 0.0)) * smoothstep(-0.05, -0.02, y) * 0.012
+        : z - 0.022 - smoothstep(-0.01, 0.045, y) * 0.12;
       return Math.max(brow, low - y, side);
     }
     : (x, y, z) => Math.max(z - front + Math.max(0, 0.03 - y) * 0.4 - Math.abs(x) * 0.25, (st === 'long' ? -0.16 : -0.045) - y + (z < -0.02 ? -0.03 : 0) + (Math.abs(x) > 0.05 && z > 0.0 ? 0.035 : 0));
@@ -1256,9 +1523,14 @@ function sculptEye(spec, side) {
     }
     // sclera: yellowed, bloodshot toward the edges
     const vein = Math.abs(noise3(x * 600, y * 600, z * 600, 9) - 0.5) < 0.04 && z < 0.009 ? 1 : 0;
-    const base = spec.id === 'dealer' ? [0.74, 0.62, 0.36] : spec.face.age > 0.8 ? [0.8, 0.74, 0.62] : [0.86, 0.82, 0.76];
-    const dv = spec.id === 'dealer' ? (Math.abs(noise3(x * 420, y * 420, z * 420, 13) - 0.5) < 0.07 ? 1 : 0) : 0;
-    return mixc(base, [0.65, 0.12, 0.1], Math.min(1, vein * 0.7 + dv * 0.8 + smoothstep(0.006, 0.0115, rr) * (spec.id === 'dealer' ? 0.45 : 0.15)));
+    const base = spec.id === 'dealer' ? [0.74, 0.62, 0.36] : spec.face.age > 0.8 ? [0.78, 0.7, 0.52] : spec.id === 'kid' ? [0.86, 0.82, 0.74] : [0.82, 0.76, 0.62];
+    // the house's are shot through; the players' red-veined and yellowed
+    // (the debtor's beaten eye filled with blood, the drifter's raw)
+    const shot = spec.id === 'dealer' ? 0.07 : spec.id === 'drifter' || spec.id === 'butcher' ? 0.05 : 0.035;
+    const dv = Math.abs(noise3(x * 420, y * 420, z * 420, 13) - 0.5) < shot ? 1 : 0;
+    const bleed = spec.id === 'debtor' && side < 0 ? smoothstep(0.004, 0.0075, Math.hypot(x + 0.004, y - 0.002)) * (noise3(x * 300, y * 300, z * 300, 19) > 0.35 ? 1 : 0.6) : 0;
+    const rim = smoothstep(0.006, 0.0115, rr) * (spec.id === 'dealer' ? 0.45 : 0.28);
+    return mixc(base, [0.6, 0.08, 0.07], Math.min(1, vein * 0.7 + dv * 0.75 + rim + bleed * 0.9));
   };
   sc.add(ellipsoid([0, 0, 0], [r, r, r]), { col, mat: M_EYE, bone: side > 0 ? B.eyeL : B.eyeR, k: 0 });
   sc.add(ellipsoid([0, 0, r * 0.55], [r * 0.52, r * 0.52, r * 0.5]), { col, mat: M_EYE, bone: side > 0 ? B.eyeL : B.eyeR, k: 0.002 });
@@ -1286,6 +1558,20 @@ function sculptLid(spec, r, upper, side) {
   return sc;
 }
 // a row of teeth along an arch; style per character
+// what is left of each player's teeth: gone (u/l, by index across the arch,
+// 0-11, the front pair 5 and 6), or only these kept (keepU/keepL), broken
+// to stumps (bu/bl), how many rotten (rot, 0-1), how crooked, and the
+// socket that is still bleeding
+const RUIN_TEETH = {
+  widow: { u: [2, 9], l: [10], rot: 0.35, lip: 1 },
+  butcher: { u: [3, 4, 8], l: [6, 7], bu: [5], rot: 0.5, crooked: 1.6 },
+  gent: { u: [9], l: [2, 8], rot: 0.45 },
+  drifter: { u: [2, 5, 7, 8, 10], l: [1, 4, 9], bu: [6], bl: [5], rot: 0.6, crooked: 1.8 },
+  debtor: { u: [5], l: [4, 8], bu: [6], rot: 0.4, fresh: 5, crooked: 1.3 },
+  saint: { keepU: [1, 4, 8], keepL: [3, 6, 10], rot: 0.8, crooked: 2.2 },
+  kid: { u: [2], bu: [6], rot: 0.15 },
+  masque: { u: [4, 7], l: [6], rot: 0.5 },
+};
 function sculptTeeth(spec, upper, my) {
   const sc = new Sculpt({ wSigma: 0.01, cSigma: 0.0005 });
   const id = spec.id;
@@ -1296,7 +1582,7 @@ function sculptTeeth(spec, upper, my) {
   const A = ANAT[id];
   const front = A ? A.info.teethZ - 0.003 : 0.087;
   const bone = upper ? B.head : B.jaw;
-  const toothCol = id === 'dealer' ? [0.82, 0.72, 0.45] : id === 'butcher' ? [0.7, 0.62, 0.45] : id === 'debtor' || id === 'drifter' ? [0.75, 0.68, 0.5] : [0.88, 0.84, 0.74];
+  const toothCol = id === 'dealer' ? [0.82, 0.72, 0.45] : id === 'butcher' ? [0.66, 0.56, 0.38] : id === 'debtor' || id === 'drifter' ? [0.7, 0.6, 0.4] : id === 'saint' ? [0.62, 0.5, 0.3] : id === 'kid' ? [0.84, 0.78, 0.62] : [0.8, 0.72, 0.54];
   for (let i = 0; i < n; i++) {
     const u = (i + 0.5) / n * 2 - 1;
     const x = u * W;
@@ -1307,13 +1593,25 @@ function sculptTeeth(spec, upper, my) {
     const len = (id === 'dealer' ? 0.0092 : grin ? 0.0075 : 0.0052) * (0.75 + noise3(i * 3.3, upper ? 1 : 2, 0, 5) * 0.5) * (1 - Math.abs(u) * 0.25);
     const w = (2 * W / n) * 0.45;
     let c = mulc(toothCol, 0.85 + noise3(i, upper ? 7 : 9, 0, 3) * 0.25);
-    const missing = (id === 'drifter' && upper && i === 7) || (id === 'debtor' && !upper && i === 4) || (grin && (i === 5 || i === 17) && upper);
-    if (missing) continue;
+    const R = RUIN_TEETH[id] || {};
+    const gone = upper ? R.u : R.l;
+    const keep = upper ? R.keepU : R.keepL;
+    const missing = (gone && gone.includes(i)) || (keep && !keep.includes(i)) || (grin && (i === 5 || i === 17) && upper);
+    if (missing) {
+      // the empty socket: a dark pit in the gum, raw where it is fresh
+      const gy = upper ? (grin ? yTop + 0.0005 : my + 0.0062) : (grin ? yBot - 0.0005 : my - 0.0062);
+      sc.add(ellipsoid([x, gy, arcZ - 0.001], [w * 0.9, 0.0022, 0.0022]), { col: R.fresh === i && upper ? [0.42, 0.02, 0.02] : [0.16, 0.03, 0.03], mat: M_INSIDE, bone, k: 0.0006 });
+      continue;
+    }
     if (id === 'dealer' && upper && i === 13) c = [0.85, 0.65, 0.2];  // the gold tooth
     if (id === 'gent' && upper && i === 3) c = [0.82, 0.62, 0.22];
-    if ((id === 'butcher' || id === 'debtor') && i % 4 === 1) c = mulc(c, 0.55);
-    const tilt = (noise3(i * 1.7, upper ? 3 : 4, 1, 8) - 0.5) * 0.4;
-    const tip = upper ? yy - len : yy + len;
+    // rotten: brown to black, worst at the root
+    const rotten = (R.rot || 0) > 0 && noise3(i * 2.3, upper ? 11 : 13, 0, 15) < R.rot;
+    if (rotten) c = mulc(mixc(c, [0.3, 0.2, 0.1], 0.6), 0.55 + noise3(i, 3, upper ? 5 : 6, 17) * 0.3);
+    if (R.lip && upper && i >= 4 && i <= 7) c = mixc(c, [0.55, 0.08, 0.1], 0.35);   // the widow's lipstick on her teeth
+    const broken = (upper ? R.bu : R.bl) || [];
+    const tilt = (noise3(i * 1.7, upper ? 3 : 4, 1, 8) - 0.5) * 0.4 * (R.crooked || 1);
+    const tip = upper ? yy - len * (broken.includes(i) ? 0.45 : 1) : yy + len * (broken.includes(i) ? 0.45 : 1);
     // (the house's: filed to needles, crowded, crooked)
     sc.add(limb([x, yy, arcZ], [x + tilt * (id === 'dealer' ? 0.006 : 0.003), tip, arcZ + 0.0008], w * (id === 'dealer' ? 1.1 : 1), w * (id === 'dealer' ? 0.22 : grin ? 0.55 : 0.8)), { col: c, mat: M_TEETH, bone, k: 0.0006 });
   }

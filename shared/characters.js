@@ -114,7 +114,7 @@ export function getCharacter(id) {
 
 // THE HOUSE: the dealer's look (client-side art only)
 export const DEALER_LOOK = {
-  build: 'dealer', skin: '#9c8e76', hair: { style: 'slick', color: '#1a1410' },
+  build: 'dealer', skin: '#9c8e76', hair: { style: 'slick', color: '#1a1410', recede: 1 },
   coat: { style: 'suit', color: '#5a1214', trim: '#2a0a0a' }, shirt: '#857c70',
   tie: { type: 'bow', color: '#0a0a0a' }, face: {}, hat: null,
 };
