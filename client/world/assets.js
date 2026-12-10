@@ -72,6 +72,8 @@ export function parseLBM(u8) {
     // colour and material back to the sculptor's float ranges (sRGB colour)
     if (d.col) { const c = view(d.col, Uint8Array); m.col = new Float32Array(n * 3); for (let i = 0; i < n * 3; i++) m.col[i] = c[i] / 255; }
     else { m.col = new Float32Array(n * 3).fill(1); }
+    // (the environment's meshes name their material in `mat`: a string, not the attribute)
+    if (typeof d.mat === 'string') { m.matName = d.mat; d.mat = null; }
     if (d.mat) { const c = view(d.mat, Uint8Array); m.mat = new Float32Array(n * 3); for (let i = 0; i < n * 3; i++) m.mat[i] = c[i] / 255; }
     else { m.mat = new Float32Array(n * 3); for (let i = 0; i < n; i++) m.mat[i * 3] = 0.7; }
     m.index = d.indexType === 'u32' ? view(d.index, Uint32Array) : view(d.index, Uint16Array);

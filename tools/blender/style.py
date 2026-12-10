@@ -306,6 +306,10 @@ def bake_materials(cid, his, los):
         nt.links.new(pore.outputs['Result'], dk.inputs['Color2'])
         em_a = nt.nodes.new('ShaderNodeEmission')
         nt.links.new(dk.outputs['Color'], em_a.inputs['Color'])
+        # the old design's own colour, undetailed: the brightness reference
+        em_b = nt.nodes.new('ShaderNodeEmission')
+        nt.links.new(_attr(nt, 'albedo0').outputs['Color'], em_b.inputs['Color'])
+        em_b.name = 'P_base'
         em_s = nt.nodes.new('ShaderNodeEmission')
         nt.links.new(surf.outputs['Color'], em_s.inputs['Color'])
         m['outs'] = 1
@@ -350,6 +354,23 @@ def finish_maps(cid, imgs):
         ao = np.where(cov > 0, num / np.maximum(den, 1e-6), ao)
     a = lb.img_array(imgs['a'])
     m = lb.img_array(imgs['m'])
+    # keep the old design's tone: grime, blood, pores and wear add detail but
+    # must not darken the whole: restore each area's average brightness
+    # (a wide blur within islands) to the old colour's, keeping the detail
+    if 'b' in imgs:
+        s2l = lambda x: np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+        l2s = lambda x: np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(np.maximum(x, 0), 1 / 2.4) - 0.055)
+        al = s2l(a[:, :, :3])
+        braw = lb.img_array(imgs['b'])[:, :, :3]
+        bl_ = s2l(braw)
+        cov = 1.0 - ((braw[:, :, 0] > 0.99) & (braw[:, :, 1] < 0.01) & (braw[:, :, 2] > 0.99)).astype(np.float32)
+        lum = lambda x: x @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        R = max(4, a.shape[0] // 64)
+        ra = box(lum(al) * cov, R) / np.maximum(box(cov, R), 1e-6)
+        rb = box(lum(bl_) * cov, R) / np.maximum(box(cov, R), 1e-6)
+        gain = np.clip(rb / np.maximum(ra, 1e-4), 1.0, 2.2) ** 0.9
+        gain = np.where(cov > 0, gain, 1.0)
+        a[:, :, :3] = np.clip(l2s(al * gain[:, :, None]), 0, 1)
     k = 0.25  # the shader also applies AO to the indirect light
     a[:, :, :3] *= (1 - k + k * ao)[:, :, None]
     # the alpha channel is stored losslessly: fewer levels, far smaller file

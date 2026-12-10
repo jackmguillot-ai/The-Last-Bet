@@ -197,6 +197,8 @@ for name, a in parts.items():
     lb.set_verts(hi, hp2)
     lin = np.where(col2 <= 0.04045, col2 / 12.92, ((col2 + 0.055) / 1.055) ** 2.4)
     lb.set_attr(hi, 'albedo', np.concatenate([lin, np.ones((n, 1), np.float32)], 1))
+    lin0 = np.where(col <= 0.04045, col / 12.92, ((col + 0.055) / 1.055) ** 2.4)
+    lb.set_attr(hi, 'albedo0', np.concatenate([lin0, np.ones((n, 1), np.float32)], 1))
     lb.set_attr(hi, 'surf', np.concatenate([rough2[:, None], mat[:, 1:3], np.ones((n, 1), np.float32)], 1))
     for k, v in R.items():
         lb.set_attr(hi, 'r_' + k, v)
@@ -247,10 +249,12 @@ imgs = {
     'n': lb.new_image(CID + '_n', ATLAS, non_color=True),
     'm': lb.new_image(CID + '_m', ATLAS, alpha=True, non_color=True),
     'ao': lb.new_image(CID + '_ao', ATLAS, non_color=True),
+    'b': lb.new_image(CID + '_b', ATLAS),
 }
 # neutral fills (pixels no island covers)
 lb.img_set(imgs['n'], np.tile(np.array([0.5, 0.5, 1, 1], np.float32), (ATLAS, ATLAS, 1)))
 lb.img_set(imgs['a'], np.tile(np.array([0.2, 0.15, 0.13, 1], np.float32), (ATLAS, ATLAS, 1)))
+lb.img_set(imgs['b'], np.tile(np.array([1, 0, 1, 1], np.float32), (ATLAS, ATLAS, 1)))  # magenta: no island here
 lb.img_set(imgs['m'], np.tile(np.array([0.7, 0, 0, 1], np.float32), (ATLAS, ATLAS, 1)))
 lb.img_set(imgs['ao'], np.ones((ATLAS, ATLAS, 4), np.float32))
 for name in lo_objs:
@@ -266,6 +270,8 @@ for name in lo_objs:
     lb.bake('NORMAL', lo, hi, imgs['n'], extrusion=ext, max_ray=ray)
     style.set_pass(hi, 'surf')
     lb.bake('EMIT', lo, hi, imgs['m'], extrusion=ext, max_ray=ray)
+    style.set_pass(hi, 'base')
+    lb.bake('EMIT', lo, hi, imgs['b'], extrusion=ext, max_ray=ray)
 # ambient occlusion over the whole assembled figure (the game mesh), so the
 # collar shades the neck and the fingers each other
 for lo in lo_objs.values():

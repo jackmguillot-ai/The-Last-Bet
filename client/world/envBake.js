@@ -84,9 +84,9 @@ export async function applyEnvBake(bar) {
   const keep = (m) => m.transparent || !m.isMeshStandardMaterial;
   const buckets = new Map();
   for (const m of meshes) {
-    const src = byId[m.mat];
+    const src = byId[m.matName];
     if (!src || keep(src)) continue;
-    const key = m.mat + '|' + (m.cast ? 1 : 0) + (m.recv ? 1 : 0);
+    const key = m.matName + '|' + (m.cast ? 1 : 0) + (m.recv ? 1 : 0);
     if (!buckets.has(key)) buckets.set(key, { src, cast: m.cast, recv: m.recv, list: [] });
     buckets.get(key).list.push(m);
   }
