@@ -40,8 +40,12 @@ export function sculptMaterial({ skinned = true, transparent = false, opacity = 
 export function texturedMaterial(maps, { skinned = true, transparent = false, opacity = 1, side = THREE.FrontSide } = {}) {
   const m = new THREE.MeshStandardMaterial({ map: maps.a, normalMap: maps.n, normalScale: new THREE.Vector2(1, -1), vertexColors: true, roughness: 1, metalness: 0, transparent, opacity, side });
   m.userData.maps = maps;
+  // material map layout: 1 = RGBA (rough, sheen, subsurface, AO);
+  // 2 = RGB (rough, AO, subsurface), sheen from the vertex attribute
+  const m2 = maps.mfmt === 2;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.mMap = { value: maps.m };
+    if (m2) sh.fragmentShader = '#define MFMT2\n' + sh.fragmentShader;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aMat;\nattribute float aOver;\nvarying vec3 vMat;\nvarying float vOver;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = aMat; vOver = aOver;');
@@ -56,12 +60,19 @@ export function texturedMaterial(maps, { skinned = true, transparent = false, op
       #endif`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         if (!(dot(vNormal, vNormal) > 1e-12) || any(isnan(normal))) { normal = vec3(0.0, 0.0, 1.0); nonPerturbedNormal = normal; }`)
-      .replace('#include <roughnessmap_fragment>', `vec3 surf = mix(mTex.rgb, vMat, clamp(vOver, 0.0, 1.0));
+      .replace('#include <roughnessmap_fragment>', `
+        #ifdef MFMT2
+          vec3 surf = mix(vec3(mTex.r, vMat.y, mTex.b), vMat, clamp(vOver, 0.0, 1.0));
+          float mAO = mTex.g;
+        #else
+          vec3 surf = mix(mTex.rgb, vMat, clamp(vOver, 0.0, 1.0));
+          float mAO = mTex.a;
+        #endif
         float roughnessFactor = clamp(surf.x, 0.04, 1.0);`)
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = surf.x < 0.3 && surf.z < 0.05 && surf.y < 0.05 ? 0.35 : 0.0;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         {
-          float ao = mix(mTex.a, 1.0, clamp(vOver, 0.0, 1.0));
+          float ao = mix(mAO, 1.0, clamp(vOver, 0.0, 1.0));
           reflectedLight.indirectDiffuse *= ao;
           float fres = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
           reflectedLight.indirectDiffuse += surf.y * fres * 0.35 * diffuseColor.rgb * (reflectedLight.directDiffuse + 0.15);
@@ -69,7 +80,7 @@ export function texturedMaterial(maps, { skinned = true, transparent = false, op
           reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.06, 0.96, 0.92), surf.z * 0.6);
         }`);
   };
-  m.customProgramCacheKey = () => 'tex' + (skinned ? 1 : 0) + (transparent ? 't' : '');
+  m.customProgramCacheKey = () => 'tex' + (skinned ? 1 : 0) + (transparent ? 't' : '') + (m2 ? 'm2' : '');
   return m;
 }
 

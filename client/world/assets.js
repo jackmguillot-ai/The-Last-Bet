@@ -119,6 +119,7 @@ export function loadAsset(name) {
     if (meta.maps) {
       await Promise.all(Object.entries(meta.maps).map(async ([k, file]) => { maps[k] = await texture(file, k === 'a' || k === 'lm'); }));
     }
+    if (meta.mfmt) Object.defineProperty(maps, 'mfmt', { value: meta.mfmt, enumerable: false });
     return { meta, meshes, maps };
   })();
   cache.set(name, p);
