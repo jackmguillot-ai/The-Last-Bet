@@ -279,7 +279,7 @@ def bake_materials(cid, his, los):
         rh = _attr(nt, 'r_hair')
         # pores: voronoi pits
         vor = nt.nodes.new('ShaderNodeTexVoronoi')
-        vor.inputs['Scale'].default_value = 1100
+        vor.inputs['Scale'].default_value = 1700
         nt.links.new(tc.outputs['Object'], vor.inputs['Vector'])
         pore = nt.nodes.new('ShaderNodeMapRange')
         pore.inputs['From Min'].default_value = 0.0
@@ -310,14 +310,14 @@ def bake_materials(cid, his, los):
         h_hair = mul(rh.outputs['Fac'], nf.outputs['Fac'])
         h = add(add(h_skin, h_cloth), h_hair)
         bump = nt.nodes.new('ShaderNodeBump')
-        bump.inputs['Strength'].default_value = 0.55
+        bump.inputs['Strength'].default_value = 0.4
         bump.inputs['Distance'].default_value = 0.00025
         nt.links.new(h, bump.inputs['Height'])
         dif = nt.nodes.new('ShaderNodeBsdfDiffuse')
         nt.links.new(bump.outputs['Normal'], dif.inputs['Normal'])
         # albedo with pores darkened a touch and fibre variation
         dk = nt.nodes.new('ShaderNodeMixRGB'); dk.blend_type = 'MULTIPLY'
-        dk.inputs['Fac'].default_value = 0.22
+        dk.inputs['Fac'].default_value = 0.14
         nt.links.new(alb.outputs['Color'], dk.inputs['Color1'])
         nt.links.new(pore.outputs['Result'], dk.inputs['Color2'])
         em_a = nt.nodes.new('ShaderNodeEmission')

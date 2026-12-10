@@ -311,7 +311,15 @@ function sculptBody(spec, J) {
       // a high collar of black lace (widow) or a plain round neck (saint)
       if (id === 'widow') {
         const lace = (x, y, z) => { const v = Math.sin(x * 600) * Math.sin(y * 600 + z * 200); return v > 0.4 ? [0.02, 0.015, 0.02] : mulc(hex(L.coat.trim), 0.8); };
-        sc.add(displace(limb([0, 1.08, -0.008], [0, 1.17, 0.0], 0.06, 0.054), (x, y, z) => Math.sin(Math.atan2(x, z) * 30) * 0.5, 0.002), { col: lace, mat: M_CLOTH, k: 0.01, bone: B.neck });
+        if (A) {
+          // on the real neck: a sheath of lace from the collarbones up to
+          // just under the jaw, standing a little off the skin
+          const G = A.body, hc = J.headC;
+          const under = (y, z) => y - (hc[1] - 0.118 - Math.max(0, z - J.neck[2]) * 0.55);
+          const sheath = { d: (x, y, z) => Math.max(G(x, y, z) - 0.009, -(G(x, y, z) - 0.002), under(y, z), J.neck[1] - 0.035 - y), bound: [0, J.neck[1] + 0.03, J.neck[2], 0.1] };
+          sc.add(displace(sheath, (x, y, z) => Math.sin(Math.atan2(x, z) * 30) * 0.5, 0.0015), { col: lace, mat: M_CLOTH, k: 0.006, bone: B.neck, skin: realSkin(A) });
+          sc.parts[sc.parts.length - 1].noSettle = true;
+        } else sc.add(displace(limb([0, 1.08, -0.008], [0, 1.17, 0.0], 0.06, 0.054), (x, y, z) => Math.sin(Math.atan2(x, z) * 30) * 0.5, 0.002), { col: lace, mat: M_CLOTH, k: 0.01, bone: B.neck });
       }
       // a seam and small covered buttons down the bodice
       for (let i = 0; i < 6; i++) sc.add(ellipsoid([0, 1.04 - i * 0.045, 0.118 * dp + 0.002 - Math.max(0, i - 3) * 0.002], [0.006, 0.006, 0.004]), { col: [0.08, 0.06, 0.08], mat: M_SATIN, k: 0.002, bone: B.chest });
@@ -485,7 +493,8 @@ function settleDetails(sc, A, J = null) {
     if (P.noSettle) continue;
     const d0 = P.d;
     const b0 = P.bound;
-    if (b0[1] > neckY) {
+    // (a piece wrapped round the neck, its centre inside it, stays put)
+    if (b0[1] > neckY && old.dist(b0[0], b0[1], b0[2]) > 0) {
       const c = [b0[0], b0[1], b0[2]];
       const off = Math.max(0.003, old.dist(c[0], c[1], c[2]));
       const c2 = restOn(A.body, c, off);
@@ -759,8 +768,19 @@ function sculptHead(spec) {
     const thick = bt === 'heavy' ? 0.0045 : bt === 'thin' ? 0.0018 : 0.003;
     for (const s of [1, -1]) {
       const worry = bt === 'worried' ? 1 : 0;
+      if (G) {
+        // on the real face: a thin pelt of hair lying flat on the brow ridge,
+        // its strokes combed up and out, thinning at the tail
+        const hs = A.info.scale;
+        const pts = [[s * 0.012 * hs, 0.026 + worry * 0.007, 0.09], [s * 0.03 * hs, 0.031 + worry * 0.003, 0.09], [s * 0.05 * hs, 0.027 - worry * 0.004, 0.08]].map((p) => onFace(p, 0));
+        const band = chain(pts, [thick * 1.25, thick * 1.35, thick * 0.55]);
+        const hairH = (x, y, z) => 0.0007 + Math.max(0, Math.sin(s * x * 2600 - y * 1300 + noise3(x * 300, y * 300, z * 300, 5) * 3)) * 0.00045;
+        const strokes = (x, y, z) => mulc(bc, 0.7 + 0.45 * (0.5 + 0.5 * Math.sin(s * x * 2600 - y * 1300 + noise3(x * 300, y * 300, z * 300, 5) * 3)));
+        sc.add({ d: (x, y, z) => Math.max(band.d(x, y, z), G(x, y, z) - hairH(x, y, z)), bound: band.bound }, { col: strokes, mat: M_HAIR, bone: H, k: 0.0006 });
+      } else {
       const pts = [[s * 0.013, 0.027 + worry * 0.007, 0.086], [s * 0.03, 0.032 + worry * 0.003, 0.085], [s * 0.048, 0.029 - worry * 0.004, 0.077]].map((p) => onFace(p, thick * 0.35));
       sc.add(displace(chain(pts, [thick, thick * 1.1, thick * 0.6]), (x, y, z) => Math.sin(x * 1400 + y * 600), 0.0005), { col: bc, mat: M_HAIR, bone: H, k: 0.0025 });
+      }
     }
   }
   // hair
