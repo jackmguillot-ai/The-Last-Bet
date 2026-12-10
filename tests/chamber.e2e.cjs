@@ -244,7 +244,9 @@ void shared;
     if (plan.exposed) ok(nameOf[c1.exposed] === plan.exposed, `${plan.exposed} is exposed (lowest bid)`);
     await agree('after the reveal');
     await secrets();
-    if (plan.shotReveal) await shot(players[plan.shotReveal], `p${lastPull}_reveal_${plan.shotReveal}.png`);
+    // the reveal picture is taken alongside the aim, not before it: on a slow
+    // software-GL machine one screenshot can eat the holder's eight seconds
+    const revealShot = plan.shotReveal ? shot(players[plan.shotReveal], `p${lastPull}_reveal_${plan.shotReveal}.png`) : null;
     // the holder aims, with the HUD when it is A
     const H = players[holder];
     const tName = await players[plan.target].evaluate(() => window.__lastbet.session.me.username);
@@ -259,6 +261,7 @@ void shared;
       const seen = clicked && await until(players[k], (kd) => { const c = window.__lastbet.session.state.chamber; return ((c.mine || {}).pending || []).includes(kd) || c.phase !== 'aim'; }, kind, 6000);
       ok(seen, `${k} buys ${kind === 'second' ? 'SECOND CHAMBER' : kind.toUpperCase()} before the shot`);
     }
+    if (revealShot) await revealShot;
     // what the shooter and the target see, with the gun on them
     if (plan.shotAim) await shot(players[plan.shotAim], `p${lastPull}_aim_${plan.shotAim}.png`);
     const lives0 = Object.fromEntries((await ch(A)).seats.map((x) => [nameOf[x.playerId], x.lives]));
