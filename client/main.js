@@ -623,7 +623,7 @@ async function boot() {
     const pan = e.seat != null ? (mine ? 0.1 : seatPan(e.seat)) : 0;
     switch (e.type) {
       case 'house_hand': hud.clearHandResult(); H.clearAnnounce(); renderer.suspenseTarget = 0; audio.setTension(0.1); break;
-      case 'shuffle': for (let i = 0; i < 6; i++) setTimeout(() => audio.cardDeal(-0.2 + Math.random() * 0.1), i * 70); break;
+      case 'shuffle': audio.shuffle(-0.15); break;
       case 'house_bet': audio.chips(Math.min(8, 2 + Math.round(Math.log2(e.total / 5 + 1))), pan); if (e.forced && mine) ui.toast('Too slow. The house put your bet down for you.', 3000); break;
       case 'bets_closed': audio.knock(0); dealerView.stare(0.6); break;
       case 'bac_deal': case 'bj_deal': audio.setTension(0.35); break;

@@ -203,9 +203,19 @@ client/
   room/                     table state: seating, dealer view (gestures),
                             table items (deal / flip / payout timings)
   players/playerManager.js  local profile + statistics (localStorage)
-  dealer/dealerController   typewriter speech, voice blips, jaw movement
-  audio/audio.js            fully synthesized Web Audio: music, rain,
-                            room tone, SFX, dealer voice
+  dealer/dealerController   typewriter speech, his murmured voice, jaw
+  audio/                    every sound physically modelled, no samples:
+    dsp.js                  modal bodies, contact forces, stick-slip
+                            friction, blast waves, a glottis and vocal tract
+    room.js                 the bar's acoustics: image-source reflections
+                            and a band-by-band tail (the reverb's impulse)
+    sfx/*.js                the recipes: revolver, table, bodies, rig,
+                            ambience, music (bowed basses, a music box, an
+                            old upright piano)
+    bank.js                 renders takes into buffers in idle slices
+    audio.js                plays them placed round your head (HRTF), into
+                            the room, through your ears (deafened by a shot)
+    chamberSfx.js           THE CHAMBER's events onto the bank
   net/network.js            picks a transport: Arka, WsTransport (server),
                             LocalTransport (offline); same protocol
   net/arkaTransport.js      Arka kit transport, host-authoritative engine
@@ -217,6 +227,7 @@ server/                     zero-dependency Node HTTP + WebSocket server
 tests/engine.test.mjs       engine tests on a virtual clock
 tests/holdem.test.mjs       hold'em rules, rankings, pots
 tests/holdemTable.test.mjs  hold'em nights: 2p, 6p, all-ins, disconnects
+tests/audio.test.mjs        every sound renders sane, quick, and exists
 ```
 
 ## How it looks (and how to add to it)

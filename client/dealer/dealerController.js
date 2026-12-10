@@ -51,10 +51,8 @@ export class DealerController extends Emitter {
       while (c.acc >= 1 && c.shown < c.text.length) {
         c.acc -= 1;
         const ch = c.text[c.shown++];
-        if (/[A-Za-z0-9$]/.test(ch)) {
-          this.view.mouth();
-          this.audio.voice((ch.toLowerCase().charCodeAt(0) % 11) / 11); // one soft click per letter
-        }
+        if (/[A-Za-z0-9$]/.test(ch)) this.view.mouth();
+        this.audio.voice(ch); // his murmur, syllable by syllable (spaces end a word)
         if (ch === '.' || ch === '?' || ch === '!') { c.pause = c.text[c.shown] === '.' ? 0.12 : 0.28; break; }
         if (ch === ',') { c.pause = 0.14; break; }
       }

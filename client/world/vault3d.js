@@ -410,7 +410,7 @@ export class Vault3D {
     if (this.state === 'hidden') return;
     this.t += dt;
     const G = this.group, t = this.t;
-    const tick = (k) => this.audio && this.audio.tick && this.audio.tick(k);
+    const tick = (k) => this.audio && (this.audio.dial ? this.audio.dial(k) : this.audio.tick && this.audio.tick(k)); // the dial's detents
     switch (this.state) {
       case 'approach':
         if (t > 0.8) { this.state = 'dropping'; this.t = 0; }
