@@ -7,6 +7,7 @@ import { setSeatLayout } from '../world/layout3d.js';
 import { PEEK_T } from '../world/cardMotion.js';
 import { getCharacter } from '../../shared/characters.js';
 import { STATUS, TABLE } from '../../shared/constants.js';
+import { springS } from '../world/spring.js';
 
 // Eyelid closure over a blink: shut in ~60ms, hold, reopen over ~180ms.
 function blinkCurve(age) {
@@ -161,8 +162,10 @@ export class SeatingView {
       const gx = a.gazeTarget.x + lead, gy = a.gazeTarget.y + (a.lean > 0.4 ? 0.35 : 0);
       a.gaze.x += (gx - a.gaze.x) * Math.min(1, dt * 28);
       a.gaze.y += (gy - a.gaze.y) * Math.min(1, dt * 28);
-      a.turnV = (a.turnV || 0) + ((target - a.turn) * 14 - (a.turnV || 0) * 7.5) * dt;
-      a.turn += a.turnV * dt * (a.fidget && a.fidget.kind === 'look' ? 1.3 : 1);
+      const S = a._ts || (a._ts = { x: 0, v: 0 });
+      S.x = a.turn; S.v = a.turnV || 0;
+      springS(S, target, dt * (a.fidget && a.fidget.kind === 'look' ? 1.3 : 1), 14, 7.5);
+      a.turn = S.x; a.turnV = S.v;
       a.tapT -= dt;
       if (a.tapT <= 0) { a.tap = Math.random() < 0.15 + nervous * 0.25; a.tapT = 1.5 + Math.random() * 3; }
       // leaning in: the player's own (synced) pose, a nervous habit, or a glare

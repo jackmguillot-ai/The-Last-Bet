@@ -17,6 +17,7 @@ import * as THREE from '../vendor/three/three.module.js';
 import { TABLE, SLOT_ANG, seatFrame } from './layout3d.js';
 import { GRIP_PT, MUZZLE, PALM, GRIP_Q } from './execution.js';
 import { HandLife, seedOf } from './handLife.js';
+import { springVec } from './spring.js';
 
 const TT = TABLE.top;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -705,9 +706,7 @@ export class ChamberRig {
       const sp = st[side];
       if (!sp.p) { sp.p = T2.clone(); sp.v = V(); }
       const stiff = r >= 0 ? 90 : 70, damp = r >= 0 ? 13 : 8.5;
-      const a = T2.clone().sub(sp.p).multiplyScalar(stiff).addScaledVector(sp.v, -damp);
-      sp.v.addScaledVector(a, Math.min(dt, 0.033)); sp.p.addScaledVector(sp.v, Math.min(dt, 0.033));
-      if (!Number.isFinite(sp.p.x)) { sp.p.copy(T2); sp.v.set(0, 0, 0); }
+      springVec(sp.p, sp.v, T2, Math.min(dt, 0.05), stiff, damp);
       const pole = V(sx * 1, -0.3, -0.7).normalize();
       m.reach(side, sp.p, pole);
       const clawing = r >= 2.6 && r < 5.4;

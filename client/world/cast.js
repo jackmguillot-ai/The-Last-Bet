@@ -16,6 +16,7 @@ import { hashId } from './execution.js';
 import { DOOR } from './bar.js';
 import { getCharacter, DEALER_LOOK } from '../../shared/characters.js';
 import { STATUS } from '../../shared/constants.js';
+import { springS, springVec } from './spring.js';
 
 const OPP_Q = 1.3;      // the far seats are sculpted a little coarser
 const DEALER_SCALE = 1.1, DEALER_LIFT = 0.17;
@@ -27,12 +28,10 @@ const seg = (x, a, b) => clamp((x - a) / (b - a), 0, 1);
 const _v = V(), _w = V();
 
 // spring a vector toward a target (k stiffness, d damping)
+// (substepped, so it holds on a long frame instead of snapping back and forth)
 function springV(s, target, dt, k = 120, d = 18) {
   if (!s.v) { s.v = V(); s.p = target.clone(); }
-  _v.copy(target).sub(s.p).multiplyScalar(k).addScaledVector(s.v, -d);
-  s.v.addScaledVector(_v, dt);
-  s.p.addScaledVector(s.v, dt);
-  return s.p;
+  return springVec(s.p, s.v, target, dt, k, d);
 }
 
 // follow a target closely (a hand holding something that moves)
@@ -332,8 +331,9 @@ export class Cast {
     // the head follows the eyes on a damped spring
     st.h ||= { yaw, pitch, vy: 0, vp: 0 };
     const h = st.h;
-    h.vy += ((yaw - h.yaw) * 30 - h.vy * 9) * dt; h.yaw += h.vy * dt;
-    h.vp += ((pitch - h.pitch) * 30 - h.vp * 9) * dt; h.pitch += h.vp * dt;
+    const hs = h._s || (h._s = { x: 0, v: 0 });
+    hs.x = h.yaw; hs.v = h.vy; springS(hs, yaw, dt, 30, 9); h.yaw = hs.x; h.vy = hs.v;
+    hs.x = h.pitch; hs.v = h.vp; springS(hs, pitch, dt, 30, 9); h.pitch = hs.x; h.vp = hs.v;
     const shake = (o.turn - clamp(a.turn, -1, 1)) * 0.45; // the head-shake emote
     const nod = (o.headDY || 0) * 0.08;
     const hy = h.yaw + shake + (o.headDX || 0) * 0.05;

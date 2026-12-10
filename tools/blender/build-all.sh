@@ -18,4 +18,12 @@ for p in $PROPS; do
   "$PY" tools/blender/char.py "$p" --prop --preview="$LOG_DIR/prop_$p.png" > "$LOG_DIR/prop_$p.log" 2>&1 || echo "FAILED $p"
   grep -E "^\[.*wrote" "$LOG_DIR/prop_$p.log"
 done
+# pack the material maps the game loads (half-res lossy RGB); char.py writes
+# them full-res RGBA, four or five times the size
+ids="$CHARS"; for p in $PROPS; do ids="$ids prop_$p"; done
+if [ -n "${ids// /}" ]; then
+  echo "== repack material maps $(date +%T)"
+  "$PY" tools/blender/repack_m.py $ids > "$LOG_DIR/repack_m.log" 2>&1 || echo "FAILED repack_m"
+  grep -E "^\[.* m [0-9]+" "$LOG_DIR/repack_m.log"
+fi
 echo "== all done $(date +%T)"

@@ -79,6 +79,23 @@ def detail(cid, part, p, nrm, col, mat, R, e, meta):
         # sickly: cavities go grey-green, ridges stay warm
         c *= 1 + skin[:, None] * np.clip(cav_n, 0, 1)[:, None] * np.array([-0.22, -0.18, -0.2])
         rough = rough * (1 - skin) + skin * (0.5 + fbm(ps * 120, 2) * 0.12 - np.clip(cav_n, 0, 1) * 0.12)
+        if cid == 'dealer':
+            # THE HOUSE has been dead a while: a waxy grey-yellow pallor, livid
+            # patches where the blood has settled, and the marbling of
+            # decomposition, a branching net of dark green-violet veins. The
+            # wounds (raw red, painted by the sculptor) keep their colour.
+            keep = 1 - smoothstep(0.17, 0.3, c[:, 0] - c[:, 1])
+            sk = skin * keep
+            gray = c.mean(1, keepdims=True)
+            c = c * (1 - sk[:, None] * 0.38) + sk[:, None] * 0.38 * gray * np.array([1.04, 1.02, 0.84])
+            livid = smoothstep(0.55, 0.82, ufbm(ps * 11 + 7, 3))
+            c *= 1 - sk[:, None] * livid[:, None] * np.array([0.12, 0.28, 0.14])
+            mv = np.abs(fbm(ps * np.array([24, 44, 24]), 4)) / 0.176
+            mv2 = np.abs(fbm(ps * 75 + 11, 3)) / 0.176
+            marb = np.maximum(smoothstep(0.075, 0.0, mv), smoothstep(0.05, 0.0, mv2) * 0.6) * smoothstep(0.3, 0.6, ufbm(ps * 6 + 3, 2))
+            c = c * (1 - sk[:, None] * marb[:, None] * 0.6) + sk[:, None] * marb[:, None] * 0.6 * np.array([0.15, 0.19, 0.16])
+            disp -= skin * marb * 0.00012
+            rough = rough - sk * marb * 0.12
 
     # ---- the head: the face's own lines
     if part == 'head':

@@ -9,6 +9,7 @@
 // card on the felt does the obvious thing.
 import * as THREE from '../vendor/three/three.module.js';
 import { HandLife } from './handLife.js';
+import { springVec } from './spring.js';
 
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -97,11 +98,7 @@ export class Hand3D {
   _spring(s, target, dt, pinned) {
     if (!s.p) { s.p = target.clone(); s.v = V(); }
     if (pinned) { s.p.lerp(target, Math.min(1, dt * 22)); s.v.set(0, 0, 0); return s.p; }
-    const a = target.clone().sub(s.p).multiplyScalar(150).addScaledVector(s.v, -21);
-    s.v.addScaledVector(a, Math.min(dt, 0.033));
-    s.p.addScaledVector(s.v, Math.min(dt, 0.033));
-    if (!Number.isFinite(s.p.x + s.p.y + s.p.z)) { s.p = target.clone(); s.v.set(0, 0, 0); }
-    return s.p;
+    return springVec(s.p, s.v, target, Math.min(dt, 0.05), 150, 21);
   }
 
   // which of your cards on the felt is under a layout point (480x270), or -1

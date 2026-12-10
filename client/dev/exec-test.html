@@ -13,7 +13,8 @@ import { DealerView } from '../room/dealerView.js';
 import { TableItemsView } from '../room/tableItems.js';
 import { SLOT_ANG, seatFrame } from '../world/layout3d.js';
 const q = new URLSearchParams(location.search);
-const w = new World3D(document.getElementById('screen'), { limitedPalette: false, dither: false, grain: 0, flicker: 0, bloom: true });
+// ?real=1: the game's own default look (palette, dither, grain, flickering lights)
+const w = new World3D(document.getElementById('screen'), q.has('real') ? { limitedPalette: true, dither: true, grain: 0.6, flicker: 1, bloom: true } : { limitedPalette: false, dither: false, grain: 0, flicker: 0, bloom: true });
 const seating = new SeatingView(), dealerView = new DealerView();
 const ids = (q.get('cast') || 'widow,butcher,gent,drifter,debtor,saint').split(',');
 const players = ids.map((id, i) => ({ id: 'p' + i, seat: i, characterId: id, status: 'playing', username: id, balance: 1000 }));
@@ -59,7 +60,7 @@ window.kill = (seat, style) => {
 window.revive = () => { for (const p of players) p.status = 'playing'; seating.setTable(table); room.exec.reset(); };
 const step = (k) => {
   for (let i = 0; i < k; i++) {
-    t += 1 / 30; w.update(1 / 30, t); seating.update(1 / 30, t); room.update(1 / 30, t);
+    const d = window.stepDt || 1 / 30; t += d; w.update(d, t); seating.update(d, t); room.update(d, t);
     if (cam) { w.turn.yaw = 0; w.turn.pitch = 0; w.setView(cam, true); }
   }
 };

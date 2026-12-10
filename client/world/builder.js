@@ -54,7 +54,9 @@ export class Builder {
     // distance), else the sculptor's
     if (!this.cache.has(key)) {
       const sculpt = () => this._enqueue({ kind: 'character', id, look, q }, prio);
-      const p = hasAsset(id + '.lbm').then((yes) => (yes
+      // (dev: ?sculpt=1 skips the assets, to look at a sculptor change before a rebuild)
+      const skip = typeof location !== 'undefined' && /[?&]sculpt=1/.test(location.search || '');
+      const p = hasAsset(id + '.lbm').then((yes) => (yes && !skip
         ? loadCharacter(id).catch((e) => { console.warn('asset failed, sculpting', id, e); return sculpt(); })
         : sculpt()));
       this.cache.set(key, this._track(p));

@@ -12,6 +12,8 @@
 //   const f = hl.step(dt, t, curl, thumb, spread, { idle, tension, snap, k });
 //   model.fingers(side, f.curl, f.thumb, f.spread);
 
+import { springS } from './spring.js';
+
 const FK = [520, 470, 430, 390];   // finger stiffness: index → pinky
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -31,6 +33,7 @@ export class HandLife {
     this.fid = null;
     this.nextFid = 2 + this.r() * 7;
     this.out = { curl: [0, 0, 0, 0], thumb: 0, spread: 0, fidget: null };
+    this._s = { x: 0, v: 0 };
   }
 
   // place the joints without travel (a cut, a respawn)
@@ -108,15 +111,17 @@ export class HandLife {
     }
     if (snap || !this.c) { this.set(c, th, sp); }
     else {
+      // (substepped: one Euler step a frame goes unstable on a long frame
+      // and the finger snaps between two poses, frame after frame)
+      const S = this._s;
       for (let i = 0; i < 4; i++) {
         const K = FK[i] * k, D = 2 * 0.78 * Math.sqrt(K);
-        this.v[i] += ((c[i] - this.c[i]) * K - this.v[i] * D) * dt;
-        this.c[i] += this.v[i] * dt;
+        S.x = this.c[i]; S.v = this.v[i]; springS(S, c[i], dt, K, D); this.c[i] = S.x; this.v[i] = S.v;
       }
       const KT = 460 * k, DT = 2 * 0.8 * Math.sqrt(KT);
-      this.thv += ((th - this.th) * KT - this.thv * DT) * dt; this.th += this.thv * dt;
+      S.x = this.th; S.v = this.thv; springS(S, th, dt, KT, DT); this.th = S.x; this.thv = S.v;
       const KS = 300 * k, DS = 2 * 0.85 * Math.sqrt(KS);
-      this.spv += ((sp - this.sp) * KS - this.spv * DS) * dt; this.sp += this.spv * dt;
+      S.x = this.sp; S.v = this.spv; springS(S, sp, dt, KS, DS); this.sp = S.x; this.spv = S.v;
       if (!Number.isFinite(this.c[0] + this.c[3] + this.th + this.sp)) this.set(c, th, sp);
     }
     const o = this.out;

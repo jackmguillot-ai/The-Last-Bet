@@ -2,6 +2,7 @@
 // game system) calls gesture()/speak()/mouth(); this class turns that into
 // smooth hand/head motion, which world/cast.js puts on his 3D model.
 import { DEALER_POS, DOOR } from '../render/layout.js';
+import { springS } from '../world/spring.js';
 // where his shoulders sit relative to his position (layout units), for pointing
 const SHOULDER_L = { x: -21, y: -60 };
 const SHOULDER_R = { x: 21, y: -60 };
@@ -141,9 +142,9 @@ export class DealerView {
     // like a real arm instead of sliding at a constant rate
     for (const side of ['L', 'R']) {
       const h = a.hands[side], T = tg[side];
-      h.vx = (h.vx || 0) + ((T.x - h.x) * 95 - (h.vx || 0) * 17) * dt;
-      h.vy = (h.vy || 0) + ((T.y - h.y) * 95 - (h.vy || 0) * 17) * dt;
-      h.x += h.vx * dt; h.y += h.vy * dt;
+      const S = this._sp || (this._sp = { x: 0, v: 0 });
+      S.x = h.x; S.v = h.vx || 0; springS(S, T.x, dt, 95, 17); h.x = S.x; h.vx = S.v;
+      S.x = h.y; S.v = h.vy || 0; springS(S, T.y, dt, 95, 17); h.y = S.x; h.vy = S.v;
       h.scale += ((T.scale || 1) - h.scale) * Math.min(1, dt * 7);
       h.pose = T.pose;
     }
