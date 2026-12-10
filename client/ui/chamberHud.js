@@ -10,6 +10,7 @@
 //   your own plate's line (your chips, and how much of them is the house's),
 //   the hurt overlay (a cracked red edge) while you carry damage,
 //   the bring-in control before you ready up,
+//   THE DOOR before every reload (STAY, or CASH OUT with your own money),
 //   and THE LAST BET across the middle.
 // Everything shown comes from the synchronized state; everything done is
 // asked of the authority through the session.
@@ -17,7 +18,7 @@ import { h, money } from './dom.js';
 import { PHASE, STATUS } from '../../shared/constants.js';
 import { BRIBES, CHAMBER, bribeRefusal, maxBringIn, oddsText, selfPayout } from '../../shared/games/chamber.js';
 
-const PHASE_WORD = { loading: 'THE LOADING', bidding: 'BIDS', reveal: 'REVEAL', aim: 'AIM', shot: 'SHOT', final: 'THE LAST BET', payout: 'THE PAYOUT', idle: '' };
+const PHASE_WORD = { loading: 'THE LOADING', bidding: 'BIDS', reveal: 'REVEAL', aim: 'AIM', shot: 'SHOT', final: 'THE LAST BET', payout: 'THE PAYOUT', door: 'THE DOOR', cashout: 'THE DOOR', idle: '' };
 const BID_BRIBES = ['peek', 'whisper'];
 const AIM_BRIBES = ['respin', 'pocket', 'veto', 'second'];
 const marks = (n) => '●'.repeat(Math.max(0, n)) + '○'.repeat(Math.max(0, CHAMBER.LIVES - n));
@@ -49,7 +50,7 @@ export class ChamberHUD {
     this._hurt(s && me ? this.seatOf(s, me.id) : null, state);
     if (!s) { this.clockEnd = 0; this.draft = 0; this._draftPull = null; this.whisperPick = false; return; }
     // the clock of the bids, or of the aim
-    const w = s.bidding || s.aiming;
+    const w = s.bidding || s.aiming || s.door;
     const key = w ? s.phase + ':' + s.pullNo : null;
     if (w) {
       const end = performance.now() + (w.left || 0);
@@ -69,8 +70,9 @@ export class ChamberHUD {
     const s = this.of(state);
     if (!s) return null;
     if (!s.pullNo) return 'The house loads the gun';
-    return `${s.final ? 'THE LAST BET' : 'Pull ' + s.pullNo} · Pot ${money(state.pot || 0)}`;
+    return `${s.final ? 'THE LAST BET' : 'Cylinder ' + this.cylNo(s) + ' of ' + (s.cylinders || CHAMBER.CYLINDERS) + ' · Pull ' + s.pullNo} · Pot ${money(state.pot || 0)}`;
   }
+  cylNo(s) { return Math.max(1, s.loadingNo || 1); }
 
   // ---------------------------------------------------------------- the top bar
   bar(state) {
@@ -85,7 +87,11 @@ export class ChamberHUD {
     for (const k of ['bidding', 'reveal', 'aim', 'shot']) {
       steps.append(h('span', { class: 'cb-step' + (s.phase === k ? ' on' : '') }, PHASE_WORD[k], s.phase === k && clock ? clock : null));
     }
-    node.append(h('div', { class: 'cb-title' }, s.final ? 'THE LAST BET' : s.phase === 'loading' ? 'THE LOADING' : s.phase === 'payout' ? 'THE PAYOUT' : `PULL ${s.pullNo}`), steps);
+    const door = s.phase === 'door' || s.phase === 'cashout';
+    const title = door ? (s.phase === 'door' && clock ? h('span', {}, 'THE DOOR ', clock) : 'THE DOOR')
+      : s.final ? 'THE LAST BET' : s.phase === 'loading' ? 'THE LOADING' : s.phase === 'payout' ? 'THE PAYOUT' : `PULL ${s.pullNo}`;
+    const cyl = s.final ? 'THE LAST CYLINDER' : `CYLINDER ${this.cylNo(s)} OF ${s.cylinders || CHAMBER.CYLINDERS}`;
+    node.append(h('div', { class: 'cb-title' + (door ? ' door' : '') }, title), h('div', { class: 'cb-cyl' }, cyl), steps);
     node.append(h('div', { class: 'pk-pot' }, h('span', { class: 'pk-l' }, 'POT'), ' ', money(state.pot || 0)));
     const unk = c.unknown ? ` · ${c.unknown} UNKNOWN` : '';
     node.append(h('div', { class: 'cb-left' }, h('span', { class: 'live' }, `LIVE ${c.live}`), ' · ', h('span', { class: 'empty' }, `EMPTY ${c.empty}`), ` left${unk}`));
@@ -115,6 +121,8 @@ export class ChamberHUD {
     let text = '', cls = [], tag = '', timer = null;
     const rv = s.reveal && (s.phase === 'reveal' || s.phase === 'aim' || s.phase === 'shot') ? s.reveal.bids.find((b) => b.playerId === p.id) : null;
     if (st.lives <= 0) { text = 'DEAD'; cls.push('eliminated'); }
+    else if (st.out) { text = `CASHED OUT ${money(st.own)}`; cls.push('winner', 'cashed'); }
+    else if (s.phase === 'door') { text = st.chose ? 'DECIDED' : 'AT THE DOOR...'; cls.push('betting'); if (!st.chose) timer = { id: 'door' + s.loadingNo, left: s.door ? s.door.left : 0 }; }
     else if (s.phase === 'bidding') { text = st.cup === 'sealed' ? 'CUP DOWN' : st.cup === 'down' ? 'BIDDING...' : 'THINKING...'; cls.push('betting'); }
     else if (rv) text = `BID ${money(rv.amount)}`;
     else if (s.phase === 'payout' && p.status === STATUS.WINNER) { text = 'SURVIVES'; cls.push('winner'); }
@@ -123,8 +131,9 @@ export class ChamberHUD {
       if (s.phase === 'aim' && s.aiming) { cls.push('turn'); timer = { id: 'ch' + s.pullNo, left: s.aiming.left }; }
       if (s.target && s.phase !== 'reveal') text = s.target === p.id ? '→ THEMSELF' : `→ ${this.name(state, s.target).toUpperCase()}`;
     }
-    if (s.exposed === p.id && s.phase !== 'bidding' && st.lives > 0) cls.push('exposed');
-    const exposed = s.exposed === p.id && s.phase !== 'bidding' && st.lives > 0;
+    // EXPOSED from the reveal to the shot, never on a walker
+    const exposed = s.exposed === p.id && (s.phase === 'reveal' || s.phase === 'aim' || s.phase === 'shot') && st.lives > 0 && !st.out;
+    if (exposed) cls.push('exposed');
     if (s.target === p.id && s.holder !== p.id && s.phase !== 'bidding') cls.push('targeted');
     return { text, cls, tag, exposed, marks: marks(st.lives), dmg: st.damage || 0, timer, chips: this.chips(st) };
   }
@@ -135,12 +144,14 @@ export class ChamberHUD {
     const st = this.seatOf(s, me.id);
     if (!st) return null;
     const chips = this.chips(st);
-    const pb = `${money(chips)}  ·  house ${money(st.allow)}`;
+    const pb = st.out ? `${money(st.own)}  ·  taken off the table` : `${money(chips)}  ·  house ${money(st.allow)}`;
     let line = `LIVES ${marks(st.lives)}`;
     if (st.lives <= 0) line = 'DEAD';
+    else if (st.out) line = 'CASHED OUT · ALIVE';
+    else if (s.phase === 'door' && s.mine && s.mine.door) line += s.mine.door === 'out' ? ' · GOING' : ' · STAYING';
     else if (s.phase === 'bidding' && s.mine) line += s.mine.sealed ? ` · CUP DOWN ${money(s.mine.bid)}` : '';
     else if (s.holder === me.id && (s.phase === 'aim' || s.phase === 'shot')) line += ' · YOUR GUN';
-    else if (s.exposed === me.id && s.phase !== 'bidding') line += ' · EXPOSED';
+    else if (s.exposed === me.id && (s.phase === 'reveal' || s.phase === 'aim' || s.phase === 'shot')) line += ' · EXPOSED';
     return { pb, st: line, wide: true };
   }
 
@@ -149,7 +160,7 @@ export class ChamberHUD {
     const s = this.of(state);
     if (!s) return null;
     const st = this.seatOf(s, me.id);
-    return JSON.stringify([s.phase, s.pullNo, s.holder, s.target, s.committed, s.exposed, !!s.aiming, s.prices, st && [st.allow, st.own, st.lives],
+    return JSON.stringify([s.phase, s.pullNo, s.holder, s.target, s.committed, s.exposed, !!s.aiming, s.prices, st && [st.allow, st.own, st.lives, st.out], s.door && s.door.last, state.pot,
       s.mine, this.draft, this.whisperPick, this._aimSent, this._fired === s.pullNo, me.status, me.lean,
       state.players.map((p) => p.status).join()]);
   }
@@ -157,7 +168,9 @@ export class ChamberHUD {
   actions(state, me, A, { btn, row, hint, leanBtn }) {
     const s = this.of(state);
     const st = this.seatOf(s, me.id);
-    if (!st || st.lives <= 0 || me.status !== STATUS.PLAYING) { hint(st && st.lives <= 0 ? 'Your night is over. Watch, or leave.' : 'Watch the gun.'); row(leanBtn()); return; }
+    if (st && st.out) { hint(`You walked out with ${money(st.own)}. Watch them, or leave.`); return; }
+    if (!st || st.lives <= 0 || me.status !== STATUS.PLAYING) { hint(st && st.lives <= 0 ? 'Your night is over. What you kept back is still yours.' : 'Watch the gun.'); row(leanBtn()); return; }
+    if (s.phase === 'door') { this._doorPanel(state, s, st, me, A); return; }
     if (s.phase === 'bidding') { this._bidPanel(state, s, st, me, A, btn, hint); return; }
     if (s.phase === 'aim' && !s.committed) {
       if (s.holder === me.id) { this._aimPanel(state, s, st, me, A, btn); return; }
@@ -171,9 +184,33 @@ export class ChamberHUD {
       aim: 'The trigger is pulled.',
       shot: 'Hold your breath.',
       final: 'The lights go down.',
-      payout: 'The house pays the last one breathing.',
+      payout: 'The house pays whoever is still in the chair.',
+      cashout: 'The door shuts.',
     }[s.phase] || 'Watch the gun.');
     row(leanBtn());
+  }
+
+  // THE DOOR: before every reload, stay for the pot or take your own money
+  // and go, alive. Everyone chooses at once; nobody sees what you chose.
+  _doorPanel(state, s, st, me, A) {
+    const S = this.hud.session;
+    const pick = s.mine ? s.mine.door : null;
+    const net = st.own - st.bring;
+    const last = s.door && s.door.last;
+    const box = h('div', { class: 'poker-act house-act chamber-act ch-door my-turn' });
+    box.append(h('div', { class: 'pa-clock' }, last ? 'THE DOOR · THE LAST CYLINDER NEXT' : 'THE DOOR IS OPEN'));
+    box.append(h('div', { class: 'ch-door-sum' },
+      h('span', {}, 'YOURS ON THE TABLE '), h('span', { class: 'ch-amt' }, money(st.own)),
+      h('span', { class: 'ch-net ' + (net > 0 ? 'up' : net < 0 ? 'down' : '') }, ` ${net >= 0 ? '+' : '−'}${money(Math.abs(net))}`)));
+    const go = (choice) => { S.house('chamber', 'door', { choice }); };
+    box.append(h('div', { class: 'btn-row' },
+      h('button', { class: 'btn' + (pick === 'stay' ? ' primary selected' : '') + (!pick ? ' pulse' : ''), 'data-door': 'stay', title: '[S]', onclick: (e) => { e.stopPropagation(); go('stay'); } }, 'STAY'),
+      h('button', { class: 'btn cash' + (pick === 'out' ? ' primary selected' : '') + (!pick ? ' pulse' : ''), 'data-door': 'out', title: '[C]', onclick: (e) => { e.stopPropagation(); go('out'); } }, `CASH OUT · ${money(st.own)}`)));
+    box.append(h('div', { class: 'hint ch-pay' }, pick === 'out'
+      ? `You take ${money(st.own)} and keep your life. The house takes its ${money(st.allow)} back.`
+      : pick === 'stay' ? `You play on for the pot: ${money(state.pot || 0)}.${last ? ' Whoever is still in the chair after it splits the pot.' : ''}`
+      : `Stay for the ${money(state.pot || 0)} pot, or take ${money(st.own)} and go. Say nothing and you stay.`));
+    A.append(box);
   }
 
   // the bid: sealed under your cup
@@ -323,6 +360,13 @@ export class ChamberHUD {
   // − / + while bidding
   hotkey(k) {
     const st = this.hud.state, s = this.of(st);
+    if (s && s.phase === 'door') {
+      const d = k === 's' || k === 'S' ? 'stay' : k === 'c' || k === 'C' ? 'out' : null;
+      const b = d && this.hud.actions.querySelector(`[data-door="${d}"]`);
+      if (!b) return false;
+      b.click();
+      return true;
+    }
     if (!s || s.phase !== 'bidding') return false;
     const want = k === '-' || k === '_' ? '-' : k === '+' || k === '=' ? '+' : null;
     if (!want) return false;
@@ -347,7 +391,8 @@ export class ChamberHUD {
       h('span', { class: 'ch-amt' }, money(cur)),
       h('button', { class: 'btn tiny', disabled: me.ready || cur + CHAMBER.BRING_STEP > cap, onclick: (e) => { e.stopPropagation(); set(cur + CHAMBER.BRING_STEP); } }, '+'),
       h('button', { class: 'btn tiny', disabled: me.ready || cur >= cap, onclick: (e) => { e.stopPropagation(); set(cap); } }, 'MAX')));
-    box.append(h('div', { class: 'hint' }, me.ready ? 'Locked in. Stand down to change it.' : `Up to ${money(cap)}. What you win is yours to keep.`));
+    const kept = Math.max(0, (me.bank ?? me.balance ?? 0) - cur);
+    box.append(h('div', { class: 'hint' }, me.ready ? `Locked in. Only the ${money(cur)} is at risk.` : `Up to ${money(cap)}. Only this is at risk: the ${money(kept)} you keep back is safe, live or die.`));
     A.append(box);
   }
 
@@ -374,7 +419,8 @@ export class ChamberHUD {
     if (!root) return;
     if (!this.title) { this.title = h('div', { class: 'ch-lastbet' }); root.append(this.title); }
     const names = (e.players || []).map((id) => this.name(state, id));
-    this.title.replaceChildren(h('div', { class: 'lb-big' }, 'THE LAST BET'), h('div', { class: 'lb-small' }, names.length === 2 ? `${names[0]}  ·  ${names[1]}` : ''));
+    const who = names.length === 2 ? `${names[0]}  ·  ${names[1]}` : names.length > 2 ? `${names.length} IN THE CHAIRS · THE LAST CYLINDER` : '';
+    this.title.replaceChildren(h('div', { class: 'lb-big' }, 'THE LAST BET'), h('div', { class: 'lb-small' }, who));
     this.title.classList.remove('show'); void this.title.offsetWidth; this.title.classList.add('show');
     clearTimeout(this._lbTimer);
     this._lbTimer = setTimeout(() => this.title && this.title.classList.remove('show'), 5200);

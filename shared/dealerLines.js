@@ -311,7 +311,7 @@ export const LINES = {
   introChamber: [
     { text: 'Welcome... to The Last Bet.', gesture: 'present' },
     { text: 'Tonight the house lends each of you two thousand. Spend it. It was never yours.', gesture: 'tap' },
-    { text: 'Whatever you brought of your own is on the table too. Die, and it stays here.', gesture: 'lean' },
+    { text: 'Whatever you brought of your own is on the table too. Die, and it belongs to whoever killed you.', gesture: 'lean' },
     { text: 'What you kept in your pocket is yours. Whatever happens to the rest of you.', gesture: 'tilt' },
   ],
   programChamber: [

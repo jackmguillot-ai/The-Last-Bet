@@ -980,16 +980,27 @@ export class TableHUD {
     return false;
   }
 
-  showResults({ won, place, players, rounds, balance, stake }) {
+  showResults({ won, place, players, rounds, balance, stake, bank, game }) {
     const R = this.results;
     R.innerHTML = '';
+    // THE CHAMBER: only the bring-in was ever at risk; what you kept back is saved, live or die
+    const chamber = game === 'chamber' && bank != null;
+    const saved = chamber ? bank : won ? balance : TABLE.STARTING_BALANCE;
+    const lost = chamber ? Math.max(0, (stake || 0) - bank) : stake || 0;
+    const gained = chamber ? bank - (stake || 0) : 0;
     R.append(
       h('div', { class: 'big' + (won ? ' win' : '') }, won ? 'YOU WALK OUT' : 'SETTLED'),
       h('div', { class: 'row' }, h('span', { class: 'label' }, 'Finish'), h('span', { class: 'value' }, `${ordinal(place || players)} of ${players}`)),
       h('div', { class: 'row' }, h('span', { class: 'label' }, this.state && this.state.game === 'chamber' ? 'Pulls survived' : this.state && this.state.game !== 'high-card' ? 'Hands survived' : 'Rounds survived'), h('span', { class: 'value' }, String(rounds))),
-      h('div', { class: 'row' }, h('span', { class: 'label' }, won ? 'You keep' : 'You lost'), h('span', { class: 'value' + (won ? ' money' : ' st-eliminated') }, won ? money(balance) : money(stake || 0))),
-      h('div', { class: 'row' }, h('span', { class: 'label' }, 'Money saved'), h('span', { class: 'value money' }, money(won ? balance : TABLE.STARTING_BALANCE))),
-      h('div', { class: 'small-text muted', style: { textAlign: 'center' } }, won ? 'Saved. It comes with you to the next table.' : `The house stakes you ${money(TABLE.STARTING_BALANCE)} again.`),
+      chamber
+        ? (won
+          ? h('div', { class: 'row' }, h('span', { class: 'label' }, 'On the night'), h('span', { class: 'value' + (gained >= 0 ? ' money' : ' st-eliminated') }, (gained >= 0 ? '+' : '−') + money(Math.abs(gained))))
+          : h('div', { class: 'row' }, h('span', { class: 'label' }, 'You lost'), h('span', { class: 'value st-eliminated' }, money(lost))))
+        : h('div', { class: 'row' }, h('span', { class: 'label' }, won ? 'You keep' : 'You lost'), h('span', { class: 'value' + (won ? ' money' : ' st-eliminated') }, won ? money(balance) : money(stake || 0))),
+      h('div', { class: 'row' }, h('span', { class: 'label' }, 'Money saved'), h('span', { class: 'value money' }, money(saved))),
+      h('div', { class: 'small-text muted', style: { textAlign: 'center' } }, chamber
+        ? (won ? 'Saved. It comes with you to the next table.' : saved > TABLE.STARTING_BALANCE ? 'Only what you brought in died with you. The rest is saved.' : `The house stakes you ${money(TABLE.STARTING_BALANCE)} again.`)
+        : won ? 'Saved. It comes with you to the next table.' : `The house stakes you ${money(TABLE.STARTING_BALANCE)} again.`),
       h('div', { class: 'btn-row', style: { justifyContent: 'center', marginTop: '6px' } },
         h('button', { class: 'btn primary', onclick: () => { R.classList.add('hidden'); this._rematchNow(); } }, 'ANOTHER NIGHT'),
         h('button', { class: 'btn danger', onclick: () => { R.classList.add('hidden'); this.onLeave(); } }, 'LEAVE')),

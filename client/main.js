@@ -446,7 +446,7 @@ async function boot() {
     // and the dead get up, the blood is mopped, the gun goes back on the felt
     // (the killing wounds come off before the chamber's damage under them)
     if (state.phase === PHASE.LOBBY || state.phase === PHASE.COUNTDOWN) { room.exec.reset(); room.chamber.reset(); chamberSfx.lastBet(false); }
-    seating.setTable({ seats: state.seats, players: state.players, meId: session.meId });
+    seating.setTable({ seats: state.seats, players: state.players, meId: session.meId, chamberNight: !!state.chamber && state.phase === PHASE.PLAYING });
     items.syncState(state);
     room.house.sync(state);
     room.chamber.sync(state, session.meId);
@@ -602,7 +602,7 @@ async function boot() {
         if (me) {
           // a house game: everyone still breathing walks out
           const won = me.survived != null ? me.survived : me.place === 1;
-          const result = { won, place: me.place || e.results.length, players: e.results.length, rounds: me.rounds, balance: me.balance, stake: me.stake };
+          const result = { won, place: me.place || e.results.length, players: e.results.length, rounds: me.rounds, balance: me.balance, stake: me.stake, bank: me.bank, game: session.state && session.state.game };
           players.recordGame(result);
           setTimeout(() => app.mode === 'table' && hud.showResults(result), 1800);
         }
@@ -703,12 +703,33 @@ async function boot() {
     }
   });
   CH.on_('lastbet', () => { chamberSfx.lastBet(true); audio.setTension(0.5); });
+  const money$ = (n) => '$' + Math.round(n || 0).toLocaleString('en-US');
   function chamberEvent(e) {
     switch (e.type) {
       case 'chamber_final': hud.chamberLastBet && hud.chamberLastBet(e); break;
       case 'chamber_reveal': audio.setTension(0.4); break;
       case 'chamber_shot': if (e.live && e.target === session.meId && e.lives > 0) hud.chamberHurt(); break;
-      case 'chamber_cascade': audio.winner(); break;
+      case 'chamber_cascade': {
+        if (e.house) { hud.house.announce('THE HOUSE KEEPS IT', `Nobody stayed for ${money$(e.amount)}`, 'bust', 2600); break; }
+        audio.winner();
+        const shares = e.shares || [];
+        const mine = shares.find((x) => x.playerId === session.meId);
+        if (shares.length > 1) hud.house.announce('THE POT IS SPLIT', mine ? `Your share: ${money$(mine.amount)}` : shares.map((x) => `${nameOf(x.playerId)} ${money$(x.amount)}`).join(' · '), 'bj-win', 3200);
+        else if (mine) hud.house.announce('THE POT IS YOURS', money$(mine.amount), 'bj-win', 2800);
+        break;
+      }
+      case 'chamber_door':
+        if (e.open) { audio.setTension(0.15); renderer.suspenseTarget = 0; }
+        break;
+      case 'chamber_cashout': {
+        const mine = e.playerId === session.meId;
+        if (mine) { hud.house.announce('YOU WALK OUT', `${money$(e.amount)} · ${e.net >= 0 ? '+' : '−'}${money$(Math.abs(e.net))} on the night`, e.net >= 0 ? 'bj-win' : 'push', 3000); audio.winner(); hud.setAwaiting(null); }
+        else hud.house.announce(`${nameOf(e.playerId).toUpperCase()} CASHES OUT`, money$(e.amount), 'push', 1900);
+        break;
+      }
+      case 'chamber_bounty':
+        if (e.playerId === session.meId) hud.house.announce('BOUNTY', `+${money$(e.amount)} off ${nameOf(e.from)}`, 'bj-win', 2400);
+        break;
       case 'eliminated':
         if (e.game === 'chamber' && e.playerId === session.meId) { hud.setAwaiting(null); if (e.forfeit) deathCam.start(); }
         break;

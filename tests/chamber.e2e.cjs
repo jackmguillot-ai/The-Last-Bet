@@ -365,6 +365,25 @@ void shared;
     // A or B takes the gun in turn; now and then A aims at A for the pot
     const aHolds = guard % 2 === 1;
     const self = guard === 3;
+    // two to four of six are live now: a night can run a long way without an
+    // empty click, so if none has come yet the authority (A's tab) is made to
+    // put an empty round under the hammer for this pull
+    if (guard === 1 && tally.empty === 0) {
+      ok(await until(A, () => (window.__lastbet.session.state.chamber || {}).phase === 'bidding', null, 60000), 'the bids open');
+      const rigged = await A.evaluate(() => {
+        for (const t of window.__lastbet.network.transport.tables.values()) {
+          const n = t.night;
+          if (!n || !n.cyl || !n.cyl.length || n.phase !== 'bidding') continue;
+          if (!n.cyl[0]) return 'already empty';
+          const j = n.cyl.indexOf(false);
+          if (j > 0) { n.cyl[j] = true; n.cyl[0] = false; return 'swapped'; }
+          n.cyl[0] = false; n.loaded.live--; n.loaded.empty++;
+          return 'emptied';
+        }
+        return null;
+      });
+      ok(!!rigged, 'an empty round goes under the hammer (' + rigged + ')');
+    }
     r = await pull({
       note: self ? 'A aims at A, for a share of the pot' : (aHolds ? 'A' : 'B') + ' shoots C',
       bids: aHolds ? { A: 100, B: 50, C: 0 } : { A: 50, B: 100, C: 0 }, holder: aHolds ? 'A' : 'B', exposed: 'C',

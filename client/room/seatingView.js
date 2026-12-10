@@ -40,6 +40,7 @@ export class SeatingView {
     const players = table.players || [];
     const me = players.find((p) => p.id === table.meId) || null;
     this.me = me;
+    this.chamberNight = !!table.chamberNight;
     // The camera sits in your chair. Standing, it hovers over the first open
     // chair (the one you'd most likely take), so the room still makes sense.
     this.standing = !!me && me.seat == null;
@@ -113,7 +114,10 @@ export class SeatingView {
 
   update(dt, t) {
     this.time = t;
-    this._meLean = (this._meLean || 0) + ((this.me && this.me.lean ? 1 : 0) - (this._meLean || 0)) * Math.min(1, dt * 3.6);
+    // you cashed out at THE DOOR: you sit back from it, out of the game, alive
+    const meWalked = this.chamberNight && this.me && this.me.status === STATUS.WINNER;
+    const meTarget = meWalked ? -0.5 : this.me && this.me.lean ? 1 : 0;
+    this._meLean = (this._meLean || 0) + (meTarget - (this._meLean || 0)) * Math.min(1, dt * (meWalked ? 1.4 : 3.6));
     for (const s of this.slots) {
       if (s.leaving) {
         s.leaving.anim.presence -= dt * 1.5;
@@ -169,7 +173,9 @@ export class SeatingView {
       a.tapT -= dt;
       if (a.tapT <= 0) { a.tap = Math.random() < 0.15 + nervous * 0.25; a.tapT = 1.5 + Math.random() * 3; }
       // leaning in: the player's own (synced) pose, a nervous habit, or a glare
-      const leanTarget = s.player.lean ? 1 : (a.emote && a.emote.kind === 'glare') ? 0.9 : (a.fidget && a.fidget.kind === 'lean') ? 0.55 : 0;
+      // (whoever cashed out at THE DOOR sits well back from it, out of the game, alive)
+      const walked = this.chamberNight && s.player.status === STATUS.WINNER;
+      const leanTarget = walked ? -0.5 : s.player.lean ? 1 : (a.emote && a.emote.kind === 'glare') ? 0.9 : (a.fidget && a.fidget.kind === 'lean') ? 0.55 : 0;
       a.lean += (leanTarget - a.lean) * Math.min(1, dt * 3);
       if (a.emote) { a.emote.t += dt; if (a.emote.t >= (EMOTE_DUR[a.emote.kind] || 1.2)) a.emote = null; }
       if (a.peekT != null) { a.peekT += dt; if (a.peekT >= PEEK_DUR) a.peekT = null; }

@@ -62,6 +62,8 @@ const DISH_AT = (i) => V(DISH.x + (i - 2.5) * 0.033, TT + 0.0055, DISH.z);
 // the gun in its own space (see props3d.js chamberFrame)
 const SWING_OUT = 1.45;
 const STEP = Math.PI / 3;
+// where the house takes back what nobody stayed for: his edge of the felt
+const HOUSE_Z = -0.52;
 // the dealer's scale (cast.js)
 const DS = 1.1;
 
@@ -370,7 +372,7 @@ export class Chamber3D {
     // the cups during the bidding
     for (const st of s.seats) {
       const c = this._cup(st.seat);
-      c.alive = st.lives > 0;
+      c.alive = st.lives > 0 && !st.out;   // a walker's cup goes with them
       if (s.phase === 'bidding' && !c.anim) {
         c.down = st.cup != null; c.sealed = st.cup === 'sealed';
         if (st.playerId === meId && mine && mine.pullNo === s.pullNo && mine.bid != null) c.amount = mine.bid;
@@ -515,10 +517,30 @@ export class Chamber3D {
         else if (e.kind === 'veto') this.enqueue('veto', { holder: e.holder, target: e.target });
         else if (e.kind === 'second') this.enqueue('second', { seat: e.seat, playerId: e.playerId });
         break;
-      case 'chamber_cascade':
-        this.cascade = { seat: e.seat, amount: e.amount, t: 0, from: this.pot.shown };
-        this.sound('cascade', { seat: e.seat });
+      case 'chamber_cascade': {
+        // the pot streams to whoever is still in the chair (shared by what
+        // each takes), or back across the felt to the house
+        const shares = (e.shares && e.shares.length ? e.shares : e.seat != null ? [{ seat: e.seat, amount: e.amount }] : []).filter((x) => x.seat != null);
+        const tot = shares.reduce((n, x) => n + Math.max(0, x.amount), 0) || 1;
+        const to = e.house || !shares.length ? [{ seat: null, w: 1 }] : shares.map((x) => ({ seat: x.seat, w: Math.max(0.08, x.amount / tot) }));
+        this.cascade = { seat: e.house ? null : e.seat, to, amount: e.amount, t: 0, from: this.pot.shown, house: !!e.house };
+        this.sound('cascade', { seat: e.house ? null : e.seat });
         break;
+      }
+      // a walker takes their own money off the table: the chips go home to them
+      case 'chamber_cashout': {
+        const seat = seatOf(e.playerId);
+        const from = this.cupSpot(seat), to = this.table.chipSpot(seat);
+        if (from && to) this._flyChips(from, to, Math.min(14, 4 + Math.round(e.amount / 250)), 0.2, 1.4, null);
+        this.sound('chips', { seat });
+        break;
+      }
+      // a kill pays: the dead's money slides across the felt to the shooter
+      case 'chamber_bounty': {
+        const from = this.table.chipSpot(e.fromSeat), to = this.table.chipSpot(e.seat);
+        if (from && to) this._flyChips(from, to, Math.min(16, 5 + Math.round(e.amount / 200)), 0.1, 0.9, () => this.sound('chips', { seat: e.seat }));
+        break;
+      }
       default: break;
     }
     this.rig.onEvent(e);
@@ -879,15 +901,22 @@ export class Chamber3D {
       const c = this.cascade;
       const t0 = c.t;
       c.t += dt;
-      // a steady stream of chips from the pot to the survivor
-      const to = this.table.chipSpot(c.seat);
-      if (to && c.t < 2.6) {
+      // a steady stream of chips from the pot to the survivors (or the house)
+      if (c.t < 2.6) {
         const n = Math.floor(c.t * 22) - Math.floor(t0 * 22);
         for (let i = 0; i < n; i++) {
+          // whose chip this is, weighted by their share
+          let r = Math.random(), dest = c.to[c.to.length - 1];
+          for (const d of c.to) { if (r < d.w) { dest = d; break; } r -= d.w; }
+          const to = dest.seat == null ? { x: (Math.random() - 0.5) * 0.12, z: HOUSE_Z } : this.table.chipSpot(dest.seat);
+          if (!to) continue;
           const p = this.potSpot(Math.floor(Math.random() * 6));
           this.flying.push({ from: p, to, t: 0, speed: 1.6 + Math.random() * 0.6, k: Math.floor(Math.random() * 4), jx: (Math.random() - 0.5) * 2, arc: 0.05 + Math.random() * 0.05 });
         }
-        if (Math.floor(c.t * 5) !== Math.floor(t0 * 5)) this.sound('chips', { seat: c.seat });
+        if (Math.floor(c.t * 5) !== Math.floor(t0 * 5)) {
+          const d = c.to[Math.floor(c.t * 5) % c.to.length];
+          this.sound('chips', { seat: d.seat });
+        }
       }
       if (c.t > 3.4) { this.cascade = null; this.pot.shown = this.pot.target; }
     }

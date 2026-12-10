@@ -723,6 +723,18 @@ body.over-card, body.over-card #screen { cursor: pointer; }
 .btn.target.self { border-color: #7a5a1a; }
 .btn.target.selected { background: #5a120c; border-color: #ffcf9a; box-shadow: 0 0 6px rgba(255, 180, 90, 0.8); color: #fff0d8; }
 .ch-pay { font-size: 9px !important; max-width: 176px; text-align: right; }
+.chamber-bar .cb-title.door { color: #9ae08a; text-shadow: 0 0 8px rgba(90, 200, 80, 0.7), 1px 1px 0 #000; }
+.cb-cyl { font-family: 'Silkscreen', monospace; font-size: 8px; transform: scale(0.75); color: #8a6a3a; letter-spacing: 1px; white-space: nowrap; line-height: 1; }
+.chamber-bar.final .cb-cyl { color: #c83a2a; }
+/* THE DOOR */
+.ch-door { border-color: #3a6a2a; box-shadow: 0 0 0 1px #000, 0 0 10px rgba(90, 200, 80, 0.35); }
+.ch-door .pa-clock { color: #b8f0a0; }
+.ch-door-sum { display: flex; align-items: baseline; justify-content: flex-end; gap: 2px; font-size: 10px; color: #a89a88; }
+.ch-net { font-size: 10px; color: #a89a88; } .ch-net.up { color: #9ae08a; } .ch-net.down { color: #ff6a4a; }
+.ch-door .btn.cash { border-color: #4a7a2a; color: #c8f0b0; }
+.ch-door .btn.cash.selected { background: #1e4a12; border-color: #b8f0a0; box-shadow: 0 0 6px rgba(140, 230, 110, 0.8); color: #f0fff0; }
+.ch-door .btn.selected:not(.cash) { box-shadow: 0 0 6px rgba(255, 180, 90, 0.8); }
+.plate.cashed, .tc-row.cashed .tc-st { color: #9ae08a; }
 .chamber-act.targeted { border-color: #b02a20; box-shadow: 0 0 0 1px #000, 0 0 8px rgba(200, 30, 20, 0.7); }
 .chamber-act.targeted .pa-clock { color: #ff4a3a; }
 .ch-bring { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; padding: 2px 3px; background: rgba(8, 3, 3, 0.7); border: 1px solid #4a1410; margin-bottom: 2px; }

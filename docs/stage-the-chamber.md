@@ -48,16 +48,23 @@
 - Anything you win from the pot is **your own money**.
 - **When the night ends:** unspent allowance goes back to the house. You keep
   your own money: what is left of your bring-in, plus your winnings.
-- **Final death** (losing your third life): the same rule as every other game
-  at this table. Your own money at the table is lost and what you carry resets
-  to $1,000. The vault is safe.
+- **Only the bring-in is at risk.** What you carry and did not bring to the
+  table (your *pocket*) is never touched, live or die.
+- **Final death** (losing your third life): your own money on the table (what
+  is left of your bring-in, and your winnings) is the **bounty**: it slides to
+  whoever shot you (into the pot if you shot yourself or forfeited). You leave
+  with your pocket, never less than $1,000. The vault is safe.
+- **Cashing out at THE DOOR** (section 8): you take your own money off the
+  table and leave alive with pocket + own money; the allowance goes back.
 - A night that is called off (Arka host hand-over, as today) returns every
   bring-in in full; the allowance is simply withdrawn.
 
 ## 4. The loading
 
-- Six chambers. Each loading, THE HOUSE chooses how many are live (from 1 to 4;
-  fewer early in the night, more later). The count is public.
+- Six chambers. Each loading, THE HOUSE chooses how many are live (2 to 4; 2-3
+  in the first cylinder, 3-4 later, the last at least 2). The count is public.
+- **A night is at most three cylinders** (two when only two players are in
+  it). The last one is THE LAST BET (section 8).
 - **Animation:** the dealer lays the six rounds upright on the felt in a row
   and counts them aloud ("Two live. Four empty.").
   - **Live rounds:** brass casing, dark lead tip.
@@ -186,15 +193,29 @@ each one with a line and a gesture.
   shooting yourself would pay ("2 in 5 live · aim at yourself: 36% = $1,080").
 - **What is not paid out stays in the pot** and builds from loading to loading.
 
+### THE DOOR (before every reload)
+- Before each reload after the first, the door opens for 10 seconds. Everyone
+  still alive chooses at once, unseen: **STAY** or **CASH OUT**. Silence
+  means stay. The table sees who has chosen, never what.
+- Those who cash out take their own money (what is left of their bring-in plus
+  winnings and bounties), sit back from the table alive, and are out of the
+  night. The pot stays for those who stay.
+- If one player is left after the door, they take the pot. If nobody stays,
+  **the house keeps the pot**.
+
 ### THE LAST BET (the final)
-- When exactly two players are left alive, the dealer stops everything:
+- The last cylinder of the night: the third, or the second once only two
+  players are left (a table that drops to two mid-cylinder unloads what is
+  left, opens the door, and goes to THE LAST BET). The dealer stops everything:
   - **Lighting:** the room darkens and a single lamp lights the table.
   - **Sound:** the music drops to a low drone.
   - **The dealer:** a special line; the title "THE LAST BET" fades in.
 
   Then a fresh loading.
-- The rules stay the same. **The survivor takes whatever is left in the pot**,
-  shown as a chip cascade sliding to their seat.
+- The rules stay the same. When the last cylinder runs dry there is no reload:
+  **everyone still in the chair splits the pot by lives left** (the odd $10s to
+  the most lives); a lone survivor takes it all. Shown as a chip cascade sliding
+  to each seat by share.
 
 ## 9. Disconnects and fairness
 
@@ -231,7 +252,8 @@ New lines in `shared/dealerLines.js` (every one in his existing voice), for:
 - each bribe being taken
 - the reload ("nothing left worth fearing")
 - THE LAST BET
-- the survivor paid
+- the survivor paid, the pot split, the house keeping it
+- THE DOOR opening and shutting, a cash-out, a bounty
 
 Several variants per moment, chosen as the other games do. He never refers to
 any other game's mechanics.
@@ -292,7 +314,7 @@ or the turntable; not chips through cups; not cups through the felt.
 8. Final death: the existing execution gore, triggered by a player's shot
    rather than the dealer's.
 9. THE LAST BET: the lighting change, the title, the drone.
-10. The pot paid out: a chip cascade to the survivor.
+10. The pot paid out: a chip cascade to each survivor by share (or back to the house); a cash-out sends the walker's chips home; a bounty slides to the shooter.
 11. Sound for all of it: cup lift, cylinder clicks and spin, hammer, dry click,
     shot, revival breaths and cracks, heartbeat and ringing.
 
