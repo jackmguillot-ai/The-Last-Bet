@@ -198,6 +198,8 @@ function sculptBody(spec, J) {
     // glutes on the chair
     tAdd(ellipsoid([s * 0.078 * sw, 0.53, -0.05], [0.088 * sw, 0.072, 0.085]), { bone: B.pelvis, col: trouser, mat: M_CLOTH });
   }
+  // the old neck (the head's own, in body space): collars and ties sat on it
+  if (A) { const hc = J.headC, nk = (FACES[id] && FACES[id].neck) || 1; oldT.add(limb([hc[0], hc[1] - 0.04, hc[2] - 0.03], [hc[0], hc[1] - 0.21, hc[2] - 0.03], 0.046 * nk, 0.053 * nk), { k: 0.03 }); }
   }
   if (!A) {
   // wrinkles across the belly and under the arms
@@ -327,9 +329,24 @@ function sculptBody(spec, J) {
     // the butcher: leather apron over a stained vest, bare arms, a cleaver's
     // worth of blood on all of it
     const apronC = clothCol(L.coat.color, spec.seed + 6, { stain: [0.28, 0.04, 0.03], stainAmt: 0.85 });
+    if (A) {
+      // on the real body: a leather sheet lying on the vest from the chest
+      // down over the belly and across the lap, stiff, its hem uneven
+      const G = A.body, top = J.chest[1] + 0.09;
+      const half = (y) => 0.13 * sw + Math.max(0, top - 0.12 - y) * 0.12;
+      const apron = { d: (x, y, z) => Math.max(G(x, y, z) - (T + 0.009), -(G(x, y, z) - T + 0.001), Math.abs(x) - half(y), y - top, 0.47 - y - noise3(x * 30, 0, z * 30, 8) * 0.02, -z + 0.03), bound: [0, 0.8, 0.18, 0.42] };
+      sc.add(apron, { col: apronC, mat: M_LEATHER, k: 0.002, bone: B.spine, skin: realSkin(A) });
+      sc.parts[sc.parts.length - 1].noSettle = true;
+      for (const s of [1, -1]) {
+        const a = restOn(G, [s * 0.075, top - 0.005, 0.1], T + 0.006), c = restOn(G, [s * 0.045, J.neck[1] + 0.02, J.neck[2] - 0.03], T + 0.004);
+        sc.add(limb(a, c, 0.006, 0.006), { col: apronC, mat: M_LEATHER, k: 0.004, bone: B.chest });
+        sc.parts[sc.parts.length - 1].noSettle = true;
+      }
+    } else {
     sc.add({ d: (x, y, z) => Math.max(ellipsoid([0, 0.78, 0.02], [0.165 * sw, 0.36, 0.128 * dp + 0.03]).d(x, y, z), 0.035 - z, Math.abs(x) - 0.15 * sw - (1.04 - y) * 0.03), bound: [0, 0.78, 0.1, 0.4] }, { col: apronC, mat: M_LEATHER, k: 0.006, bone: B.spine });
     // the strap round the neck and its brass ring
     for (const s of [1, -1]) sc.add(limb([s * 0.07, 1.02, 0.1], [s * 0.04, 1.13, -0.02], 0.007, 0.007), { col: apronC, mat: M_LEATHER, k: 0.004, bone: B.chest });
+    }
     bloodPaint(sc, spec.seed, { c: [0, 0.8, 0.14], r: [0.14, 0.2, 0.02] }, 1.6);
     bloodPaint(sc, spec.seed + 3, { c: [0, 0.82, 0.28], r: [0.24, 0.05, 0.12] }, 1.2);
     // forearm hair and the scar along one arm
@@ -417,12 +434,25 @@ function realBody(sc, spec, J, A, o) {
   }
 }
 
+// the rig's skin weights from the real body's grid
+function realSkin(A) {
+  const names = A.info.bones, W = A.weights;
+  const gone = names.map((n) => /^(hand|foot|head|jaw)/.test(n));
+  return (x, y, z) => {
+    const w = W(x, y, z), out = [];
+    for (let i = 0; i < w.length; i++) if (w[i] > 0.01 && !gone[i]) out.push([B[names[i]], w[i]]);
+    return out.length ? out : [[B.chest, 1]];
+  };
+}
+
 // move the clothing details (placed on the old torso) onto the real one
-function settleDetails(sc, A) {
+function settleDetails(sc, A, J = null) {
   if (!A || !sc.oldTorso) return;
-  const real = { d: (x, y, z) => sc.dist(x, y, z, sc.parts.slice(0, 1)) };
+  // the real body as dressed, and above the collar line its bare neck
+  const p0 = sc.parts.slice(0, 1);
+  const real = { d: (x, y, z) => Math.min(sc.dist(x, y, z, p0), A.body(x, y, z)) };
   const old = sc.oldTorso;
-  const x0 = -0.22, y0 = 0.55, h = 0.01, nx = 45, ny = 66;
+  const x0 = -0.22, y0 = 0.55, h = 0.01, nx = 45, ny = 72;
   const sh = new Float32Array(nx * ny);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const x = x0 + i * h, y = y0 + j * h;
@@ -446,10 +476,26 @@ function settleDetails(sc, A) {
     return mix(mix(g(0, 0), g(1, 0), fx), mix(g(0, 1), g(1, 1), fx), fy);
   };
   let maxS = 0; for (const v of sh) maxS = Math.max(maxS, Math.abs(v));
+  // round the neck the old and the real differ in shape, not just depth (the
+  // real jaw overhangs the collar line): each piece there is moved whole,
+  // along the real body's gradient, to lie as far off it as it lay off the old
+  const neckY = J ? J.neck[1] - 0.03 : 9;
   for (let p = sc.detailStart; p < sc.parts.length; p++) {
     const P = sc.parts[p];
     if (P.noSettle) continue;
     const d0 = P.d;
+    const b0 = P.bound;
+    if (b0[1] > neckY) {
+      const c = [b0[0], b0[1], b0[2]];
+      const off = Math.max(0.003, old.dist(c[0], c[1], c[2]));
+      const c2 = restOn(A.body, c, off);
+      const dx = c2[0] - c[0], dy = c2[1] - c[1], dz = c2[2] - c[2];
+      P.d = (x, y, z) => d0(x - dx, y - dy, z - dz);
+      const c0 = P.col;
+      if (typeof c0 === 'function') P.col = (x, y, z, n) => c0(x - dx, y - dy, z - dz, n);
+      P.bound = [b0[0] + dx, b0[1] + dy, b0[2] + dz, b0[3]];
+      continue;
+    }
     P.d = (x, y, z) => d0(x, y, z - shift(x, y));
     const c0 = P.col;
     if (typeof c0 === 'function') P.col = (x, y, z, n) => c0(x, y, z - shift(x, y), n);
@@ -606,7 +652,7 @@ function sculptHead(spec) {
   }
   // the mouth: lips (or the dealer's grin), a slit and a dark cavity
   const my = A ? A.info.biteY : -0.056 * lf;
-  if (f.grin) sculptGrin(sc, spec, my, skin);
+  if (f.grin) sculptGrin(sc, spec, my, skin, G, onFace);
   else if (A) {
     // the real lips, parted by a cut along the mouth line, the dark behind
     const tz = A.info.teethZ;
@@ -655,7 +701,11 @@ function sculptHead(spec) {
   } else if (f.cauli) {
     // the butcher's cauliflower ears: lumps on the real ear's rim
     const ex = A.info.earX || 0.072;
-    for (const s of [1, -1]) sc.add(displace(ellipsoid([s * ex, 0.008, -0.012], [0.007, 0.013, 0.01]), (x, y, z) => noise3(x * 400, y * 400, z * 400, 5), 0.0022), S({ bone: H, k: 0.004 }));
+    for (const s of [1, -1]) {
+      const lump = displace(ellipsoid([s * (ex - 0.007), 0.008, -0.012], [0.009, 0.016, 0.012]), (x, y, z) => noise3(x * 400, y * 400, z * 400, 5), 0.0022);
+      // a swelling of the ear itself, not a lump stuck on it
+      sc.add({ d: (x, y, z) => Math.max(lump.d(x, y, z), G(x, y, z) - 0.0035), bound: lump.bound }, S({ bone: H, k: 0.003 }));
+    }
   }
   // marks: scars, stubble, freckles, wrinkles, bruises, sweat, the bandage
   if (f.scar) {
@@ -663,9 +713,17 @@ function sculptHead(spec) {
     sc.sub(chain(pts, [0.0015, 0.002, 0.002, 0.0015]), { bone: H, k: 0.003, col: [0.62, 0.32, 0.3], mat: M_SKIN_WET });
     sc.paint(chain(pts, [0.004, 0.005, 0.005, 0.004]), [0.66, 0.38, 0.34, 0.7]);
   }
-  if (f.stubble) sc.paint({ d: (x, y, z) => (y < -0.03 && z > -0.02 && !(Math.abs(x) < 0.025 && y > -0.07 && z > 0.085) ? -1 : 1), bound: [0, -0.07, 0.04, 0.12] },
+  if (f.stubble && A) {
+    // a beard shadow along the jaw, chin and upper lip, its edge ragged and
+    // fading over the cheeks; the lips themselves bare
+    const by = A.info.biteY, tz = A.info.teethZ;
+    const edge = (x, y, z) => by + 0.03 - Math.abs(x) * 0.2 + (noise3(x * 90, y * 90, z * 90, 17) - 0.5) * 0.012;
+    const lips = lipLens(by, tz, 0.024, 0.009);
+    sc.paint({ d: (x, y, z) => (y < edge(x, y, z) + 0.006 && z > -0.03 && lips(x, y, z) > 0.001 ? -1 : 1), bound: [0, by, 0.03, 0.12] },
+      (x, y, z) => { const fade = smoothstep(0.006, -0.008, y - edge(x, y, z)); return [spec.skin[0] * 0.42, spec.skin[1] * 0.38, spec.skin[2] * 0.36, (hashHair(x * 2, y * 2, z * 2) ? 0.75 : 0.3) * f.stubble * fade]; });
+  } else if (f.stubble) sc.paint({ d: (x, y, z) => (y < -0.03 && z > -0.02 && !(Math.abs(x) < 0.025 && y > -0.07 && z > 0.085) ? -1 : 1), bound: [0, -0.07, 0.04, 0.12] },
     (x, y, z) => [spec.skin[0] * 0.45, spec.skin[1] * 0.4, spec.skin[2] * 0.38, (hashHair(x * 2, y * 2, z * 2) ? 0.9 : 0.25) * f.stubble]);
-  if (f.freckles) sc.paint({ d: (x, y, z) => (z > 0.05 && y < 0.02 && y > -0.05 && noise3(x * 700, y * 700, z * 700, 31) > 0.8 ? -1 : 1), bound: [0, -0.01, 0.08, 0.08] }, [0.55, 0.3, 0.16, 0.7]);
+  if (f.freckles) sc.paint({ d: (x, y, z) => (z > 0.05 && y < 0.02 && y > -0.05 && noise3(x * 700, y * 700, z * 700, 31) > (A ? 0.84 : 0.8) ? -1 : 1), bound: [0, -0.01, 0.08, 0.08] }, A ? (x, y, z) => [0.58, 0.34, 0.2, 0.45 * smoothstep(0.075, 0.03, Math.hypot(x * 0.8, y + 0.012))] : [0.55, 0.3, 0.16, 0.7]);
   if (!A && (f.wrinkles || f.age > 0.55)) {
     const wk = (f.wrinkles || 0) + Math.max(0, f.age - 0.55);
     // forehead furrows and crow's feet: grooves in the skin
@@ -715,7 +773,9 @@ function sculptHead(spec) {
     const face = A ? (x, y, z) => A.head(x, y, z) - 0.0045 : (x, y, z) => ellipsoid([0, -0.012, 0.04], [0.071, 0.1, 0.071]).d(x, y, z) - 0.004;
     const shell = { d: (x, y, z) => Math.max(Math.abs(face(x, y, z)) - 0.0028, 0.035 - z, y - 0.07), bound: [0, -0.01, 0.07, 0.12] };
     const porc = (x, y, z) => {
-      const crack = Math.abs(noise3(x * 120, y * 120, z * 120, 77) - 0.5) < 0.012 && x > 0 && y > -0.02 ? 0.25 : 1;
+      const crack = A
+        ? 1 - 0.7 * smoothstep(0.022, 0.006, Math.abs(noise3(x * 45, y * 45, z * 45, 77) - 0.5)) * smoothstep(0.005, 0.03, x) * smoothstep(-0.03, 0.0, y)
+        : Math.abs(noise3(x * 120, y * 120, z * 120, 77) - 0.5) < 0.012 && x > 0 && y > -0.02 ? 0.25 : 1;
       return mulc([0.9, 0.87, 0.82], crack * (0.95 + noise3(x * 50, y * 50, z * 50, 2) * 0.08));
     };
     sc.add(shell, { col: porc, mat: M_PORCELAIN, bone: H, k: 0.002 });
@@ -744,7 +804,7 @@ function lipLens(my, tz, hw, hh) {
   };
 }
 
-function sculptGrin(sc, spec, my, skin) {
+function sculptGrin(sc, spec, my, skin, G = null, onFace = (p) => p) {
   const H = B.head, JW = B.jaw;
   const W = 0.052;
   const top = (u) => my + 0.006 + u * u * 0.024;
@@ -759,12 +819,16 @@ function sculptGrin(sc, spec, my, skin) {
   };
   // the lips: thin dark bands bordering the cut
   const lip = [0.32, 0.12, 0.12];
-  sc.add({ d: (x, y, z) => Math.max(Math.abs(grinD(x, y, z) + 0.001) - 0.0035, ellipsoid([0, my, 0.05], [0.07, 0.05, 0.06]).d(x, y, z)), bound: [0, my + 0.01, 0.07, 0.08] }, { col: lip, mat: [0.4, 0, 0.6], bone: H, k: 0.003 });
+  // on the real face the lips stay in the skin: a band no thicker than the
+  // flesh it is cut through
+  const skinBand = G ? (x, y, z) => Math.max(G(x, y, z) - 0.0025, -G(x, y, z) - 0.009) : () => -1;
+  sc.add({ d: (x, y, z) => Math.max(Math.abs(grinD(x, y, z) + 0.001) - 0.0035, ellipsoid([0, my, 0.05], [0.07, 0.05, 0.06]).d(x, y, z), skinBand(x, y, z)), bound: [0, my + 0.01, 0.07, 0.08] }, { col: lip, mat: [0.4, 0, 0.6], bone: H, k: 0.003 });
   sc.sub({ d: grinD, bound: [0, my + 0.01, 0.08, 0.07] }, { col: [0.1, 0.02, 0.02], mat: M_INSIDE, bone: JW, k: 0.002 });
   sc.sub(ellipsoid([0, my + 0.002, 0.06], [0.045, 0.012, 0.03]), { col: [0.09, 0.02, 0.02], mat: M_INSIDE, bone: JW, k: 0.004 });
   // stretched skin: tension lines fanning from the corners
   for (const s of [1, -1]) for (let i = 0; i < 3; i++) {
-    sc.sub(limb([s * (W - 0.002), my + 0.03 + i * 0.004, 0.074 - i * 0.004], [s * (W + 0.012), my + 0.032 + i * 0.008, 0.06 - i * 0.006], 0.0012, 0.0008), { col: mulc(spec.skin, 0.6), mat: M_SKIN, bone: H, k: 0.002 });
+    const a = [s * (W - 0.002), my + 0.03 + i * 0.004, 0.074 - i * 0.004], b2 = [s * (W + 0.012), my + 0.032 + i * 0.008, 0.06 - i * 0.006];
+    sc.sub(limb(G ? onFace(a, -0.0004) : a, G ? onFace(b2, -0.0004) : b2, G ? 0.0009 : 0.0012, G ? 0.0005 : 0.0008), { col: mulc(spec.skin, G ? 0.8 : 0.6), mat: M_SKIN, bone: H, k: 0.002 });
   }
 }
 
@@ -780,10 +844,9 @@ function sculptHair(sc, spec, lf, A = null) {
     return;
   }
   const hc = hex(L.hair.color);
-  const col = (x, y, z) => {
-    const s = noise3(x * 30, y * 300, z * 30, 41);
-    return mulc(hc, 0.7 + s * 0.6);
-  };
+  const col = A
+    ? (x, y, z) => mulc(hc, 0.72 + noise3(Math.atan2(x, z) * 9, y * 25, 0, 41) * 0.5 + noise3(x * 400, y * 60, z * 400, 42) * 0.12)
+    : (x, y, z) => mulc(hc, 0.7 + noise3(x * 30, y * 300, z * 30, 41) * 0.6);
   const mat = st === 'slick' ? M_HAIR_SLICK : M_HAIR;
   const thick = st === 'short' ? 0.006 : st === 'slick' ? 0.0055 : st === 'messy' ? 0.011 : 0.009;
   // hairline: above the forehead, round the temples, down behind the ears
@@ -810,27 +873,35 @@ function sculptHair(sc, spec, lf, A = null) {
     return Math.sin(a * 60 + y * 80) * 0.5 + (fbm3(x * 50, y * 50, z * 50, 5, 2) - 0.5) * 2;
   };
   sc.add(displace({ d: (x, y, z) => Math.max(shell(x, y, z), line(x, y, z)), bound: [0, 0.02, -0.01, 0.14] }, flow, A ? 0.0009 : 0.0015), { col, mat, bone: B.head, k: 0.006, boneW: 1 });
+  const hs = A ? A.info.scale : 1;            // the real heads run a little larger
   if (st === 'bun' || st === 'greybun') {
-    sc.add(displace(ellipsoid([0, 0.06, -0.108], [0.034, 0.03, 0.026]), (x, y, z) => Math.sin(Math.atan2(y - 0.06, x) * 12 + Math.hypot(x, y - 0.06) * 300) * 0.6, 0.0018), { col, mat, bone: B.head, k: 0.01 });
+    sc.add(displace(ellipsoid([0, 0.06 * hs, -0.108 * hs], [0.034, 0.03, 0.026]), (x, y, z) => Math.sin(Math.atan2(y - 0.06, x) * 12 + Math.hypot(x, y - 0.06) * 300) * 0.6, 0.0018), { col, mat, bone: B.head, k: 0.01 });
     // a pin through it
-    sc.add(limb([-0.04, 0.075, -0.1], [0.04, 0.07, -0.11], 0.0016, 0.0016), { col: [0.6, 0.55, 0.45], mat: M_METAL, bone: B.head, k: 0.001 });
+    sc.add(limb([-0.04, 0.075 * hs, -0.1 * hs], [0.04, 0.07 * hs, -0.11 * hs], 0.0016, 0.0016), { col: [0.6, 0.55, 0.45], mat: M_METAL, bone: B.head, k: 0.001 });
   }
   if (st === 'long') {
     // a curtain past the ears onto the shoulders
     const curtain = (x, y, z) => {
-      const r = 0.083 + (y < -0.05 ? (-0.05 - y) * 0.25 : 0);
+      const r = 0.083 * hs + (y < -0.05 ? (-0.05 - y) * 0.25 : 0);
       const d = Math.hypot(x / 1.0, (z + 0.015) / 1.15) - r;
       return Math.max(Math.abs(d) - 0.008, y - 0.02, -0.17 - y, z - 0.03 + Math.max(0, -y) * 0.15);
     };
     sc.add(displace({ d: curtain, bound: [0, -0.07, -0.02, 0.15] }, (x, y, z) => Math.sin(Math.atan2(x, z) * 70 + noise3(x * 30, y * 30, z * 30, 9) * 4), 0.002), { col, mat, bone: B.head, k: 0.008 });
   }
   if (st === 'messy') for (let i = 0; i < 9; i++) {
-    const a = i * 0.7 - 2.6, p = [Math.sin(a) * 0.07, 0.08 + noise3(i, 0, 0, 3) * 0.03, Math.cos(a) * 0.07];
-    sc.add(limb(p, v3.add(p, [Math.sin(a) * 0.02, 0.012, Math.cos(a) * 0.02 + 0.01]), 0.006, 0.0015), { col, mat, bone: B.head, k: 0.006 });
+    const a = i * 0.7 - 2.6;
+    let p = [Math.sin(a) * 0.07, 0.08 + noise3(i, 0, 0, 3) * 0.03, Math.cos(a) * 0.07];
+    if (A) {
+      // tufts lying on the real scalp, swept back: matted, not spiked
+      p = restOn(A.head, p, thick * 0.6);
+      const dir = v3.norm([Math.sin(a) * 0.6, 0.35, Math.cos(a) * 0.4 - 0.7]);
+      sc.add(limb(p, v3.add(p, v3.mul(dir, 0.02)), 0.007, 0.003), { col, mat, bone: B.head, k: 0.008 });
+    } else sc.add(limb(p, v3.add(p, [Math.sin(a) * 0.02, 0.012, Math.cos(a) * 0.02 + 0.01]), 0.006, 0.0015), { col, mat, bone: B.head, k: 0.006 });
   }
   if (st === 'short' || st === 'slick') for (const s of [1, -1]) {
     // sideburns
-    sc.paint(rbox([s * 0.074, -0.01, 0.03], [0.01, 0.02, 0.009], 0.004), [hc[0] * 0.9, hc[1] * 0.9, hc[2] * 0.9, 0.85], { mat });
+    // (the real heads' hairline already runs down in front of the ears)
+    if (!A) sc.paint(rbox([s * 0.074, -0.01, 0.03], [0.01, 0.02, 0.009], 0.004), [hc[0] * 0.9, hc[1] * 0.9, hc[2] * 0.9, 0.85], { mat });
   }
 }
 
@@ -1144,7 +1215,7 @@ export function* buildCharacter(id, look, q = 1, keepParts = false) {
   // body
   const body = sculptBody(spec, J);
   sculptNeckwear(body, spec);
-  settleDetails(body, ANAT[id]);
+  settleDetails(body, ANAT[id], J);
   const gBody = yield* meshSculpt(body, [-0.42, 0.0, -0.3], [0.42, 1.24, 0.72], 0.0085 * res);
   _pt('body', t0); t0 = performance.now();
   // head (in head space, moved to its place)

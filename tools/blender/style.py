@@ -85,6 +85,20 @@ def detail(cid, part, p, nrm, col, mat, R, e, meta):
         hc = J.get('headC', np.array([0, 1.258, 0.016], np.float32))
         q = p - hc
         lf = F.get('longFace', 1)
+        AN = meta.get('anat')
+        # the real heads (mh.py) have their own mouth line and face depth:
+        # put each mark on the face where it really is
+        mouthY = AN['biteY'] if AN else -0.056 * lf
+        fr = q[:, 2] > 0.02
+        def onface(x, y):
+            if not AN: return None
+            m = fr & (np.abs(q[:, 0] - x) < 0.003) & (np.abs(q[:, 1] - y) < 0.003)
+            return float(q[m, 2].max()) if m.any() else None
+        def snap(a):
+            a = np.array(a, np.float64)
+            z = onface(a[0], a[1])
+            if z is not None: a[2] = z - 0.001
+            return a
         front = smoothstep(0.03, 0.08, q[:, 2])
         # forehead furrows
         fh = smoothstep(0.035, 0.06, q[:, 1]) * (1 - smoothstep(0.1, 0.12, q[:, 1])) * front
@@ -100,17 +114,18 @@ def detail(cid, part, p, nrm, col, mat, R, e, meta):
             disp -= skin * m * ridge(ang * 5.5 + fbm(ps * 40, 2), 3) * 0.0004 * smoothstep(0.2, 0.9, wr)
         # nasolabial folds: deep in the gaunt
         for s in (1, -1):
-            a0 = np.array([s * 0.017, -0.012 * lf, 0.088]); a1 = np.array([s * 0.036, -0.07 * lf, 0.07])
+            if AN: a0 = snap([s * 0.019, mouthY + 0.038, 0]); a1 = snap([s * 0.032, mouthY - 0.016, 0])
+            else: a0 = np.array([s * 0.017, -0.012 * lf, 0.088]); a1 = np.array([s * 0.036, -0.07 * lf, 0.07])
             t, dd, _, _ = seg_param(q, a0, a1)
             disp -= skin * np.exp(-(dd / 0.0028) ** 2) * (0.0007 + gaunt * 0.0008) * front
             c *= 1 - (skin * np.exp(-(dd / 0.004) ** 2) * 0.18 * front)[:, None]
         # lips: vertical cracks; chapped, darker
-        mouth = np.exp(-((q[:, 1] + 0.056 * lf) / 0.012) ** 2) * np.exp(-(q[:, 0] / 0.03) ** 2) * front
+        mouth = np.exp(-((q[:, 1] - mouthY) / 0.012) ** 2) * np.exp(-(q[:, 0] / 0.03) ** 2) * front
         disp -= mouth * ridge(q[:, 0] * 900 + fbm(ps * 200, 2) * 2, 5) * 0.00012
         # stubble / beard shadow
         stb = F.get('stubble', 0) + (0.5 if cid == 'dealer' else 0)
         if stb:
-            jawm = smoothstep(-0.02, -0.06 * lf, q[:, 1]) * smoothstep(0.0, 0.04, q[:, 2] + 0.03)
+            jawm = smoothstep(mouthY + 0.036, mouthY - 0.004, q[:, 1]) * smoothstep(0.0, 0.04, q[:, 2] + 0.03)
             dots = smoothstep(0.45, 0.8, ufbm(ps * 1400, 1))
             c *= 1 - (skin * jawm * stb * (0.18 + dots * 0.25))[:, None]
         # sunken, bruised sockets for the haunted ones
@@ -122,7 +137,8 @@ def detail(cid, part, p, nrm, col, mat, R, e, meta):
                 c *= 1 - (m * sock * 0.35)[:, None] * np.array([0.6, 0.85, 0.7])
         # scars (the butcher's): a raised, pale welt across the cheek
         if F.get('scar'):
-            t, dd, _, _ = seg_param(q, [0.02, 0.05, 0.08], [0.065, -0.03, 0.06])
+            s0, s1 = ([0.02, 0.05, 0.08], [0.065, -0.03, 0.06]) if not AN else (snap([0.02, 0.05, 0]), snap([0.062, -0.03, 0]))
+            t, dd, _, _ = seg_param(q, s0, s1)
             m = np.exp(-(dd / 0.0018) ** 2) * skin
             disp += m * 0.0005 + np.exp(-(dd / 0.004) ** 2) * skin * ridge(t * 22, 2) * 0.0002
             c = c * (1 - m[:, None] * 0.5) + m[:, None] * 0.5 * np.array([0.78, 0.52, 0.5])

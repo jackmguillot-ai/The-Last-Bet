@@ -437,7 +437,7 @@ def sdf_grid(v, t, lo, hi, h, pockets=0, eyes=None):
         if eyes is not None:
             g = lo + np.stack(np.nonzero(filled), 1) * h
             far = np.ones(len(g), bool)
-            for e in eyes: far &= np.linalg.norm(g - e, axis=1) > 0.024
+            for e in eyes: far &= np.linalg.norm(g - e, axis=1) > 0.0135
             f2 = np.zeros_like(filled); f2[tuple(np.nonzero(filled)[i][far] for i in range(3))] = True
             filled = f2
         print('  pockets filled', int(filled.sum()))

@@ -35,10 +35,11 @@ for (const j of jobs) {
   const t = Date.now();
   // the real anatomy (tools/blender/mh.py), when it has been built
   const lba = path.join(OUT, 'char_' + j.id, 'anat.lba');
-  setAnatomy(j.id, fs.existsSync(lba) && !process.env.BP_OLD ? parseLBA(fs.readFileSync(lba)) : null);
+  const anat = fs.existsSync(lba) && !process.env.BP_OLD ? parseLBA(fs.readFileSync(lba)) : null;
+  setAnatomy(j.id, anat);
   const b = runNow(buildCharacter(j.id, j.look, Q, true));
   const dir = path.join(OUT, 'char_' + j.id); fs.mkdirSync(dir, { recursive: true });
-  const meta = { kind: 'character', id: j.id, q: Q, bones: BONE_NAMES, J: b.J, eyeC: b.eyeC, hand: b.hand, spec: b.spec, parts: [], trans: [], monocle: null };
+  const meta = { kind: 'character', id: j.id, q: Q, bones: BONE_NAMES, J: b.J, eyeC: b.eyeC, hand: b.hand, spec: b.spec, anat: anat ? anat.info : null, parts: [], trans: [], monocle: null };
   for (const p of b.parts) meta.parts.push({ name: p.name, ...writeGeo(path.join(dir, p.name), p.geo) });
   b.trans.forEach((tr, i) => meta.trans.push({ name: 'trans' + i, kind: tr.kind, opacity: tr.opacity, ...writeGeo(path.join(dir, 'trans' + i), tr.geo) }));
   if (b.monocle) meta.monocle = { name: 'monocle', ...writeGeo(path.join(dir, 'monocle'), b.monocle) };
