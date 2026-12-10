@@ -4,9 +4,16 @@
 // A revolver with six chambers, some of them live. Every pull of the trigger
 // is auctioned: sealed bids, highest takes the gun, lowest is exposed, every
 // bid feeds the pot. The holder aims at someone else (pays nothing on an
-// empty round) or at themselves (an empty round pays a share of the pot that
-// grows with the odds against them). Three lives each. Bribes go to the
-// house, not the pot.
+// empty round; the killing shot takes the victim's table money) or at
+// themselves (an empty round pays a share of the pot that grows with the odds
+// against them). Three lives each. Bribes go to the house, not the pot.
+//
+// Only what you bring to the table can be lost: what you carry and kept back
+// is yours whatever happens. Before every reload the dealer opens THE DOOR:
+// anyone may cash out and leave the night alive with their table money. A
+// night is three cylinders at most; the last is THE LAST BET (the second,
+// when only two are left). Whoever is still breathing at the end shares the pot by lives
+// left; a lone survivor takes all of it.
 
 export const CHAMBER = Object.freeze({
   CHAMBERS: 6,
@@ -19,6 +26,8 @@ export const CHAMBER = Object.freeze({
   AIM_MS: 8000,             // the winner's aim
   COMMIT_MS: 2600,          // once the holder commits, what is left of the aim window
   SHARE: 0.9,               // self-survive pays floor(SHARE x p x pot)
+  CYLINDERS: 3,             // loadings in a night, at most; the last is THE LAST BET
+  DOOR_MS: 10000,           // THE DOOR: before a reload, anyone may cash out
   BRIBE_RISE: 1.5,          // each purchase raises that bribe's price 50%
 });
 
@@ -46,6 +55,8 @@ export const CHAMBER_T = Object.freeze({
   SECOND_MS: 1200,          // the hammer thumbed back again
   FINAL_MS: 5200,           // THE LAST BET: the lights go down
   CASCADE_MS: 3200,         // the pot slides to the survivor
+  CASHOUT_MS: 2200,         // a player takes their money off the table and sits back
+  BOUNTY_MS: 1600,          // the dead player's money slides to whoever shot them
 });
 
 // ------------------------------------------------------------------ bribes
@@ -111,6 +122,32 @@ export const maxBringIn = (carried) => Math.max(0, Math.min(CHAMBER.BRING_MAX, M
 export function survivorBank(stake, bring, own) {
   return Math.max(0, Math.floor((stake || 0) - (bring || 0) + (own || 0)));
 }
+// What anyone leaves the night with, dead, cashed out or still breathing:
+// the pocket (what they carried and kept back, never at risk) plus their own
+// money still on the table (none, for the dead), never less than the floor
+// everyone is left with (TABLE.STARTING_BALANCE).
+export function leaveWith(stake, bring, own, floor = 0) {
+  return Math.max(floor, survivorBank(stake, bring, own));
+}
+
+// The end of the night with more than one still breathing: the pot is shared
+// by lives left (a life is a share), each share down to $10; what rounding
+// leaves goes to whoever has the most lives (the first such, in seat order).
+// alive: [{ id, lives }]. Returns [{ id, amount }].
+export function splitPot(pot, alive) {
+  const lives = alive.reduce((n, a) => n + Math.max(0, a.lives | 0), 0);
+  if (!(pot > 0) || !alive.length) return alive.map((a) => ({ id: a.id, amount: 0 }));
+  const out = alive.map((a) => ({ id: a.id, amount: lives > 0 ? Math.floor((pot * Math.max(0, a.lives | 0)) / lives / 10) * 10 : Math.floor(pot / alive.length / 10) * 10 }));
+  const rest = Math.floor(pot) - out.reduce((n, x) => n + x.amount, 0);
+  let best = 0;
+  alive.forEach((a, i) => { if ((a.lives | 0) > (alive[best].lives | 0)) best = i; });
+  out[best].amount += rest;
+  return out;
+}
+
+// Is this loading THE LAST BET? The third (CYLINDERS-th), or the second
+// once only two are left breathing (a night always has more than one).
+export const isFinalLoading = (loadingNo, alive) => loadingNo >= CHAMBER.CYLINDERS || (alive <= 2 && loadingNo >= 2);
 
 // ------------------------------------------------------------------ bids
 export function bidRefusal(amount, chips) {
@@ -163,10 +200,12 @@ export function settleAuction(bids, shuffle) {
 }
 
 // ------------------------------------------------------------------ the cylinder
-// How many live rounds a loading carries: fewer early in the night, more
-// later, never fewer than one or more than four. r: a number in [0, 1).
+// How many live rounds a loading carries: two to start, three after, one
+// more now and then; never fewer than one or more than four. (A night is
+// three loadings: every live round in a cylinder is fired before the next,
+// so this is how much killing a night holds.) r: a number in [0, 1).
 export function liveFor(loadingNo, r) {
-  const base = Math.min(4, 1 + Math.floor((Math.max(1, loadingNo) - 1) / 2));
+  const base = Math.min(3, 1 + Math.max(1, loadingNo));
   return Math.max(1, Math.min(4, base + (r < 0.35 ? 1 : 0)));
 }
 // six chambers, `live` of them live, in an order only the authority knows

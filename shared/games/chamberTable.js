@@ -1,8 +1,10 @@
 // ChamberNight: a night of THE CHAMBER at the authoritative table.
 // The rules are chamber.js's; this is the night around them: the money (the
-// house's allowance first, then your own), the loadings, every pull of the
-// trigger (sealed bids under brass cups, the reveal, the aim, the bribes, the
-// shot), lives, revivals and deaths, THE LAST BET and the survivor's pot.
+// house's allowance first, then your own; only what you brought in is ever at
+// risk), the loadings (three at most), every pull of the trigger (sealed bids
+// under brass cups, the reveal, the aim, the bribes, the shot), lives,
+// revivals, deaths and the bounty on them, THE DOOR before every reload, THE
+// LAST BET and the pot shared among whoever is still breathing.
 //
 // Like the other nights it runs inside TableEngine and only talks through it
 // (e._emit, e._say, e._wait...). The order of the rounds in the cylinder, a
@@ -15,7 +17,7 @@ import { makeId } from '../rng.js';
 import {
   CHAMBER, CHAMBER_T, BRIBES, BRIBE_IDS, RESOLVE_ORDER, bribePrice, bribeRefusal, spend, chipsOf,
   survivorBank, bidRefusal, settleAuction, liveFor, loadCylinder, liveLeft, needsReload,
-  publicOdds, selfPayout, sharePct, maxBringIn,
+  publicOdds, selfPayout, sharePct, maxBringIn, leaveWith, splitPot, isFinalLoading,
 } from './chamber.js';
 
 export const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -58,15 +60,22 @@ export class ChamberNight {
     this._wakeFn = null;
     this._th = null;
     this.mopped = false;
+    this.finalLoaded = false;  // THE LAST BET's cylinder is in: when it is spent, the night is over
+    this.forceReload = false;  // two left mid-cylinder: what is left comes out for THE LAST BET
+    this.doorChoice = null;    // THE DOOR: playerId -> 'out' | 'stay' (secret until it shuts)
+    this.deaths = [];          // in the order they died (for the places)
     // the money: the allowance, and what each brought in of their own
     for (const p of engine.alive()) this._open(p);
   }
 
   _open(p) {
     const bring = Math.min(Math.max(0, Math.floor((p.bringIn || 0) / CHAMBER.BRING_STEP) * CHAMBER.BRING_STEP), maxBringIn(p.stake || 0));
-    const a = { allow: CHAMBER.ALLOWANCE, own: bring, bring, lives: CHAMBER.LIVES, damage: 0 };
+    const a = { allow: CHAMBER.ALLOWANCE, own: bring, bring, lives: CHAMBER.LIVES, damage: 0, out: false };
     this.acct.set(p.id, a);
     p.balance = chipsOf(a);
+    // what they kept back is theirs whatever happens tonight: that is what
+    // they carry while they play (and what they leave with if they die)
+    p.bank = leaveWith(p.stake, bring, 0, TABLE.STARTING_BALANCE);
   }
   _sync(p) { const a = this.acct.get(p.id); if (a) p.balance = chipsOf(a); }
   _name(id) { const p = this.e.getPlayer(id); return p ? p.username : 'Someone'; }
@@ -94,30 +103,107 @@ export class ChamberNight {
   // ---------------------------------------------------------------- the night
   async run(token) {
     const e = this.e;
-    if (this.alive().length === 2) await this._lastBet(token);
     while (this.alive().length > 1) {
-      if (needsReload(this.cyl)) await this._load(token);
+      if (this.forceReload || needsReload(this.cyl)) {
+        // THE LAST BET's cylinder is spent: the night is over
+        if (this.finalLoaded) break;
+        // before every reload, the door: anyone may take their money and go
+        if (this.loadingNo > 0) {
+          await this._door(token);
+          if (this.alive().length < 2) break;
+        }
+        if (!this.final && isFinalLoading(this.loadingNo + 1, this.alive().length)) await this._lastBet(token);
+        await this._load(token);
+      }
       await this._pull(token);
       e.round = this.pullNo;
       for (const p of this.alive()) p.roundsSurvived = this.pullNo;
-      if (!this.final && this.alive().length === 2) await this._lastBet(token);
+      // down to two mid-cylinder: what is left in there comes out; the door, then THE LAST BET
+      if (!this.final && this.alive().length === 2 && this.aliveAtLoad > 2) this.forceReload = true;
     }
     await this._payout(token);
     this.phase = 'idle';
     e._markDirty();
   }
 
-  // THE LAST BET: two left. The lights go down, a fresh loading follows.
+  // THE LAST BET: the last cylinder of the night (the third, or sooner when
+  // two are left). The lights go down, a fresh loading follows.
   async _lastBet(token) {
     const e = this.e;
     this.final = true;
     this.phase = 'final';
-    const [a, b] = this.alive();
-    e._emit({ type: 'chamber_final', seats: [a.seat, b.seat], players: [a.id, b.id] });
+    const al = this.alive();
+    e._emit({ type: 'chamber_final', seats: al.map((p) => p.seat), players: al.map((p) => p.id) });
     await e._wait(1400, token);
-    await e._sayWait('chLastBet', { name: a.username, other: b.username }, null, token);
+    if (al.length === 2) await e._sayWait('chLastBet', { name: al[0].username, other: al[1].username }, null, token);
+    else await e._sayWait('chLastCylinder', { n: word(al.length), lc: lower(al.length) }, null, token);
     await e._wait(Math.max(0, CHAMBER_T.FINAL_MS - 1400 - 2600), token);
-    if (this.loadingNo > 0) this.cyl = null;   // a fresh loading, whatever is left in there
+  }
+
+  // ---------------------------------------------------------------- THE DOOR
+  // Before a reload: everyone still breathing chooses, at once and unseen,
+  // to stay or to cash out. Those who go take their own money off the table
+  // (what is left of their bring-in, and their winnings), give the allowance
+  // back, and sit out the rest of the night alive. The pot stays for those
+  // who stay.
+  async _door(token) {
+    const e = this.e;
+    this.phase = 'door';
+    this.doorChoice = new Map();
+    this.deadline = e.now() + CHAMBER.DOOR_MS;
+    const last = isFinalLoading(this.loadingNo + 1, this.alive().length);
+    e.awaiting = { action: 'door', deadline: this.deadline };
+    e._emit({ type: 'chamber_door', open: true, left: CHAMBER.DOOR_MS, last, pot: e.pot });
+    e._emit({ type: 'awaiting', action: 'door', deadline: this.deadline, left: CHAMBER.DOOR_MS, game: 'chamber' });
+    e._say(last ? 'chDoorLast' : 'chDoor', { pot: money(e.pot) });
+    for (const p of this.alive()) if (p.isBot) e._timer(() => this._botDoor(p.id), 1800 + e.rng.next() * 5200);
+    this._checkDoor();
+    await this._sleep(token);
+    this._check(token);
+    e.awaiting = null;
+    e._emit({ type: 'awaiting', action: null });
+    const out = this.alive().filter((p) => this.doorChoice.get(p.id) === 'out');
+    this.phase = 'cashout';
+    e._emit({ type: 'chamber_door', open: false, out: out.map((p) => p.id) });
+    e._markDirty();
+    if (!out.length) await e._sayWait('chDoorShut', {}, null, token);
+    for (const p of out) await this._cashOut(p, token);
+    this.doorChoice = null;
+    this.phase = 'idle';
+    e._markDirty();
+  }
+  _checkDoor() {
+    if (this.phase !== 'door' || !this._wakeFn) return;
+    const open = this.alive().filter((p) => (p.isBot || p.connected) && !this.doorChoice.has(p.id));
+    if (!open.length) this._wake();
+  }
+  door(id, choice) {
+    const e = this.e, p = e.getPlayer(id);
+    if (this.phase !== 'door') return { error: 'The door is shut.' };
+    if (!p || p.status !== STATUS.PLAYING) return { error: null };
+    if (choice !== 'out' && choice !== 'stay') return { error: 'Out, or stay.' };
+    const first = !this.doorChoice.has(id);
+    this.doorChoice.set(id, choice);
+    // everyone sees that they have chosen, never what
+    if (first) e._emit({ type: 'chamber_door_choice', playerId: id, seat: p.seat });
+    this._private(id);
+    e._markDirty();
+    this._checkDoor();
+    return { ok: true };
+  }
+  async _cashOut(p, token) {
+    const e = this.e, a = this.acct.get(p.id);
+    const amount = a.own;
+    a.allow = 0;
+    a.out = true;
+    p.balance = amount;
+    p.status = STATUS.WINNER;           // out of the night, alive
+    p.bank = leaveWith(p.stake, a.bring, amount, TABLE.STARTING_BALANCE);
+    if (this.target === p.id) this.target = null;
+    e._emit({ type: 'chamber_cashout', playerId: p.id, seat: p.seat, amount, net: amount - a.bring, bank: p.bank });
+    e._markDirty();
+    const d = e._say(amount > a.bring ? 'chCashOut' : 'chCashOutPoor', { name: p.username, amount: money(amount) }, p.seat);
+    await e._wait(Math.max(CHAMBER_T.CASHOUT_MS, d), token);
   }
 
   // ---------------------------------------------------------------- the loading
@@ -128,6 +214,9 @@ export class ChamberNight {
       await e._sayWait(this.cyl.length ? 'chReload' : 'chReloadEmpty', {}, null, token);
     }
     this.loadingNo++;
+    this.forceReload = false;
+    this.finalLoaded = this.final;
+    this.aliveAtLoad = this.alive().length;
     const live = this.final ? Math.max(2, liveFor(this.loadingNo, e.rng.next())) : liveFor(this.loadingNo, e.rng.next());
     this.cyl = loadCylinder(live, (a) => e.rng.shuffle(a));
     this.loaded = { live, empty: CHAMBER.CHAMBERS - live };
@@ -369,23 +458,40 @@ export class ChamberNight {
       await e._sayWait(a.lives === 1 ? 'chReviveLast' : 'chRevive', { name: victim.username }, victim.seat, token);
       return;
     }
-    // the third: the end of them. What they had of their own goes in the pot.
+    // the third: the end of them. What they had of their own on the table is
+    // the bounty: it goes to whoever shot them (to the pot, if they did it
+    // themselves). What they kept back in their pocket stays theirs.
     a.damage = CHAMBER.LIVES;
     e._emit({ type: 'chamber_shot', playerId: shooterId, target: targetId, seat: victim.seat, shooterSeat: this._seat(shooterId), live: true, self, lives: 0, damage: a.damage, pot: e.pot });
-    this._kill(victim, { shooter: shooterId, self });
+    const bounty = this._kill(victim, { shooter: shooterId, self });
     await e._wait(T.HIT_MS + 1200, token);
     await e._sayWait(self ? 'chDeathSelf' : 'chDeath', { name: victim.username, shooter: this._name(shooterId) }, victim.seat, token);
+    if (bounty > 0) {
+      e._emit({ type: 'chamber_bounty', playerId: shooterId, seat: this._seat(shooterId), from: targetId, fromSeat: victim.seat, amount: bounty });
+      const d = e._say('chBounty', { name: this._name(shooterId), dead: victim.username, amount: money(bounty) }, this._seat(shooterId));
+      await e._wait(Math.max(CHAMBER_T.BOUNTY_MS, d), token);
+    }
   }
 
+  // Returns the bounty paid (0 if their money went in the pot instead).
   _kill(p, { shooter = null, self = false, forfeit = false } = {}) {
     const e = this.e, a = this.acct.get(p.id);
     const place = e.alive().length;
-    if (a) { e.pot += a.own; a.own = 0; a.allow = 0; a.lives = 0; }
+    let bounty = 0;
+    if (a) {
+      const sa = shooter && !self && !forfeit && this._isAlive(shooter) ? this.acct.get(shooter) : null;
+      if (sa && a.own > 0) { bounty = a.own; sa.own += bounty; this._sync(e.getPlayer(shooter)); }
+      else e.pot += a.own;
+      a.own = 0; a.allow = 0; a.lives = 0;
+      p.bank = leaveWith(p.stake, a.bring, 0, TABLE.STARTING_BALANCE);
+    }
     p.balance = 0;
     p.status = STATUS.ELIMINATED;
     p.place = place;
-    e._emit({ type: 'eliminated', playerId: p.id, seat: p.seat, username: p.username, place, game: 'chamber', shooter, self, forfeit, pot: e.pot });
+    this.deaths.push(p.id);
+    e._emit({ type: 'eliminated', playerId: p.id, seat: p.seat, username: p.username, place, game: 'chamber', shooter, self, forfeit, pot: e.pot, bounty });
     e._markDirty();
+    return bounty;
   }
 
   async _putBack(token) {
@@ -399,26 +505,66 @@ export class ChamberNight {
     e._markDirty();
   }
 
+  // The end of the night: one left takes the pot; more than one share it by
+  // lives left; nobody left (they all went out the door) and the house keeps
+  // it. Everyone still breathing walks out with their own money.
   async _payout(token) {
     const e = this.e;
-    const [w] = this.alive();
+    const al = this.alive();
     this.phase = 'payout';
-    if (!w) { e._markDirty(); return; }
-    const a = this.acct.get(w.id);
-    const amount = e.pot;
-    a.own += amount;
-    e.pot = 0;
-    this._sync(w);
-    e._emit({ type: 'chamber_cascade', playerId: w.id, seat: w.seat, amount });
-    await e._wait(CHAMBER_T.CASCADE_MS, token);
-    if (amount > 0) await e._sayWait('chPaid', { name: w.username, amount: money(amount) }, w.seat, token);
+    const pot = e.pot;
+    if (al.length === 1) {
+      const w = al[0], a = this.acct.get(w.id);
+      a.own += pot;
+      e.pot = 0;
+      this._sync(w);
+      e._emit({ type: 'chamber_cascade', playerId: w.id, seat: w.seat, amount: pot, shares: [{ playerId: w.id, seat: w.seat, amount: pot }] });
+      await e._wait(CHAMBER_T.CASCADE_MS, token);
+      if (pot > 0) await e._sayWait('chPaid', { name: w.username, amount: money(pot) }, w.seat, token);
+    } else if (al.length > 1) {
+      const split = splitPot(pot, al.map((p) => ({ id: p.id, lives: this.acct.get(p.id).lives })));
+      const shares = split.map((x) => ({ playerId: x.id, seat: this._seat(x.id), amount: x.amount }));
+      for (const x of split) { const a = this.acct.get(x.id); a.own += x.amount; this._sync(e.getPlayer(x.id)); }
+      e.pot = 0;
+      e._emit({ type: 'chamber_cascade', playerId: shares[0].playerId, seat: shares[0].seat, amount: pot, shares });
+      await e._wait(CHAMBER_T.CASCADE_MS, token);
+      if (pot > 0) await e._sayWait('chSplit', { n: word(al.length), lc: lower(al.length), amount: money(pot) }, null, token);
+    } else if (pot > 0) {
+      e.pot = 0;
+      e._emit({ type: 'chamber_cascade', playerId: null, seat: null, amount: pot, shares: [], house: true });
+      await e._wait(CHAMBER_T.CASCADE_MS, token);
+      await e._sayWait('chHouseKeeps', { amount: money(pot) }, null, token);
+    }
+    for (const p of al) {
+      const a = this.acct.get(p.id);
+      a.allow = 0;
+      p.balance = a.own;
+      p.status = STATUS.WINNER;
+      p.bank = leaveWith(p.stake, a.bring, a.own, TABLE.STARTING_BALANCE);
+      p.wins += 1;
+    }
+    this._places();
+    for (const p of al) {
+      e._emit({ type: 'winner', playerId: p.id, seat: p.seat, username: p.username, amount: p.balance, bank: p.bank, survived: true, game: 'chamber' });
+      await e._wait(500, token);
+    }
+    e._markDirty();
+  }
+  // places: whoever walked out alive (the door or the end), by what they
+  // took; then the dead, the last to die first
+  _places() {
+    const e = this.e;
+    const walked = e.players.filter((p) => this.acct.has(p.id) && p.status === STATUS.WINNER)
+      .sort((x, y) => this.acct.get(y.id).own - this.acct.get(x.id).own || x.seat - y.seat);
+    walked.forEach((p, i) => { p.place = i + 1; });
+    this.deaths.map((id) => e.getPlayer(id)).filter(Boolean).reverse().forEach((p, i) => { p.place = walked.length + i + 1; });
   }
 
-  // what the survivor walks out with (TableEngine asks): what they carried
-  // and kept back, plus their own money now on the table
+  // what someone walks out with (TableEngine asks): what they carried and
+  // kept back, plus their own money now on the table
   bankFor(p) {
     const a = this.acct.get(p.id);
-    return a ? survivorBank(p.stake, a.bring, a.own) : p.balance;
+    return a ? leaveWith(p.stake, a.bring, a.own, TABLE.STARTING_BALANCE) : p.balance;
   }
   // what they have of their own on the table (the allowance is the house's)
   ownOf(id) { const a = this.acct.get(id); return a ? a.own : 0; }
@@ -431,6 +577,7 @@ export class ChamberNight {
     if (move === 'bribe') return this.buy(id, String(a.bribe || ''), a.target);
     if (move === 'aim') return this.aim(id, a.target);
     if (move === 'fire') return this.fire(id);
+    if (move === 'door') return this.door(id, String(a.choice || ''));
     return { error: 'Unknown move.' };
   }
 
@@ -553,6 +700,7 @@ export class ChamberNight {
         peek: intel && intel.peek && intel.peek.spinNo === this.spinNo ? { live: intel.peek.live } : null,
         whisper: intel ? Object.entries(intel.whisper).map(([playerId, amount]) => ({ playerId, amount })) : [],
         pending: this.pending.filter((x) => x.by === id).map((x) => x.kind),
+        door: this.doorChoice ? this.doorChoice.get(id) || null : null,
       },
     };
   }
@@ -560,6 +708,9 @@ export class ChamberNight {
 
   // ---------------------------------------------------------------- house players
   _threat(p) { const a = this.acct.get(p.id); return a.lives * 1000 + chipsOf(a); }
+  // who a house player would rather shoot: the last life (and the money on
+  // it, the bounty) first, then the wounded, then the threat
+  _prey(p) { const a = this.acct.get(p.id); return (a.lives === 1 ? 20000 + a.own : 0) + (CHAMBER.LIVES - a.lives) * 3000 + this._threat(p) * 0.5 + this.e.rng.next() * 1500; }
   _botBid(id) {
     const e = this.e, p = e.getPlayer(id);
     if (this.phase !== 'bidding' || !p || p.status !== STATUS.PLAYING) return;
@@ -578,6 +729,20 @@ export class ChamberNight {
     if (e.rng.next() < 0.1 && chips - amount > bribePrice('peek', this.sold.peek) * 3) this.buy(id, 'peek');
     this.placeBid(id, Math.min(amount, chipsOf(a)), true);
   }
+  // the door: a house player with something to lose, and few lives to lose
+  // it with, takes the money; the more they are up, the likelier
+  _botDoor(id) {
+    const e = this.e, p = e.getPlayer(id);
+    if (this.phase !== 'door' || !p || p.status !== STATUS.PLAYING) return;
+    const a = this.acct.get(id);
+    const up = a.own - a.bring;
+    let k = 0;
+    if (up > 0) k = 0.12 + (a.lives === 1 ? 0.45 : a.lives === 2 ? 0.12 : 0) + Math.min(0.35, up / 9000);
+    // the pot is worth staying for when there is a lot of it and few to share it
+    const others = this.alive().length - 1;
+    if (e.pot > Math.max(up, 500) * 2 && others <= 2) k *= 0.5;
+    this.door(id, e.rng.next() < k ? 'out' : 'stay');
+  }
   _botAim(id) {
     const e = this.e, p = e.getPlayer(id);
     if (this.phase !== 'aim' || this.committed || !p || p.status !== STATUS.PLAYING) return;
@@ -591,7 +756,8 @@ export class ChamberNight {
       if (known === false) self = pay > 0;                 // they looked: it is empty
       else if (known === true) self = false;
       else self = a.lives >= 2 && odds <= 0.5 && pay >= 300 && e.rng.next() < 0.35 + (pay > 1500 ? 0.25 : 0);
-      const others = this.alive().filter((x) => x.id !== id).sort((x, y) => this._threat(y) - this._threat(x));
+      // finish someone if they can (the bounty is theirs), else the biggest threat
+      const others = this.alive().filter((x) => x.id !== id).sort((x, y) => this._prey(y) - this._prey(x));
       const target = self || !others.length ? id : others[0].id;
       this.aim(id, target);
       if (!self && known !== false && odds >= 0.4 && e.rng.next() < 0.12 && chips > bribePrice('second', this.sold.second) * 2) this.buy(id, 'second');
@@ -640,8 +806,9 @@ export class ChamberNight {
     const seats = e.players.filter((p) => this.acct.has(p.id)).map((p) => {
       const a = this.acct.get(p.id), b = this.bids.get(p.id);
       return {
-        playerId: p.id, seat: p.seat, lives: a.lives, damage: a.damage, allow: a.allow, own: a.own, bring: a.bring,
+        playerId: p.id, seat: p.seat, lives: a.lives, damage: a.damage, allow: a.allow, own: a.own, bring: a.bring, out: !!a.out,
         cup: this.phase === 'bidding' ? (b ? (b.sealed ? 'sealed' : 'down') : null) : null,
+        chose: this.phase === 'door' && this.doorChoice ? this.doorChoice.has(p.id) : false,
       };
     });
     const out = {
@@ -649,8 +816,10 @@ export class ChamberNight {
       nid: this.nid,
       phase: this.phase,
       loadingNo: this.loadingNo,
+      cylinders: CHAMBER.CYLINDERS,
       pullNo: this.pullNo,
       final: this.final,
+      door: this.phase === 'door' ? { left: Math.max(0, this.deadline - now), last: isFinalLoading(this.loadingNo + 1, this.alive().length) } : null,
       counts: { ...c, odds, selfPayout: selfPayout(e.pot, odds), share: sharePct(odds) },
       spent: this.spent.slice(),
       seats,

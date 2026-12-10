@@ -312,6 +312,7 @@ export const LINES = {
     { text: 'Welcome... to The Last Bet.', gesture: 'present' },
     { text: 'Tonight the house lends each of you two thousand. Spend it. It was never yours.', gesture: 'tap' },
     { text: 'Whatever you brought of your own is on the table too. Die, and it stays here.', gesture: 'lean' },
+    { text: 'What you kept in your pocket is yours. Whatever happens to the rest of you.', gesture: 'tilt' },
   ],
   programChamber: [
     { text: 'Tonight... The Chamber. Six chambers. One truth. I do not play. I load, and I watch.', gesture: 'present' },
@@ -322,6 +323,9 @@ export const LINES = {
     { text: 'Aim it at anyone. Aim it at yourself, and live, and the pot pays you. The worse the odds, the more.', gesture: 'lean' },
     { text: 'Three lives each. The first two... I give back. Not as they were.', gesture: 'tilt' },
     { text: 'My services are for sale as well. Bribes. They are paid to me, and they are not cheap.', gesture: 'reach' },
+    { text: 'Finish someone, and what they had on the table is yours.', gesture: 'point' },
+    { text: 'Before every reload I open the door. Take your money and go. Or stay for the pot.', gesture: 'door' },
+    { text: 'Three cylinders a night. The third is the last bet. Whoever still breathes when it is spent shares the pot. One life, one share.', gesture: 'steeple' },
   ],
   chCount: [
     { text: '{live} live. {empty} empty.', gesture: 'tap' },
@@ -416,7 +420,7 @@ export const LINES = {
   chDeath: [
     { text: '{name} is finished. {shooter} saw to it.', gesture: 'lean' },
     { text: 'The third one. Goodbye, {name}.', gesture: 'tilt' },
-    { text: 'Pull a sheet over {name}. Their money stays in the pot.', gesture: 'present' },
+    { text: 'Pull a sheet over {name}. What was in their pocket, they keep. What was on the table, they do not.', gesture: 'present' },
   ],
   chDeathSelf: [
     { text: '{name} bet on themselves. And lost.', gesture: 'lean' },
@@ -456,7 +460,54 @@ export const LINES = {
   ],
   chLastBet: [
     { text: 'Two of you. Only two. This... is the last bet.', gesture: 'present' },
-    { text: '{name}. {other}. Everything left in the pot goes to whoever walks out. The last bet.', gesture: 'present' },
+    { text: '{name}. {other}. Everything in the pot goes to whoever is still breathing when it is spent. The last bet.', gesture: 'present' },
+  ],
+  chLastCylinder: [
+    { text: 'The third cylinder. The last of the night. {n} of you still breathing. This... is the last bet.', gesture: 'present' },
+    { text: 'One cylinder left. When it is empty, whoever is left shares the pot. The last bet.', gesture: 'steeple' },
+    { text: '{n} chairs still warm, and one cylinder to go. The last bet.', gesture: 'stare' },
+  ],
+  chDoor: [
+    { text: 'The door is open. Take what is yours and go. Or stay. The pot is {pot}.', gesture: 'door' },
+    { text: 'Before I reload... anyone leaving? Your money goes with you. The pot stays.', gesture: 'door' },
+    { text: 'The door. Ten seconds. Cowards keep their money. The brave keep the pot.', gesture: 'beckon' },
+    { text: 'Out, or in. {pot} on the table for whoever stays.', gesture: 'present' },
+  ],
+  chDoorLast: [
+    { text: 'Last chance to leave. After this, the last bet. {pot} in the pot.', gesture: 'door' },
+    { text: 'The door, one last time. Walk out with what you have, or stay for {pot}.', gesture: 'beckon' },
+    { text: 'The last bet is next. Anyone who wants to live to spend their money... the door.', gesture: 'door' },
+  ],
+  chDoorShut: [
+    { text: 'Nobody? Good. I hate goodbyes.', gesture: 'chuckle' },
+    { text: 'All of you stay. Greedy. I like that.', gesture: 'rub' },
+    { text: 'The door shuts. Nobody walked.', gesture: 'tap' },
+  ],
+  chCashOut: [
+    { text: '{name} takes {amount} and sits back. Watch, then, {name}.', gesture: 'door' },
+    { text: '{name} walks with {amount}. Clever. Dull, but clever.', gesture: 'tilt' },
+    { text: '{amount}, and out. Goodnight, {name}. For now.', gesture: 'point' },
+    { text: '{name} has had enough. {amount}. The rest of you: that is what you could have had.', gesture: 'present' },
+  ],
+  chCashOutPoor: [
+    { text: '{name} leaves with {amount}. Less than they came with. But breathing.', gesture: 'tilt' },
+    { text: 'Out, {name}? With {amount}? Fear is expensive.', gesture: 'chuckle' },
+    { text: '{name} crawls out with {amount}. Alive counts for something.', gesture: 'lean' },
+  ],
+  chBounty: [
+    { text: '{dead}\'s money is {name}\'s now. {amount}.', gesture: 'point' },
+    { text: '{amount}, from the corpse to {name}. The bounty.', gesture: 'present' },
+    { text: '{name} collects. {amount}. {dead} will not miss it.', gesture: 'savor' },
+    { text: 'To the shooter, the spoils. {amount}, {name}.', gesture: 'rub' },
+  ],
+  chSplit: [
+    { text: '{n} of you still breathing. {amount} in the pot. A share for every life you kept.', gesture: 'present' },
+    { text: 'The last bet is spent. {amount}, split by lives. Count yours.', gesture: 'steeple' },
+    { text: 'Nobody won everything. Nobody lost everything. {amount}, shared out. How disappointing.', gesture: 'tilt' },
+  ],
+  chHouseKeeps: [
+    { text: 'Everyone left. Then the pot is mine. {amount}. Thank you.', gesture: 'savor' },
+    { text: '{amount}, and nobody stayed for it. The house keeps it.', gesture: 'rub' },
   ],
   chPaid: [
     { text: 'The pot. All of it. {amount} to {name}.', gesture: 'present' },

@@ -579,7 +579,7 @@ export const MORE = {
   chDeath: [
     ['{name} is finished. Thank {shooter}.', 'savor'],
     ['That was {name}\'s last. {shooter} is very good at this.', 'chuckle'],
-    ['{name} is done. Their money stays. Their chair stays.', 'caress'],
+    ['{name} is done. Their chair stays. Their table money does not.', 'caress'],
     ['Goodbye, {name}. {shooter} made sure.', 'stare'],
     ['{name}. Over. Somebody close their eyes. Or don\'t.', 'gape'],
   ],
@@ -632,7 +632,7 @@ export const MORE = {
   chLastBet: [
     ['Two left. {name}. {other}. The last bet.', 'present'],
     ['{name} and {other}. Only you two. Everything in the pot. This is the last bet.', 'steeple'],
-    ['Two chairs warm. {name}. {other}. One walks out.', 'stare'],
+    ['Two chairs warm. {name}. {other}. Maybe only one walks out.', 'stare'],
   ],
   chPaid: [
     ['{name} takes the pot. {amount}. It still smells of them.', 'savor'],

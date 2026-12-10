@@ -14,6 +14,7 @@ import { LINES } from '../shared/dealerLines.js';
 import {
   CHAMBER, BRIBES, RESOLVE_ORDER, bribePrice, bribeRefusal, spend, chipsOf, survivorBank, bidRefusal,
   settleAuction, liveFor, loadCylinder, needsReload, publicOdds, selfPayout, sharePct, cleanBringIn, maxBringIn,
+  leaveWith, splitPot, isFinalLoading,
 } from '../shared/games/chamber.js';
 
 const results = [];
@@ -63,6 +64,7 @@ async function until(t, pred, maxMs = 900000, step = 100) {
   return pred();
 }
 const night = (t) => t.e.night;
+const e2s = (t) => t.e.snapshotFor(null).chamber;
 const act = (t, id, a) => t.e.handle(id, { type: 'chamber', ...a });
 const phaseIs = (t, ph) => () => night(t) && night(t).phase === ph;
 // skip the directions and get to the first bids
@@ -82,6 +84,17 @@ function rig(t, rounds) {
 // everyone seals a bid
 function bids(t, map) { for (const [id, amount] of Object.entries(map)) assert.ok(act(t, id, { move: 'bid', amount, seal: true }).ok, `bid ${id} ${amount}`); }
 async function toAim(t) { assert.ok(await until(t, () => night(t).phase === 'aim' && t.e.awaiting && t.e.awaiting.action === 'aim'), 'aim window'); }
+// the next pull clicks empty and empties the cylinder: everyone bids $0, the holder shoots another
+async function emptyPull(t) {
+  rig(t, [false]);
+  const n = night(t);
+  bids(t, Object.fromEntries(n.alive().map((p) => [p.id, 0])));
+  await toAim(t);
+  const other = n.alive().find((p) => p.id !== n.holder);
+  assert.ok(act(t, n.holder, { move: 'aim', target: other.id }).ok);
+  assert.ok(act(t, n.holder, { move: 'fire' }).ok);
+}
+const toDoor = (t) => until(t, () => night(t).phase === 'door' && t.e.awaiting && t.e.awaiting.action === 'door');
 async function nextPull(t, no) { assert.ok(await until(t, () => night(t) && night(t).pullNo === no && night(t).phase === 'bidding'), 'pull ' + no); }
 
 // ======================================================================= rules
@@ -118,7 +131,12 @@ await test('the reload rule: empty, or nothing live left', () => {
     const c = loadCylinder(n, (a) => rng.shuffle(a));
     assert.equal(c.length, 6); assert.equal(c.filter(Boolean).length, n);
   }
-  assert.ok(liveFor(1, 0.9) === 1 && liveFor(9, 0.9) === 4, 'fewer early, more later');
+  assert.ok(liveFor(1, 0.9) === 2 && liveFor(2, 0.9) === 3 && liveFor(9, 0.9) === 3 && liveFor(9, 0.1) === 4, 'fewer early, more later');
+  assert.ok(liveFor(1, 0.1) === 3);
+  // three cylinders a night at most; a duel is two
+  assert.equal(CHAMBER.CYLINDERS, 3);
+  assert.deepEqual([1, 2, 3].map((k) => isFinalLoading(k, 5)), [false, false, true]);
+  assert.deepEqual([1, 2, 3].map((k) => isFinalLoading(k, 2)), [false, true, true]);
   assert.equal(publicOdds(2, 3), 0.4);
 });
 
@@ -161,6 +179,22 @@ await test('bribes: names, windows, who may buy, prices rising 50%, affordabilit
   assert.ok(bribeRefusal('peek', { ...ok, chips: 299 }));
   assert.ok(bribeRefusal('peek', { ...ok, chips: 500, held: 300 }), 'a bid under the cup is not spendable');
   assert.ok(bribeRefusal('favour', ok));
+});
+
+await test('the pocket and the split: only the bring-in is at risk; the pot split by lives', () => {
+  assert.equal(leaveWith(5000, 1000, 0, 1000), 4000, 'die: keep what you did not bring');
+  assert.equal(leaveWith(5000, 1000, 2500, 1000), 6500);
+  assert.equal(leaveWith(1000, 0, 0, 1000), 1000, 'never below the floor');
+  assert.equal(leaveWith(800, 800, 0, 1000), 1000);
+  const sp = splitPot(1000, [{ id: 'a', lives: 3 }, { id: 'b', lives: 1 }, { id: 'c', lives: 2 }]);
+  assert.deepEqual(sp.map((x) => x.amount), [510, 160, 330], 'the odd $10 to the most lives');
+  assert.equal(sp.reduce((s, x) => s + x.amount, 0), 1000);
+  for (let pot = 0; pot < 3000; pot += 77) {
+    const r = splitPot(pot, [{ id: 'a', lives: 2 }, { id: 'b', lives: 2 }, { id: 'c', lives: 1 }]);
+    assert.equal(r.reduce((s, x) => s + x.amount, 0), Math.floor(pot));
+    assert.ok(r.every((x) => x.amount >= 0));
+  }
+  assert.deepEqual(splitPot(0, [{ id: 'a', lives: 1 }]).map((x) => x.amount), [0]);
 });
 
 await test('money: allowance first, then your own; bring-in rules; what the survivor keeps', () => {
@@ -259,16 +293,18 @@ await test('the holder hesitates: the gun swings to the exposed and fires', asyn
   t.e.destroy();
 });
 
-await test('lives: hit and revival twice with growing damage, the third is death; their money feeds the pot', async () => {
+await test('lives: hit and revival twice with growing damage, the third is death; their money is the shooter\'s bounty', async () => {
   const t = table();
   begin(t, ['a', 'b', 'c'], { bring: { c: 500 }, money: { c: 3000 } });
   await toBids(t);
   const { e } = t;
   const n = night(t);
+  let aOwn = 0;
   for (let k = 1; k <= 3; k++) {
     rig(t, [true, false, false, false, false, false]);
     bids(t, { a: 500, b: 0, c: 0 });
     await toAim(t);
+    aOwn = n.acct.get('a').own;
     act(t, 'a', { move: 'aim', target: 'c' }); act(t, 'a', { move: 'fire' });
     assert.ok(await until(t, () => t.ofType('chamber_shot').length === k));
     if (k < 3) {
@@ -285,8 +321,15 @@ await test('lives: hit and revival twice with growing damage, the third is death
   assert.deepEqual([el.playerId, el.game, el.shooter, el.forfeit], ['c', 'chamber', 'a', false]);
   assert.equal(e.getPlayer('c').status, STATUS.ELIMINATED);
   assert.equal(n.acct.get('c').lives, 0);
-  // their own 500 went in the pot (3 x 500 in bids before it)
-  assert.equal(e.pot, 1500 + 500);
+  // their own 500 went to the one who shot them; the pot keeps only the bids
+  assert.equal(e.pot, 1500);
+  assert.equal(el.bounty, 500);
+  assert.equal(n.acct.get('a').own, aOwn + 500);
+  assert.ok(await until(t, () => t.ofType('chamber_bounty').length === 1), 'the bounty slides over');
+  const bo = t.ofType('chamber_bounty');
+  assert.deepEqual([bo[0].playerId, bo[0].from, bo[0].amount], ['a', 'c', 500]);
+  // c carried 3,000 and brought 500: the 2,500 they kept is theirs, dead or not
+  assert.equal(e.getPlayer('c').bank, 2500);
   e.destroy();
 });
 
@@ -325,12 +368,119 @@ await test('THE LAST BET: at two alive the lights go down, a fresh loading, and 
   e.destroy();
 });
 
-await test('two players: THE LAST BET from the start', async () => {
+await test('two players: a duel is two cylinders; THE DOOR, then THE LAST BET on the second', async () => {
   const t = table();
   begin(t, ['a', 'b']);
   await toBids(t);
-  assert.equal(t.ofType('chamber_final').length, 1);
+  const n = night(t);
+  assert.equal(t.ofType('chamber_final').length, 0, 'the first cylinder is an ordinary one');
+  assert.equal(e2s(t).cylinders, 3);
+  await emptyPull(t);
+  assert.ok(await toDoor(t), 'the door opens before the reload');
+  assert.equal(t.ofType('chamber_door').filter((x) => x.open).length, 1);
+  assert.equal(e2s(t).door.last, true, 'the next cylinder is the last');
+  assert.ok(act(t, 'a', { move: 'door', choice: 'stay' }).ok);
+  assert.ok(act(t, 'b', { move: 'door', choice: 'out' }).ok);
+  assert.ok(act(t, 'b', { move: 'door', choice: 'stay' }).ok, 'a choice can change while the door is open');
+  assert.equal(t.ofType('chamber_door_choice').length, 2, 'everyone sees who has chosen, once');
+  assert.ok(!JSON.stringify(t.e.snapshotFor(null)).includes('"stay"'), 'never what');
+  assert.ok(await until(t, () => t.ofType('chamber_final').length === 1), 'THE LAST BET');
+  assert.deepEqual(t.ofType('chamber_door').find((x) => !x.open).out, []);
+  assert.ok(await nextPull(t, 2) || true);
+  assert.equal(n.loadingNo, 2); assert.ok(n.final);
+  assert.equal(act(t, 'a', { move: 'door', choice: 'out' }).error, 'The door is shut.');
   t.e.destroy();
+});
+
+await test('THE DOOR: cash out with your own money, alive; the last one in takes the pot', async () => {
+  const t = table();
+  begin(t, ['a', 'b', 'c'], { bring: { c: 1000 }, money: { c: 3000 } });
+  await toBids(t);
+  const { e } = t;
+  const n = night(t);
+  e.pot = 600;
+  await emptyPull(t);
+  assert.ok(await toDoor(t));
+  assert.equal(e2s(t).door.last, false, 'three alive: the second cylinder is not the last');
+  act(t, 'a', { move: 'door', choice: 'stay' });
+  act(t, 'b', { move: 'door', choice: 'stay' });
+  act(t, 'c', { move: 'door', choice: 'out' });
+  assert.ok(await until(t, () => t.ofType('chamber_cashout').length === 1));
+  const co = t.ofType('chamber_cashout')[0];
+  assert.deepEqual([co.playerId, co.amount, co.net], ['c', 1000, 0]);
+  const c = e.getPlayer('c');
+  assert.equal(c.status, STATUS.WINNER, 'out of the night, alive');
+  assert.equal(c.bank, 3000, 'kept 2,000, took the 1,000 back off the table');
+  assert.equal(n.acct.get('c').allow, 0, 'the allowance goes back to the house');
+  assert.ok(e2s(t).seats.find((s) => s.playerId === 'c').out);
+  assert.equal(n.alive().length, 2);
+  // two left after the door: the next loading is THE LAST BET
+  assert.ok(await until(t, () => t.ofType('chamber_final').length === 1));
+  assert.deepEqual(t.ofType('chamber_final')[0].players.sort(), ['a', 'b']);
+  // b dies: a takes the pot alone
+  await nextPull(t, 2);
+  n.acct.get('b').lives = 1;
+  rig(t, [true, false]);
+  bids(t, { a: 100, b: 0 });
+  await toAim(t);
+  act(t, 'a', { move: 'aim', target: 'b' }); act(t, 'a', { move: 'fire' });
+  assert.ok(await until(t, () => e.phase === PHASE.LOBBY || e.phase === PHASE.ENDED));
+  const cas = t.ofType('chamber_cascade')[0];
+  assert.equal(cas.shares.length, 1); assert.equal(cas.shares[0].playerId, 'a');
+  const over = t.ofType('game_over').pop();
+  assert.deepEqual(over.results.filter((x) => x.survived).map((x) => x.playerId).sort(), ['a', 'c'], 'the walker survived too');
+  // the walker had their moment at the door; the end is for whoever stayed
+  assert.deepEqual(t.ofType('winner').map((x) => x.playerId), ['a']);
+  assert.equal(over.results.find((x) => x.playerId === 'c').bank, 3000);
+  e.destroy();
+});
+
+await test('everyone walks: the house keeps the pot; nobody loses what they carried', async () => {
+  const t = table();
+  begin(t, ['a', 'b'], { bring: { a: 500 }, money: { a: 2000 } });
+  await toBids(t);
+  const { e } = t;
+  e.pot = 400;
+  await emptyPull(t);
+  assert.ok(await toDoor(t));
+  act(t, 'a', { move: 'door', choice: 'out' });
+  act(t, 'b', { move: 'door', choice: 'out' });
+  assert.ok(await until(t, () => e.phase === PHASE.LOBBY || e.phase === PHASE.ENDED));
+  assert.equal(t.ofType('chamber_cashout').length, 2);
+  const cas = t.ofType('chamber_cascade')[0];
+  assert.ok(cas.house); assert.equal(cas.shares.length, 0);
+  assert.equal(t.ofType('chamber_final').length, 0, 'no last bet with nobody at the table');
+  assert.equal(e.getPlayer('a').bank, 2000);
+  assert.equal(e.getPlayer('b').bank, TABLE.STARTING_BALANCE);
+  e.destroy();
+});
+
+await test('the third cylinder is the last: everyone left alive splits the pot by lives', async () => {
+  const t = table();
+  begin(t, ['a', 'b', 'c']);
+  await toBids(t);
+  const { e } = t;
+  const n = night(t);
+  n.loadingNo = 2;          // as if two cylinders had gone by
+  n.acct.get('c').lives = 1;
+  await emptyPull(t);
+  assert.ok(await toDoor(t));
+  assert.equal(e2s(t).door.last, true);
+  assert.ok(await until(t, () => t.ofType('chamber_final').length === 1), 'three alive, the last cylinder');
+  assert.equal(t.ofType('chamber_final')[0].players.length, 3);
+  await nextPull(t, 2);
+  assert.equal(n.loadingNo, 3);
+  e.pot = 1000;
+  await emptyPull(t);       // the last cylinder runs dry: no reload, the night ends
+  assert.ok(await until(t, () => e.phase === PHASE.LOBBY || e.phase === PHASE.ENDED));
+  assert.equal(t.ofType('chamber_load').filter((x) => x.step === 'lay').length, 2, 'no fourth loading');
+  const cas = t.ofType('chamber_cascade')[0];
+  assert.equal(cas.shares.length, 3);
+  assert.equal(cas.shares.reduce((s, x) => s + x.amount, 0), 1000, 'the whole pot, no more');
+  const by = Object.fromEntries(cas.shares.map((x) => [x.playerId, x.amount]));
+  assert.ok(by.c < by.a && by.c < by.b, 'fewer lives, smaller share');
+  assert.equal(t.ofType('game_over').pop().results.filter((x) => x.survived).length, 3);
+  e.destroy();
 });
 
 await test('PEEK and WHISPER: during the bidding, to the buyer alone; RESPIN wipes a PEEK', async () => {
@@ -516,7 +666,7 @@ await test('a night called off (Arka host hand-over) gives every bring-in back i
   t.e.destroy(); r.destroy();
 });
 
-await test('house players play whole nights to the end on their own: money adds up, one survivor', async () => {
+await test('house players play whole nights to the end on their own: three cylinders at most, someone walks out', async () => {
   for (const seed of [1, 2, 3, 5, 8]) {
     const t = table({ seed });
     const { e } = t;
@@ -535,13 +685,17 @@ await test('house players play whole nights to the end on their own: money adds 
     e.disconnect('h');
     assert.ok(await until(t, () => e.phase === PHASE.ENDED || e.phase === PHASE.LOBBY, 3_000_000, 500), 'the night ends (seed ' + seed + ')');
     const over = t.ofType('game_over').pop();
-    assert.equal(over.results.filter((x) => x.survived).length, 1, 'one survivor');
-    // the results count the pulls each lived through; the survivor lived through them all
-    const w = over.results.find((x) => x.survived);
-    assert.ok(w.rounds >= t.ofType('chamber_shot').length - 1 && w.rounds > 0, 'pulls survived: ' + w.rounds);
-    assert.ok(over.results.every((x) => x.rounds <= w.rounds));
-    assert.ok(t.ofType('chamber_shot').length >= 4);
+    const alive = over.results.filter((x) => x.survived);
+    const walked = t.ofType('chamber_cashout').map((x) => x.playerId);
+    assert.ok(alive.length >= 1, 'someone walks out (seed ' + seed + ')');
+    assert.ok(alive.every((x) => x.playerId !== 'h'), 'the dropped human forfeits');
+    assert.ok(t.ofType('chamber_load').filter((x) => x.step === 'lay').length <= CHAMBER.CYLINDERS, 'three cylinders at most');
+    assert.ok(t.ofType('chamber_shot').length >= 2);
     assert.ok(t.ofType('chamber_cascade').length === 1);
+    // the money adds up: every share came from the pot, and the walkers took only their own
+    const cas = t.ofType('chamber_cascade')[0];
+    assert.ok(cas.house || cas.shares.length === alive.length - walked.length);
+    for (const p of e.seated()) assert.ok(p.bank >= TABLE.STARTING_BALANCE, 'never below the floor');
     const kinds = new Set(t.ofType('chamber_bribe').map((b) => b.kind));
     assert.ok(bots.length === 4 && kinds.size >= 0);
     e.destroy();
@@ -551,7 +705,7 @@ await test('house players play whole nights to the end on their own: money adds 
 let fails = 0;
 for (const [s, name, err] of results) {
   if (s === 'ok') console.log('✓ ' + name);
-  else { fails++; console.log('✗ ' + name + '\n   ' + (err && err.stack ? err.stack.split('\n').slice(0, 4).join('\n   ') : err)); }
+  else { fails++; console.log('✗ ' + name + '\n   ' + (err && err.stack ? err.stack.split('\n').slice(0, +(process.env.ERRLINES || 4)).join('\n   ') : err)); }
 }
 console.log(`\n${results.length - fails}/${results.length} passed`);
 if (fails) process.exit(1);
