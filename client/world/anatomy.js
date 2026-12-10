@@ -791,7 +791,11 @@ function sculptHead(spec) {
   if (f.mask) {
     // a porcelain cast of his own face, a few millimetres off the skin
     const face = A ? (x, y, z) => A.head(x, y, z) - 0.0045 : (x, y, z) => ellipsoid([0, -0.012, 0.04], [0.071, 0.1, 0.071]).d(x, y, z) - 0.004;
-    const shell = { d: (x, y, z) => Math.max(Math.abs(face(x, y, z)) - 0.0028, 0.035 - z, y - 0.07), bound: [0, -0.01, 0.07, 0.12] };
+    // on the real head the cast lies solid on the face (no thin gap behind
+    // it for the low-poly rebuild to tear through)
+    const shell = A
+      ? { d: (x, y, z) => Math.max(face(x, y, z) - 0.0028, 0.035 - z, y - 0.07), bound: [0, -0.01, 0.07, 0.12] }
+      : { d: (x, y, z) => Math.max(Math.abs(face(x, y, z)) - 0.0028, 0.035 - z, y - 0.07), bound: [0, -0.01, 0.07, 0.12] };
     const porc = (x, y, z) => {
       const crack = A
         ? 1 - 0.7 * smoothstep(0.022, 0.006, Math.abs(noise3(x * 45, y * 45, z * 45, 77) - 0.5)) * smoothstep(0.005, 0.03, x) * smoothstep(-0.03, 0.0, y)
@@ -879,7 +883,9 @@ function sculptHair(sc, spec, lf, A = null) {
       const brow = z - front + Math.max(0, 0.03 - y) * 0.4 - ax * 0.25;
       const ear = smoothstep(-0.045, 0.005, z) * smoothstep(0.045, 0.065, ax);   // over the ear: lift the line
       const low = (st === 'long' ? -0.16 : -0.05) + ear * (st === 'long' ? 0.0 : 0.075) + smoothstep(-0.02, 0.04, z) * (st === 'long' ? 0.0 : 0.03);
-      return Math.max(brow, low - y);
+      // below the temples the hair keeps behind the cheekbones
+      const side = z - 0.022 - smoothstep(-0.01, 0.045, y) * 0.12;
+      return Math.max(brow, low - y, side);
     }
     : (x, y, z) => Math.max(z - front + Math.max(0, 0.03 - y) * 0.4 - Math.abs(x) * 0.25, (st === 'long' ? -0.16 : -0.045) - y + (z < -0.02 ? -0.03 : 0) + (Math.abs(x) > 0.05 && z > 0.0 ? 0.035 : 0));
   // on the real head the hair thins to nothing at the hairline instead of
@@ -906,7 +912,17 @@ function sculptHair(sc, spec, lf, A = null) {
       const d = Math.hypot(x / 1.0, (z + 0.015) / 1.15) - r;
       return Math.max(Math.abs(d) - 0.008, y - 0.02, -0.17 - y, z - 0.03 + Math.max(0, -y) * 0.15);
     };
-    sc.add(displace({ d: curtain, bound: [0, -0.07, -0.02, 0.15] }, (x, y, z) => Math.sin(Math.atan2(x, z) * 70 + noise3(x * 30, y * 30, z * 30, 9) * 4), 0.002), { col, mat, bone: B.head, k: 0.008 });
+    if (A) {
+      // lank strands, not slats: fine grooves wandering down, thinning ends
+      const ends = (x, y, z) => -0.17 - y + noise3(x * 60, 0, z * 60, 4) * 0.025;
+      // hanging straight down from the head's own outline at the cheekbones,
+      // a little off the skin, behind the face
+      const hang = (x, y, z) => {
+        const g = A.head(x, Math.max(y, -0.035), z) - 0.004 - Math.max(0, -0.035 - y) * 0.06;
+        return Math.max(Math.abs(g - 0.006) - 0.005, y - 0.02, z - 0.018 + Math.max(0, -y) * 0.12);
+      };
+      sc.add(displace({ d: (x, y, z) => Math.max(hang(x, y, z), ends(x, y, z)), bound: [0, -0.07, -0.02, 0.16] }, (x, y, z) => Math.sin(Math.atan2(x, z) * 170 + noise3(x * 40, y * 12, z * 40, 9) * 7) * 0.5 + (fbm3(x * 90, y * 25, z * 90, 3, 2) - 0.5) * 1.5, 0.0012), { col, mat, bone: B.head, k: 0.008 });
+    } else sc.add(displace({ d: curtain, bound: [0, -0.07, -0.02, 0.15] }, (x, y, z) => Math.sin(Math.atan2(x, z) * 70 + noise3(x * 30, y * 30, z * 30, 9) * 4), 0.002), { col, mat, bone: B.head, k: 0.008 });
   }
   if (st === 'messy') for (let i = 0; i < 9; i++) {
     const a = i * 0.7 - 2.6;
