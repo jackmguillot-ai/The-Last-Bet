@@ -4,7 +4,8 @@
 //   node tools/blender/export-blueprints.mjs [ids...]
 import fs from 'fs';
 import path from 'path';
-import { buildCharacter, BONE_NAMES } from '../../client/world/anatomy.js';
+import { buildCharacter, BONE_NAMES, setAnatomy } from '../../client/world/anatomy.js';
+import { parseLBA } from '../../client/world/anatGrid.js';
 import { meshSculpt, runNow } from '../../client/world/sculpt.js';
 import { PROPS } from '../../client/world/props3d.js';
 
@@ -32,6 +33,9 @@ jobs.push({ id: 'dealer', look: DEALER_LOOK });
 for (const j of jobs) {
   if (only.length && !only.includes(j.id)) continue;
   const t = Date.now();
+  // the real anatomy (tools/blender/mh.py), when it has been built
+  const lba = path.join(OUT, 'char_' + j.id, 'anat.lba');
+  setAnatomy(j.id, fs.existsSync(lba) && !process.env.BP_OLD ? parseLBA(fs.readFileSync(lba)) : null);
   const b = runNow(buildCharacter(j.id, j.look, Q, true));
   const dir = path.join(OUT, 'char_' + j.id); fs.mkdirSync(dir, { recursive: true });
   const meta = { kind: 'character', id: j.id, q: Q, bones: BONE_NAMES, J: b.J, eyeC: b.eyeC, hand: b.hand, spec: b.spec, parts: [], trans: [], monocle: null };

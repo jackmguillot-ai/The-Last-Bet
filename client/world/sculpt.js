@@ -170,6 +170,8 @@ export class Sculpt {
       d: form.d, bound: form.bound, op: o.op || 'add', k: o.k ?? 0.006, bone: o.bone ?? 0,
       col: o.col || [0.5, 0.5, 0.5], mat: o.mat || [0.7, 0, 0.3], tag: o.tag || '', paintOnly: !!o.paintOnly,
       weight: o.weight ?? 1, noBone: !!o.noBone, boneW: o.boneW ?? 1, onTags: o.onTags || null,
+      // optional per-point skin weights: (x,y,z) -> [[bone, w], ...]
+      skin: o.skin || null,
     };
     this.parts.push(p);
     return p;
@@ -241,10 +243,11 @@ export class Sculpt {
         if (p.op !== 'add') continue;
         const w = Math.exp(-(ds[i] - best) / this.cSigma) * p.weight;
         if (w < 0.02) continue;
-        if (w > domW) { domW = w; domTag = p.tag; }
+        if (w > domW) { domW = w; domTag = typeof p.tag === 'function' ? p.tag(x, y, z) : p.tag; }
         const c = typeof p.col === 'function' ? p.col(x, y, z, n) : p.col;
+        const m = typeof p.mat === 'function' ? p.mat(x, y, z) : p.mat;
         col[0] += c[0] * w; col[1] += c[1] * w; col[2] += c[2] * w;
-        mat[0] += p.mat[0] * w; mat[1] += p.mat[1] * w; mat[2] += p.mat[2] * w;
+        mat[0] += m[0] * w; mat[1] += m[1] * w; mat[2] += m[2] * w;
         wsum += w;
       }
       col = col.map((v) => v / wsum); mat = mat.map((v) => v / wsum);
@@ -272,6 +275,7 @@ export class Sculpt {
       if (p.op !== 'add' || p.noBone) continue;
       const w = Math.exp(-Math.max(0, ds[i] - best) / this.wSigma) * (p.boneW ?? 1);
       if (w < 0.01) continue;
+      if (p.skin) { for (const [b, v] of p.skin(x, y, z)) bw.set(b, (bw.get(b) || 0) + w * v); continue; }
       bw.set(p.bone, (bw.get(p.bone) || 0) + w);
     }
     const top = [...bw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
