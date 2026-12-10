@@ -323,8 +323,10 @@ void shared;
   });
   note(r);
   ok(r && r.ev.some((e) => e.type === 'chamber_bribe' && e.kind === 'respin') && r.ev.some((e) => e.type === 'chamber_bribe' && e.kind === 'pocket'), 'RESPIN and POCKET take effect before the shot');
-  const sp = await ch(A);
-  ok(sp.counts.unknown >= 1, `a POCKETed round leaves one unknown (${sp.counts.unknown})`);
+  // read off the POCKET itself: if pull 1 spent the last live round, the
+  // next loading has already started (and cleared the count) by now
+  const pk = r && r.ev.find((e) => e.type === 'chamber_bribe' && e.kind === 'pocket');
+  ok(pk && pk.unknown >= 1, `a POCKETed round leaves one unknown (${pk && pk.unknown})`);
 
   console.log('\n[3] pull 2: VETO and SECOND CHAMBER; D joins mid-night to watch');
   await joinFromLobbies(D);
