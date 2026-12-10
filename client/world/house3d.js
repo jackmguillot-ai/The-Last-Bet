@@ -20,6 +20,7 @@
 // the chips (chips()) and the cast's dealer reaches for whatever card is
 // moving (table.dealing).
 import * as THREE from '../vendor/three/three.module.js';
+import { applySurface } from './surfaces.js';
 import { TABLE, SLOT_ANG, seatFrame, cardFrame } from './layout3d.js';
 import { CARD_W, CARD_H, DEAL_T, dealShape, rollShape, rollT } from './cardMotion.js';
 import { CardMesh, cardTexture } from './table3d.js';
@@ -88,6 +89,8 @@ export class House3D {
     const g = new THREE.Group();
     const wood = new THREE.MeshStandardMaterial({ color: 0x2a1610, roughness: 0.6 });
     const brass = new THREE.MeshStandardMaterial({ color: 0x8a6a2a, roughness: 0.35, metalness: 0.8 });
+    applySurface(wood, 'wood', { relief: 0.8 });
+    applySurface(brass, 'brass', { relief: 0.6 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.05, 0.15), wood);
     body.position.y = 0.025; body.castShadow = true; body.receiveShadow = true;
     const lip = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.01, 0.025), brass);

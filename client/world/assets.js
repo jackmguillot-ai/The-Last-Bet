@@ -100,6 +100,13 @@ async function texture(name, srgb) {
   return t;
 }
 
+// one map on its own (surface sets), cached
+const texCache = new Map();
+export function loadTexture(name, srgb) {
+  if (!texCache.has(name)) texCache.set(name, texture(name, srgb));
+  return texCache.get(name);
+}
+
 // a whole asset: parsed meshes + its maps as textures
 export function loadAsset(name) {
   if (cache.has(name)) return cache.get(name);

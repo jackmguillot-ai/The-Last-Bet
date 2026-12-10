@@ -10,6 +10,7 @@
 // over the table (never into it), and the stacks top out below the rim so
 // the lid closes over a full case.
 import * as THREE from '../vendor/three/three.module.js';
+import { applySurface, uvPerMetre } from './surfaces.js';
 import { TABLE } from './layout3d.js';
 import { VAULT } from '../../shared/vault.js';
 
@@ -52,7 +53,7 @@ function roundRect(w, d, r) {
 function slab(w, d, r, h, y0, hole = 0) {
   const s = roundRect(w, d, r);
   if (hole) s.holes.push(roundRect(w - 2 * hole, d - 2 * hole, Math.max(0.002, r - hole * 0.7)));
-  const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 6 });
+  const g = uvPerMetre(new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 6 }), 0.12);
   g.rotateX(-Math.PI / 2);                 // extrude up
   g.translate(0, y0, 0);
   return g;
@@ -141,6 +142,12 @@ export class Vault3D {
     const velvet = new THREE.MeshStandardMaterial({ color: 0x6a0c12, roughness: 1, metalness: 0, emissive: 0x1a0204 });
     const shadow = (m) => { m.castShadow = true; m.receiveShadow = true; return m; };
     this.mats = { leather, brass, velvet };
+    // worn leather, tarnished brass and crushed velvet baked in Blender
+    applySurface(leather, 'leather', { relief: 0.9 });
+    applySurface(brass, 'brass', { relief: 0.6 });
+    applySurface(darkBrass, 'brass', { relief: 0.6 });
+    applySurface(velvet, 'velvet', { relief: 0.5 });
+    applySurface(edge, 'leather', { relief: 0.5 });
 
     // a warm fill from over your shoulder, so the lock, the lining and the
     // money read in this dark room (on only while the case is out)
