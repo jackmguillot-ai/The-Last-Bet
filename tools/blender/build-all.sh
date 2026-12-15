@@ -8,7 +8,7 @@ PY=${BLENDER_PY:-/home/user/blender-venv/bin/python}
 LOG_DIR=${LOG_DIR:-/tmp/lb-build}
 mkdir -p "$LOG_DIR"
 CHARS=${CHARS-"dealer widow butcher gent drifter debtor saint kid masque"}
-PROPS=${PROPS-"revolver chamberFrame chamberCylinder chamberHammer chamberCrane turntableBase turntableBoom turntableCarriage bidCup croupierCane roundBlock spentDish roundTin chair sheet deerSkull saint jarThings rigHelmet rigYoke rigAntenna"}
+PROPS=${PROPS-"revolver chamberFrame chamberCylinder chamberHammer chamberCrane turntableBase turntableBoom turntableCarriage bidCup croupierCane roundBlock spentDish roundTin chair sheet deerSkull saint jarThings rigHelmet rigYoke rigAntenna shellCup glassEye skullBowl shellMat"}
 for c in $CHARS; do
   echo "== char $c $(date +%T)"
   "$PY" tools/blender/char.py "$c" --preview="$LOG_DIR/$c.png" > "$LOG_DIR/$c.log" 2>&1 || echo "FAILED $c"

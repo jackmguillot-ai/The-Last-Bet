@@ -33,7 +33,10 @@ const chipsFor = (amount) => Math.max(1, Math.min(9, Math.round(Math.log2(Math.m
 
 // where things are, in metres on the felt (the dealer stands at -z)
 const DEALER_HAND = { x: 0, z: -0.5 };       // blackjack: his cards, a row before him
-const RACK = { x: 0, z: -0.74 };              // the house's chips
+const RACK0 = { x: 0, z: -0.74 };             // the house's chips
+const RACK_SH = { x: -0.5, z: -0.76 };        // (THE SHELLS: to his right, clear of the mat)
+let RACK = RACK0;
+const SH_ZONES = ['c0', 'c1', 'c2'], SH_NAME = ['I', 'II', 'III'];
 const SHOE = { x: 0.3, z: -0.71 };   // tucked beside the rack, out of the near seats' view
 const BAC = { player: { x: -0.2, z: -0.3 }, banker: { x: 0.2, z: -0.3 } };
 const DEAL_GAP = 0.24;                         // seconds between cards leaving his hand
@@ -156,6 +159,27 @@ export class House3D {
         g.strokeRect(-0.075 * m, -0.075 * m, 0.15 * m, 0.13 * m);
         g.restore();
       }
+    } else if (kind === 'shells') {
+      arcText('FIND THE EYE · PAYS 2 TO 1', -0.66, 0.235, 0.03, ink);
+      arcText('THE HAND IS QUICKER THAN THE EYE', -0.66, 0.3, 0.019, inkDim);
+      for (const { s, a } of seatList) {
+        const f = seatFrame(a);
+        SH_ZONES.forEach((zone, i) => {
+          const p = this._shSpot(s, zone);
+          g.save(); g.translate(px(p.x), pz(p.z));
+          g.strokeStyle = ink; g.lineWidth = 2.5;
+          g.beginPath(); g.arc(0, 0, 0.034 * m, 0, Math.PI * 2); g.stroke();
+          g.lineWidth = 1; g.strokeStyle = inkDim;
+          g.beginPath(); g.arc(0, 0, 0.028 * m, 0, Math.PI * 2); g.stroke();
+          // the numeral, upright for the chair it belongs to, just outside the circle toward it
+          g.rotate(rot(f));
+          g.fillStyle = ink; g.font = `bold ${Math.round(0.019 * m)}px Georgia, serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.fillText(SH_NAME[i], 0, 0.047 * m);
+          g.restore();
+        });
+        const mid = this._shSpot(s, 'c1');
+        text(String(s + 1), mid.x + f.nx * 0.1, mid.z + f.nz * 0.1, 0.022, rot(f), inkDim);
+      }
     } else if (kind === 'baccarat') {
       for (const [side, o] of Object.entries(BAC)) {
         g.save(); g.translate(px(o.x), pz(o.z));
@@ -238,7 +262,26 @@ export class House3D {
     const back = zone === 'banker' ? 0.03 : 0;
     return { x: A.cf.x + A.rx * off + A.tx * (0.04 + back), z: A.cf.z + A.rz * off + A.tz * (0.04 + back) };
   }
+  // THE SHELLS: three circles before each seat, in a row along the cups'
+  // own line (I toward his right, -x), so each lines up with its cup
+  _shSpot(seat, zone) {
+    const A = this._axes(seat);
+    if (!A) return null;
+    const i = SH_ZONES.indexOf(zone);
+    const cx = A.cf.x + A.tx * 0.03, cz = A.cf.z + A.tz * 0.03;
+    return { x: cx + (i - 1) * 0.082, z: cz };
+  }
+  // where a seat points from, and the cup its money is on
+  shellPointSpot(seat) {
+    if (this.kind !== 'shells' || !this.shells) return null;
+    const b = this.s && (this.s.bets || []).find((x) => x.seat === seat);
+    if (!b || b.cup == null) return null;
+    const from = this._shSpot(seat, 'c1');
+    const c = this.shells.cupWorld(b.cup);
+    return { x: from.x, z: from.z, cx: c.x, cz: c.z };
+  }
   _zoneSpot(seat, zone) {
+    if (this.kind === 'shells') return this._shSpot(seat, zone);
     if (this.kind === 'baccarat') return this._bacSpot(seat, zone);
     if (zone === 'ins') return this._bjInsSpot(seat);
     const [kind, j, m] = zone.split('.');
@@ -249,18 +292,21 @@ export class House3D {
   // ---------------------------------------------------------------- state
   // the game in play: its felt, its shoe; and what the table says is on it
   sync(state) {
-    const kind = state && state.phase !== 'lobby' && state.phase !== 'countdown' ? (state.baccarat ? 'baccarat' : state.blackjack ? 'blackjack' : null) : null;
+    const kind = state && state.phase !== 'lobby' && state.phase !== 'countdown' ? (state.baccarat ? 'baccarat' : state.blackjack ? 'blackjack' : state.shells ? 'shells' : null) : null;
     // in the lobby the felt shows the game that is coming
-    const show = kind || (state && (state.game === 'baccarat' || state.game === 'blackjack') ? state.game : null);
+    const show = kind || (state && (state.game === 'baccarat' || state.game === 'blackjack' || state.game === 'shells') ? state.game : null);
+    RACK = show === 'shells' ? RACK_SH : RACK0;
     if (show !== this.kind) { this.kind = show; this.clear(); }
     const seats = state ? state.seats : 6;
     const key = show + ':' + Object.entries(SLOT_ANG).map(([k, v]) => k + v.toFixed(1)).join(',');
     if (show && key !== this._markKey) { this._markKey = key; this._paintMarkings(show, seats); }
     this.markings.visible = !!show;
     this.shoe.visible = show === 'baccarat';
+    if (show === 'shells') this.shoe.visible = false;
     this.s = kind ? state[kind] : null;
     if (!this.s) return;
     if (kind === 'blackjack') this._syncBlackjack(this.s);
+    else if (kind === 'shells') { const seen = new Set(); this._betsFrom(this.s, seen); this._dropUnseen(seen, this.s); }
     else this._syncBaccarat(this.s);
   }
 
@@ -268,6 +314,8 @@ export class House3D {
     const key = seat + ':' + zone;
     let b = this.bets.get(key);
     if (!b) { b = { seat, zone, v: instant ? amount : 0, target: amount }; this.bets.set(key, b); }
+    // a stack being paid or raked is the payout's now, not the snapshot's
+    if (b.keep) return b;
     b.target = amount;
     if (instant) b.v = amount;
     return b;
@@ -276,7 +324,8 @@ export class House3D {
     // the bets as placed: one stack per zone
     for (const b of s.bets || []) {
       if (b.seat == null) continue;
-      if (this.kind === 'baccarat') for (const z of ['player', 'banker', 'tie']) { if (b[z] > 0 || this.bets.has(b.seat + ':' + z)) { this._setBet(b.seat, z, b[z] || 0); seen.add(b.seat + ':' + z); } }
+      const zones = this.kind === 'baccarat' ? ['player', 'banker', 'tie'] : this.kind === 'shells' ? SH_ZONES : null;
+      if (zones) for (const z of zones) { if (b[z] > 0 || this.bets.has(b.seat + ':' + z)) { this._setBet(b.seat, z, b[z] || 0); seen.add(b.seat + ':' + z); } }
       else if (!s.seats || !s.seats.length) { this._setBet(b.seat, 'bet.0.1', b.amount || 0); seen.add(b.seat + ':bet.0.1'); }
     }
   }
@@ -355,9 +404,9 @@ export class House3D {
     switch (e.type) {
       case 'house_bet': {
         // chips slide from the stack into the box (a change shows as the difference)
-        const zones = this.kind === 'baccarat' ? ['player', 'banker', 'tie'] : ['bet.0.1'];
+        const zones = this.kind === 'baccarat' ? ['player', 'banker', 'tie'] : this.kind === 'shells' ? SH_ZONES : ['bet.0.1'];
         for (const z of zones) {
-          const amt = this.kind === 'baccarat' ? e.bet[z] || 0 : e.bet.amount || 0;
+          const amt = this.kind === 'baccarat' || this.kind === 'shells' ? e.bet[z] || 0 : e.bet.amount || 0;
           const b = this._setBet(e.seat, z, amt);
           const diff = amt - b.v;
           if (diff > 0) this._fly({ stack: e.seat }, { seat: e.seat, zone: z }, diff, 2.6, () => {});
@@ -458,7 +507,7 @@ export class House3D {
   // lot slides back to the owner.
   _settle(e) {
     const seat = e.seat;
-    if (this.kind === 'baccarat') {
+    if (this.kind === 'baccarat' || this.kind === 'shells') {
       for (const [zone, L] of Object.entries(e.lines || {})) this._settleZone(seat, zone, L.res, L.ret - L.bet);
     } else {
       const m = (this.hands.get(seat) || [[]]).length;

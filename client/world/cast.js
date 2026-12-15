@@ -62,6 +62,7 @@ export class Cast {
     this.chairGeo = null; this.chairMat = null;
     this.exec = null;          // the Execution (set by Room3D)
     this.chamber = null;       // THE CHAMBER (set by Room3D)
+    this.shells = null;        // THE SHELLS (set by Room3D)
     this.camEye = V(0, 1.27, 0.95);
     this._dealerState = { L: {}, R: {}, lean: 0 };
     this.ready = false;
@@ -472,6 +473,7 @@ export class Cast {
   // hand's target (model space), its fingers, and how far into the gesture
   // it is (pinned past 0.9 so the taps are crisp), or null.
   bjGesture(m, seat, g, rest) {
+    if (g && g.kind === 'shpoint') return this.shellPoint(m, seat, g, rest);
     const house = this.table && this.table.house;
     const sp = house && house.gestureSpot(seat);
     if (!sp || !g) return null;
@@ -499,6 +501,28 @@ export class Cast {
     target.y += Math.sin(w * Math.PI) * 0.02;
     const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * w);
     return { target, curl: mix([0.15, 0.2, 0.22, 0.25], curl), thumb: 0.1 + (thumb - 0.1) * w, w, pitch, roll };
+  }
+
+  // THE SHELLS: the arm out over the felt toward the cup your money is on,
+  // the index finger along it (held a moment, then back). The same for
+  // everyone, you included.
+  shellPoint(m, seat, g, rest) {
+    const house = this.table && this.table.house;
+    const sp = house && house.shellPointSpot(seat);
+    if (!sp) return null;
+    const k = Math.min(1, g.t / (g.dur || 1.9));
+    const w = ease(Math.min(1, k / 0.25)) * ease(Math.min(1, (1 - k) / 0.22));
+    const top = TABLE.top;
+    // from the seat's place on the felt a third of the way to the cup, raised
+    const dx = sp.cx - sp.x, dz = sp.cz - sp.z, d = Math.hypot(dx, dz) || 1;
+    const reach = Math.min(0.32, d * 0.36);
+    const jab = Math.sin(Math.min(1, Math.max(0, (k - 0.3) / 0.25)) * Math.PI) * 0.025;
+    const world = V(sp.x + (dx / d) * (reach + jab), top + 0.13, sp.z + (dz / d) * (reach + jab));
+    const at = this._toModel(m, world);
+    const target = rest.clone().lerp(at, w);
+    const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * w);
+    // the finger tips down toward the cup a little
+    return { target, curl: mix([0.15, 0.2, 0.22, 0.25], [0, 1.5, 1.6, 1.6]), thumb: 0.1 + 0.6 * w, w, pitch: 0.28 * w, roll: 0 };
   }
 
   // The hand that works a card: from where it rests (model space) toward the
@@ -649,6 +673,11 @@ export class Cast {
     // every finger above the leather and the cloth)
     const dd = (k) => Math.sin(t * (0.27 + k * 0.05) + k * 1.9) * 0.008;   // his resting hands creep a little
     let L = V(0.27 + dd(1), tableY + 0.03, rimZ + 0.2 + dd(2)), R = V(-0.23 + dd(3), tableY + 0.03, rimZ + 0.2 + dd(4)); // the right a little in: the revolver stands just outside it
+    // THE SHELLS: the mat and its cups are where his hands would lie, so
+    // they rest wide of it, nearer the rail, either side of the leather
+    const shOn = !!(this.shells && this.shells.on);
+    if (shOn) { L.set(0.335 + dd(1), tableY + 0.03, rimZ + 0.12 + dd(2)); R.set(-0.335 + dd(3), tableY + 0.03, rimZ + 0.12 + dd(4)); }
+    this._restM = { L: L.clone(), R: R.clone() };
     let poseL = 'rest', poseR = 'rest';
     const toM = (p) => this._toModel(m, p);
     const shoulder = (side) => m.modelPos('uarm' + side);
@@ -690,6 +719,8 @@ export class Cast {
         if (Math.sin(t * 0.5) > 0.6) poseR = 'drum';
       }
     }
+    // (and nothing he does idly with his right goes over the cups)
+    if (shOn && poseR !== 'rest' && poseR !== 'point' && poseR !== 'open') R.x = Math.min(R.x, -0.33);
     // dealing: the right hand goes out toward the chair the card flies to,
     // flicking it off the top of the deck in the left
     // dealing: between two cards the hands stay where they work (the deck
@@ -710,12 +741,12 @@ export class Cast {
     const ex = this.exec ? this.exec.dealerTorso(toM) : null;
     // THE CHAMBER: what he is doing with the gun, the rounds, the stick
     const dirM = (d) => this._dirToModel(m, d);
-    const chp = !ex && this.chamber ? this.chamber.dealerPose(m, toM, dirM, t) : null;
+    // (or THE SHELLS: the cups, the eye)
+    const chp = ex ? null : (this.chamber && this.chamber.dealerPose(m, toM, dirM, t)) || (this.shells && this.shells.dealerPose(m, toM, dirM, t)) || null;
     let ty = ex ? ex.yaw : 0;
     if (ex) { lean += ex.lean; poseR = 'gun'; }
     if (chp) {
-      lean = 0.2 + (chp.lean || 0);
-      ty = chp.yaw || 0;
+      if (!chp.free) { lean = 0.2 + (chp.lean || 0); ty = chp.yaw || 0; }
       if (chp.R) { R = chp.R.W.clone(); poseR = 'ch'; }
       if (chp.L) { L = chp.L.W.clone(); poseL = 'ch'; }
     }
@@ -727,7 +758,7 @@ export class Cast {
     const head = m.modelPos('head');
     const eyeT = toM(ex ? ex.look : chp && chp.look ? chp.look : this.camEye).sub(head);
     const yawMe = Math.atan2(eyeT.x, eyeT.z) - ty, pitchMe = Math.atan2(eyeT.y, Math.hypot(eyeT.x, eyeT.z));
-    const look = ex || chp ? 0 : (a.look || 0);
+    const look = ex || (chp && !chp.free) ? 0 : (a.look || 0);
     const hy = yawMe * (ex || (chp && chp.look) ? 0.75 : 0.5) + look * 0.45 + (a.headX || 0) * 0.03;
     // the neck counters the bow, so his face stays on you even as he leans in
     const hp = pitchMe * 0.5 + lean * 0.75;
@@ -882,6 +913,7 @@ export class Cast {
         const hint = V(0, 1, 0).addScaledVector(dirM(A.natural.toward), 0.6);
         const Y = hint.addScaledVector(Z, -hint.dot(Z)).normalize();
         m.orientHand(side, Y.clone().cross(Z), Y, Z);
+        if (A.fromQ && (A.blend ?? 1) < 1) { const b = m.bones.find((x) => x.name === 'hand' + side); b.quaternion.copy(A.fromQ.clone().slerp(b.quaternion.clone(), A.blend)); }
         return;
       }
       if (pose === 'ch') {
@@ -890,10 +922,15 @@ export class Cast {
         const b = m.bones.find((x) => x.name === 'hand' + side);
         const blend = A.F ? (A.blend ?? 1) : 0;
         let q0 = null;
-        if (blend < 1) { flat(side, 'rest', T); q0 = b.quaternion.clone(); }
-        if (blend > 0) {
+        if (A.fromQ && blend < 1) q0 = A.fromQ.clone();
+        else if (blend < 1) { flat(side, 'rest', T); q0 = b.quaternion.clone(); }
+        if (A.F && blend > 0) {
           m.orientHand(side, A.F.X, A.F.Y, A.F.Z);
           if (q0) b.quaternion.copy(q0.slerp(b.quaternion.clone(), blend));
+        } else if (q0 && A.fromQ) {
+          // no frame asked for (a hand going back to rest): from where it was to the flat rest
+          flat(side, 'rest', T);
+          b.quaternion.copy(q0.slerp(b.quaternion.clone(), A.restK ?? 1));
         }
         return;
       }
@@ -929,7 +966,8 @@ export class Cast {
       const A = chp && chp[side];
       if (!A || !(A.pinch || A.tip)) continue;
       const want = toM(A.pinch || A.tip);
-      const got = () => (A.pinch ? this.chamber.pinchWorld(m, side) : this.chamber.tipWorld(m, side));
+      const src = chp.src || this.chamber;
+      const got = () => (A.pinch ? src.pinchWorld(m, side) : src.tipWorld(m, side));
       for (let i = 0; i < 4; i++) {
         const err = want.clone().sub(toM(got()));
         if (err.lengthSq() < 1e-6) break;
@@ -954,6 +992,7 @@ export class Cast {
     // and the gun goes where his hand is
     if (this.exec) this.exec.attach(m);
     if (this.chamber) this.chamber.attachDealer(m);
+    if (this.shells) this.shells.attachDealer(m);
     // the stare: red points in his pupils
     const k = Math.max(a.eyeGlow || 0, xf ? xf.glow : 0);
     for (const e of D.eyes) { e.material.color.setRGB(k * 8, k * 0.4, k * 0.3); e.visible = k > 0.02; }

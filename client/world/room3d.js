@@ -12,6 +12,7 @@ import { Smoke } from './smoke.js';
 import { BloodFX } from './gore.js';
 import { Execution } from './execution.js';
 import { Chamber3D } from './chamber3d.js';
+import { Shells3D } from './shells3d.js';
 import { geometryFrom, propMaterial } from './materials.js';
 import { lathe, glow } from './geom.js';
 import { TABLE, SLOT_ANG, ROOM, seatFrame } from './layout3d.js';
@@ -57,6 +58,10 @@ export class Room3D {
     this.chamber = new Chamber3D(world, this.builder, { table: this.table, cast: this.cast, seating, blood: this.blood, exec: this.exec });
     this.cast.chamber = this.chamber;
     this.table.chamber = this.chamber;
+    // THE SHELLS: the mat, the cups, the eye, the bowl
+    this.shells = new Shells3D(world, this.builder, { table: this.table, cast: this.cast });
+    this.cast.shells = this.shells;
+    this.house.shells = this.shells;
     // looking around from your chair: the arrow keys turn your head (held
     // keys, eased), the pointer adds a little parallax on top (World3D)
     this.lookKeys = { left: false, right: false, up: false, down: false };
@@ -178,6 +183,7 @@ export class Room3D {
     this._camera(dt, t);
     this.exec.update(dt, this.cast);
     this.chamber.update(dt, t);
+    this.shells.update(dt, t);
     this.cast.update(dt, t, fx);
     this.blood.update(dt);
     const me = this.cast.meModel;

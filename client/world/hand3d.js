@@ -73,7 +73,7 @@ export class Hand3D {
     }
     // blackjack: hit / stand, the same signal everyone else makes
     const e0 = this.emote;
-    const bjg = !act && e0 && (e0.kind === 'bjhit' || e0.kind === 'bjstand') ? this.cast.bjGesture(m, this.seat, { kind: e0.kind, t: e0.t, dur: e0.dur }, tR) : null;
+    const bjg = !act && e0 && (e0.kind === 'bjhit' || e0.kind === 'bjstand' || e0.kind === 'shpoint') ? this.cast.bjGesture(m, this.seat, { kind: e0.kind, t: e0.t, dur: e0.dur }, tR) : null;
     if (bjg) { tR = bjg.target; curlR = bjg.curl; thumbR = bjg.thumb; pinned = bjg.w > 0.9; }
     const pL = this._spring(this.st.L, tL, dt, false);
     const pR = this._spring(this.st.R, tR, dt, pinned);

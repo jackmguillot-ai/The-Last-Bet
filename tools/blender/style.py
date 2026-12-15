@@ -539,6 +539,11 @@ PROP = {
     'rigHelmet': dict(atlas=1024, faces=16000, blood=0.25, grime=0.7),
     'rigYoke': dict(atlas=1024, faces=10000, blood=0.05, grime=0.8),
     'rigAntenna': dict(faces=6000, blood=0.0, grime=0.7),
+    # the shells: small things seen close, light on the atlas budget
+    'shellCup': dict(atlas=256, faces=3500, blood=0.08, grime=0.6),
+    'glassEye': dict(atlas=256, faces=2000, blood=0.0, grime=0.15),
+    'skullBowl': dict(atlas=512, faces=5000, blood=0.3, grime=0.75),
+    'shellMat': dict(atlas=512, faces=6000, blood=0.15, grime=0.7),
 }
 for k, v in list(PROP.items()):
     if k != '_default':

@@ -51,6 +51,44 @@ one player holds every chip. Anyone who runs out of chips is settled for good.
 No build step and no dependencies. Plain ES modules. (`npm run build:html`
 bundles everything into one file, `dist/the-last-bet.html`.)
 
+## The Shells
+
+A house game for one to six players. The dealer hides a glass eye under one
+of three tin cups on a leather mat, moves the cups, and you bet on a cup.
+Finding the eye pays 2 to 1. A night is ten hands, and the minimum bet rises
+each hand. No more than ten times the minimum may go in front of a cup (the
+table limit). Players who run out of money are settled with the revolver;
+everyone else walks out with what they have.
+
+- **Each hand.** He takes the eye from a skull-cap bowl, holds it up to the
+  table, and puts it on the leather. He tips the cup in that place back over
+  it. Then he moves the cups. In a swap, the cup in the lower place goes
+  round the front and the other goes round the back. A feint starts the same
+  way and comes back. Late in the night the moves get faster and more
+  numerous. The betting opens only after the cups stop. When betting closes,
+  the cups come up one at a time, starting with the one that has the most
+  money in front of it. The cup with the eye is set down behind the eye so it
+  stays in sight, and the eye goes back in the bowl after the payout.
+- **His hands.** Sometimes, during a move of the cup that hides the eye, the
+  cup lifts a little at its back lip and the eye rolls out into his curled
+  fingers. If you watch closely you can see it happen. A palmed eye is under
+  no cup at all. He loads it under the cup with the least money on it as he
+  lifts that cup (choosing only once the bets are closed), and the hand that
+  holds it is the hand that lifts that cup. The chance of a palm grows
+  through the night.
+- **Fair to everyone.** Every move is sent to every screen and played out
+  exactly the same way, worked out from the time into the move, so a screen
+  that joins in the middle of a shuffle picks it up at the same point. Where
+  the eye ends up is never in anyone's state until its cup comes up.
+- **Controls.** Pick a chip, then click CUP I, II or III, or press 1, 2 or 3.
+  A chip on another cup moves your whole bet there. Players point at their
+  cup as their money goes down.
+- **Files.** `shared/games/shells.js` holds the rules (moves, the palm, the
+  load, payouts). `shared/games/shellsTable.js` runs a night.
+  `client/world/shells3d.js` is the mat, the cups, the eye, the bowl, and the
+  dealer's hands. The models are Blender props: `shellCup`, `glassEye`,
+  `skullBowl` and `shellMat`.
+
 ## Money and the leaderboard
 
 - **Your money is saved.** A new player starts with $1,000. The money you carry
@@ -178,6 +216,8 @@ shared/                     runs in browser AND Node (the server reuses it)
                             turns, timers, dealer lines, private cards
   games/holdemBot.js        HOUSE players (Monte Carlo hand strength)
   games/highCard.js         the old high-card ritual (still selectable)
+  games/shells.js           THE SHELLS rules: shuffle plans, the palm, the load
+  games/shellsTable.js      a night of THE SHELLS on the table engine
   lobbies.js                the lobby list: table names, quick-play choice
   bots.js, rng.js
 
@@ -198,6 +238,8 @@ client/
     cardMotion.js           card moves (deal, peek, flip) as plain maths,
                             for any number of cards a hand
     table3d.js, hand3d.js   cards and chips on the felt; your own body
+    house3d.js              the house games' felt, bets and cards
+    shells3d.js             THE SHELLS: mat, cups, eye, bowl, his hands
     room3d.js, portraits.js camera modes, CCTV views, UI anchors; portraits
   render/                   palette, card faces, title art, death cam
   room/                     table state: seating, dealer view (gestures),
@@ -228,6 +270,7 @@ tests/engine.test.mjs       engine tests on a virtual clock
 tests/holdem.test.mjs       hold'em rules, rankings, pots
 tests/holdemTable.test.mjs  hold'em nights: 2p, 6p, all-ins, disconnects
 tests/audio.test.mjs        every sound renders sane, quick, and exists
+tests/shells.test.mjs       THE SHELLS rules and nights; shells.e2e.cjs two tabs
 ```
 
 ## How it looks (and how to add to it)

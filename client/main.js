@@ -391,7 +391,7 @@ async function boot() {
     room.setMode('table');
     seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
     items.reset();
-    room.house.sync(null);
+    room.house.sync(null); room.shells.sync(null);
     room.exec.reset(); room.chamber.sync(null); chamberSfx.lastBet(false);
     join();
     await new Promise((r) => setTimeout(r, 250));
@@ -416,7 +416,7 @@ async function boot() {
     audio.setTension(0);
     seating.setTable({ seats: TABLE.QUICKPLAY_SEATS, players: [] });
     items.reset();
-    room.house.sync(null);
+    room.house.sync(null); room.shells.sync(null);
     app.mode = 'menu';
     room.setMode('menu');
     menu.show();
@@ -449,6 +449,7 @@ async function boot() {
     seating.setTable({ seats: state.seats, players: state.players, meId: session.meId, chamberNight: !!state.chamber && state.phase === PHASE.PLAYING });
     items.syncState(state);
     room.house.sync(state);
+    room.shells.sync(state);
     room.chamber.sync(state, session.meId);
     if (!state.chamber || !state.chamber.final || state.phase !== PHASE.PLAYING) chamberSfx.lastBet(false);
     // the authority says what you carry: save it (die, and it is $1000 again)
@@ -489,6 +490,7 @@ async function boot() {
   ex.on('down', () => audio.gunDown(-0.3));
   session.on('event', (e) => {
     room.house.onEvent(e);
+    room.shells.onEvent(e);
     houseEvent(e);
     room.chamber.onEvent(e);
     chamberEvent(e);
@@ -618,13 +620,30 @@ async function boot() {
   // ---------------------------------------------------------------- the house games
   // Baccarat and blackjack: the sounds, the dread, and the announcements.
   const nameOf = (id) => ((session.state && session.state.players.find((p) => p.id === id)) || {}).username || '';
+  // the cup a THE SHELLS bet points at, and the last one each player pointed at
+  const shellPointKey = (e) => ['c0', 'c1', 'c2'].findIndex((k) => e.bet && e.bet[k] > 0);
+  const lastPoint = new Map();
+  // the cups and the eye: each sound where it is on the felt (x, left to right)
+  room.shells.on_('sound', (x) => {
+    const pan = Math.max(-1, Math.min(1, (x.x || 0) * 1.2));
+    const g = x.g ?? 1;
+    switch (x.kind) {
+      case 'eyeUp': audio.play('eyeTick', { pan, gain: 0.35 * g, rev: 0.25 }); break;
+      // the eye in sight: the room's breath catches
+      case 'eyeSeen': audio.heartbeat(1); break;
+      default: audio.play(x.kind, { pan, gain: 0.6 * g, rev: 0.3 }); break;
+    }
+  });
   function houseEvent(e) {
     const H = hud.house, mine = e.playerId != null && e.playerId === session.meId;
     const pan = e.seat != null ? (mine ? 0.1 : seatPan(e.seat)) : 0;
     switch (e.type) {
-      case 'house_hand': hud.clearHandResult(); H.clearAnnounce(); renderer.suspenseTarget = 0; audio.setTension(0.1); break;
+      case 'house_hand': lastPoint.clear(); hud.clearHandResult(); H.clearAnnounce(); renderer.suspenseTarget = 0; audio.setTension(0.1); break;
       case 'shuffle': audio.shuffle(-0.15); break;
-      case 'house_bet': audio.chips(Math.min(8, 2 + Math.round(Math.log2(e.total / 5 + 1))), pan); if (e.forced && mine) ui.toast('Too slow. The house put your bet down for you.', 3000); break;
+      case 'house_bet':
+        // THE SHELLS: the hand goes out and points at the cup
+        if (e.game === 'shells' && e.total > 0 && shellPointKey(e) !== lastPoint.get(e.playerId)) { lastPoint.set(e.playerId, shellPointKey(e)); seating.emote(e.playerId, 'shpoint'); }
+        audio.chips(Math.min(8, 2 + Math.round(Math.log2(e.total / 5 + 1))), pan); if (e.forced && mine) ui.toast('Too slow. The house put your bet down for you.', 3000); break;
       case 'bets_closed': audio.knock(0); dealerView.stare(0.6); break;
       case 'bac_deal': case 'bj_deal': audio.setTension(0.35); break;
       case 'bac_reveal':
@@ -662,7 +681,19 @@ async function boot() {
       case 'bj_dealer_card': audio.setTension(0.9); break;
       case 'bj_dealer_blackjack': H.announce('DEALER BLACKJACK', 'The house wins', 'bust', 2600); audio.stinger(); renderer.fx.shake = Math.max(renderer.fx.shake, 0.6); renderer.suspenseTarget = 0; break;
       case 'bj_dealer_bust': H.announce('DEALER BUSTS', String(e.total), 'bj-win', 2400); audio.winner(); renderer.suspenseTarget = 0; break;
+      // THE SHELLS
+      case 'sh_show': audio.setTension(0.15); break;
+      case 'sh_shuffle': audio.setTension(0.45); dealerView.stare(0.35); break;
+      case 'sh_lift': if (e.n === 0) { renderer.suspenseTarget = 0.6; audio.setTension(0.7); } break;
+      case 'sh_result': {
+        renderer.suspenseTarget = 0; audio.setTension(0.2);
+        const cup = ['I', 'II', 'III'][e.eyeAt];
+        if (e.palmed) { H.announce('PALMED', `He loaded it under cup ${cup}`, 'bust', 2800); audio.stinger(); renderer.fx.shake = Math.max(renderer.fx.shake, 0.35); }
+        else H.announce('THE EYE', `Under cup ${cup}`, 'natural', 2200);
+        break;
+      }
       case 'house_payout':
+        if (mine && e.game === 'shells' && e.net < 0) setTimeout(() => H.announce('EMPTY CUP', '−$' + Math.abs(e.net).toLocaleString('en-US'), 'bust', 1800), 900);
         hud.showHousePayout(e);
         audio.chips(e.net > 0 ? 9 : 5, pan);
         if (mine && e.net !== 0 && e.game === 'blackjack') H.announce(e.net > 0 ? 'YOU WIN' : 'YOU LOSE', (e.net > 0 ? '+' : '−') + '$' + Math.abs(e.net).toLocaleString('en-US'), e.net > 0 ? 'bj-win' : 'bust', 2200);

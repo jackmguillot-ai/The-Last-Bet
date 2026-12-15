@@ -15,7 +15,7 @@ async function test(name, fn) {
 const engine = () => new TableEngine({ rng: createRng(7), now: () => 0, schedule: () => 0, cancel: () => {}, onEvent: () => {}, autoStart: false });
 
 // the fields each key's callers hand to _say (from the engine and the games)
-const src = ['tableEngine.js', 'games/holdemTable.js', 'games/houseNight.js', 'games/baccaratTable.js', 'games/blackjackTable.js', 'games/chamberTable.js']
+const src = ['tableEngine.js', 'games/holdemTable.js', 'games/houseNight.js', 'games/baccaratTable.js', 'games/blackjackTable.js', 'games/chamberTable.js', 'games/shellsTable.js']
   .filter((f) => fs.existsSync(new URL('../shared/' + f, import.meta.url)))
   .map((f) => fs.readFileSync(new URL('../shared/' + f, import.meta.url), 'utf8')).join('\n');
 

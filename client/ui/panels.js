@@ -7,15 +7,16 @@ import { GAMES, getGame } from '../../shared/games/registry.js';
 import { LOBBY_GAMES, lobbyStatus, canQuickSit } from '../../shared/lobbies.js';
 
 // the games a player picks from (menus); High Card stays a host's choice
-const PICK = ['holdem', 'baccarat', 'blackjack', 'chamber'];
+const PICK = ['holdem', 'baccarat', 'blackjack', 'shells', 'chamber'];
 const HOW = {
   holdem: 'Against each other. Two cards each, five on the felt. Bluff, raise, survive.',
   baccarat: 'Against the house. Player, Banker or Tie: closest to nine. The dealer turns them slowly.',
   blackjack: 'Against the house. Twenty-one, your own hand, his one hidden card. 3:2 on a blackjack.',
+  shells: 'Against the house. He hides a glass eye under one of three cups and moves them. Follow it, bet on a cup: 2 to 1. Watch his hands.',
   chamber: 'Bid for the gun; aim it at anyone, or at yourself for a cut of the pot. Three lives, three cylinders. Cash out at the door before each reload.',
 };
 // what a game's card says about money
-const FOOT = { chamber: () => `HOUSE LENDS ${money(getGame('chamber').allowance || 2000)} · BRING UP TO $25,000 · ONLY THAT IS AT RISK` };
+const FOOT = { shells: () => 'TABLE LIMIT: TEN TIMES THE MINIMUM', chamber: () => `HOUSE LENDS ${money(getGame('chamber').allowance || 2000)} · BRING UP TO $25,000 · ONLY THAT IS AT RISK` };
 import { paintPortrait } from './portrait.js';
 
 export class Panels {

@@ -7,6 +7,9 @@ import { env, at, damp, modes } from '../dsp.js';
 import { TABLE, FELT, CHIP, CUP, CANE, CHAIR, FLOOR, STEEL, STEEL_SMALL, TIN, BRASS_SMALL, CASE, OAK_BLOCK,
   skin, feltDrag, cloth, onFelt, paperFlap, paperCreak } from './materials.js';
 import { BRASS, LOADED } from './revolver.js';
+// a small glass sphere, and the cap of a skull turned into a bowl
+const GLASS_SM = [[2650, 1, 0.5], [5900, 0.55, 0.3], [9800, 0.3, 0.16]];
+const BONE_BOWL = modes(3121, 520, 6400, 14, 26, 0.4);
 
 // ---------------------------------------------------------------- chips
 // one chip landing: on another chip a clack, on the felt a dull pat; a
@@ -155,6 +158,50 @@ export const TABLE_SFX = {
     p.strike(0.11, BRASS_SMALL, 0.5, 0.00003, { click: 0.25 });
     p.strike(0.112, damp(CUP, 0.5), 0.25, 0.0001, { click: 0 });
     p.highpass(150); return p.finish(0.3, 0.65);
+  } },
+
+  // ---- THE SHELLS: beaten tin cups on a leather mat, a glass eye, a bowl of bone
+  // a tin cup slid over leather: a soft rasp, the rim chattering now and then
+  shellSlide: { len: 0.5, vars: 5, fn: (p) => {
+    const dur = p.range(0.22, 0.34);
+    p.air(0, dur, env.hump(0.2, 1.4), [['bp', p.range(700, 950), 500, 0.8], ['lp', 3400, 0, 0.7]], 0.075, { grain: 0.85, grainLen: 220, color: 1 });
+    for (let t = p.range(0.02, 0.05); t < dur; t += p.range(0.05, 0.11)) p.strike(t, damp(TIN, 0.12), p.range(0.02, 0.06), 0.0006, { click: 0.02 });
+    p.highpass(110); return p.finish(0.2, 0.5);
+  } },
+  // set down on the leather: a flat tin tonk, choked by the hide
+  shellDown: { len: 0.45, vars: 4, fn: (p) => {
+    onFelt(p, 0, 0.18, 0.0026);
+    p.strike(0, damp(TIN, 0.22), 0.3, 0.0008, { click: 0.05 });
+    p.strike(p.range(0.01, 0.02), damp(TIN, 0.12), 0.07, 0.001, { click: 0 });
+    p.highpass(90); return p.finish(0.3, 0.62);
+  } },
+  // lifted: the rim unsticking from the leather, a tin ring as it swings up
+  shellLift: { len: 0.6, vars: 3, fn: (p) => {
+    p.air(0, 0.05, (s) => Math.exp(-s / 0.012), [['bp', 1300, 900, 0.7]], 0.04, { grain: 0.7, grainLen: 80 });
+    p.strike(p.range(0.04, 0.07), damp(TIN, 0.45), 0.09, 0.0003, { click: 0.04 });
+    p.highpass(160); return p.finish(0.2, 0.5);
+  } },
+  // the glass eye put down on the leather, rocking once on its curve
+  eyeDown: { len: 0.4, vars: 4, fn: (p) => {
+    p.strike(0, damp(GLASS_SM, 0.25), 0.22, 0.00012, { click: 0.12 });
+    onFelt(p, 0, 0.05, 0.0012);
+    p.strike(p.range(0.05, 0.08), damp(GLASS_SM, 0.15), 0.05, 0.0002, { click: 0.05 });
+    p.highpass(220); return p.finish(0.2, 0.55);
+  } },
+  // the eye knocking the inside of its cup as the cup slides
+  eyeTick: { len: 0.2, vars: 5, fn: (p) => {
+    p.strike(0, damp(TIN, 0.08), 0.05, 0.00008, { click: 0.06 });
+    p.strike(0.0004, damp(GLASS_SM, 0.1), 0.06, 0.00006, { click: 0.04 });
+    p.highpass(400); return p.finish(0.1, 0.4);
+  } },
+  // dropped back into the bowl of bone: a hollow knock, then it rolls round the dish
+  eyeBowl: { len: 1.1, vars: 3, fn: (p) => {
+    p.strike(0, BONE_BOWL, 0.4, 0.00015, { click: 0.12 });
+    p.strike(0, damp(GLASS_SM, 0.3), 0.18, 0.0001, { click: 0.08 });
+    let t = p.range(0.07, 0.1), g = 0.16, gap = 0.05;
+    for (let i = 0; i < 9 && g > 0.01; i++) { p.strike(t, damp(BONE_BOWL, 0.35), g, 0.0003, { click: 0.03 }); t += gap; gap *= 1.12; g *= 0.72; }
+    p.air(0.05, 0.6, env.hump(0.1, 1.6), [['bp', 2400, 1400, 1.4]], 0.02, { grain: 0.5, grainLen: 40 });
+    p.highpass(180); return p.finish(0.2, 0.6);
   } },
 
   // ---- the croupier's cane: lacquered oak with a brass ferrule

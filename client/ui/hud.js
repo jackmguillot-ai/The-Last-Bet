@@ -154,7 +154,7 @@ export class TableHUD {
     if (state.phase !== prevPhase) { this.hostOpen = this.hostOpen && LOBBY_PHASES.has(state.phase); this.gameOpen = false; }
     this.house.onState(state, this.me);
     this.chamber.onState(state, this.me);
-    const houseOn = !!(state.baccarat || state.blackjack);
+    const houseOn = !!(state.baccarat || state.blackjack || state.shells);
     const pk = state.poker;
     const turn = pk && pk.turn;
     if (turn) {
@@ -647,7 +647,7 @@ export class TableHUD {
     const A = this.actions;
     // a hold'em decision is kept while it is the same decision: the raise
     // slider must not be swapped out from under a drag
-    const houseOn = !!(state.baccarat || state.blackjack);
+    const houseOn = !!(state.baccarat || state.blackjack || state.shells);
     const pkKey = me && state.phase === PHASE.PLAYING && state.poker ? this._pokerKey(state, me)
       : me && state.phase === PHASE.PLAYING && houseOn && me.seat != null ? this.house.key(state, me)
       : me && state.phase === PHASE.PLAYING && state.chamber && me.seat != null ? this.chamber.key(state, me)
@@ -718,7 +718,7 @@ export class TableHUD {
       else if (houseOn && state.phase === PHASE.PLAYING) this.house.actions(state, me, A, { btn, row, hint, leanBtn });
       else if (state.chamber && state.phase === PHASE.PLAYING) this.chamber.actions(state, me, A, { btn, row, hint, leanBtn });
       else if (state.game === 'chamber') { hint(state.phase === PHASE.INTRO ? 'Listen.' : 'The house loads the gun.'); row(leanBtn()); }
-      else if (houseOn || state.game === 'baccarat' || state.game === 'blackjack') { hint(state.phase === PHASE.INTRO ? 'Listen.' : 'The house prepares the table.'); row(leanBtn()); }
+      else if (houseOn || state.game === 'baccarat' || state.game === 'blackjack' || state.game === 'shells') { hint(state.phase === PHASE.INTRO ? 'Listen.' : 'The house prepares the table.'); row(leanBtn()); }
       else {
         const holding = me.card && !me.revealed && me.status === STATUS.PLAYING;
         const peek = () => (this.onPeek ? this.onPeek() : S.peek());
@@ -860,7 +860,7 @@ export class TableHUD {
   // F fold, C check / call, R raise, P peek, − / + size the raise.
   pokerKey(key) {
     const st = this.state;
-    if (st && (st.baccarat || st.blackjack) && st.phase === PHASE.PLAYING && !this.paused) return this.house.hotkey(key);
+    if (st && (st.baccarat || st.blackjack || st.shells) && st.phase === PHASE.PLAYING && !this.paused) return this.house.hotkey(key);
     if (st && st.chamber && st.phase === PHASE.PLAYING && !this.paused) return this.chamber.hotkey(key);
     if (!st || !st.poker || st.phase !== PHASE.PLAYING || this.paused) return false;
     const k = key.toLowerCase();
@@ -952,7 +952,7 @@ export class TableHUD {
   }
   // baccarat / blackjack: each seat's payout as the dealer makes it
   showHousePayout(e) {
-    const s = this.state && (this.state.baccarat || this.state.blackjack);
+    const s = this.state && (this.state.baccarat || this.state.blackjack || this.state.shells);
     const hand = s ? s.handNo : null;
     if (this._resultHand !== hand) this._payLines = [];
     this._resultHand = hand;

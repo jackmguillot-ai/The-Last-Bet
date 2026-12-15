@@ -204,6 +204,8 @@ export class TableEngine {
       // and baccarat's unturned cards are masked until they are turned)
       baccarat: kind === 'baccarat' ? ns : null,
       blackjack: kind === 'blackjack' ? ns : null,
+      // THE SHELLS: all public (the moves were made in front of everyone)
+      shells: kind === 'shells' ? ns : null,
       // THE CHAMBER: public, plus `mine` (this viewer's sealed bid, PEEK and
       // WHISPER) when the snapshot is made for one viewer
       chamber: kind === 'chamber' ? ns : null,
@@ -642,6 +644,7 @@ export class TableEngine {
       case 'poker': return this.night && !this.night.kind ? this.night.act(id, a) : { error: null };
       case 'baccarat':
       case 'blackjack':
+      case 'shells':
       case 'chamber': return this.night && this.night.kind === a.type ? this.night.act(id, a) : { error: null };
       case 'bring': return this.setBringIn(id, a.amount);
       case 'next': return this.night ? this.night.ready(id) : { error: null };
@@ -705,7 +708,7 @@ export class TableEngine {
     if (!sv.done) this._emit({ type: 'program', games: [] });
     const pick = (key) => this._pickLine(key, {});
     const pr = pick('program'); if (pr) await speak('program', pr.text, pr.gesture);
-    const prog = { holdem: ['programHoldem', 'rulesHoldem'], baccarat: ['programBaccarat', 'rulesBaccarat'], blackjack: ['programBlackjack', 'rulesBlackjack'], chamber: ['programChamber', 'rulesChamber'] }[entry.id] || ['programRitual', 'rules'];
+    const prog = { holdem: ['programHoldem', 'rulesHoldem'], baccarat: ['programBaccarat', 'rulesBaccarat'], blackjack: ['programBlackjack', 'rulesBlackjack'], shells: ['programShells', 'rulesShells'], chamber: ['programChamber', 'rulesChamber'] }[entry.id] || ['programRitual', 'rules'];
     const pg = pick(prog[0]); if (pg) await speak(prog[0], pg.text, pg.gesture);
     for (const line of LINES[prog[1]]) await speak('rules', line.text, line.gesture);
   }

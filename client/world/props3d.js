@@ -538,8 +538,161 @@ function rigAntenna() {
   return { sc, min: [-0.022, -0.235, -0.022], max: [0.022, 0.012, 0.022], h: 0.0008 };
 }
 
+// ---------------------------------------------------------------- THE SHELLS
+// Three beaten tin cups, mouth down on a leather mat; a glass eye under one
+// of them; the bowl it lives in between hands (the cap of a skull, sawn and
+// stained, on a brass ring).
+
+// a cup: mouth down at y = 0, 0.074 tall; hollow, so a lifted cup shows its
+// dark inside. Hammered dents, a rolled lip, two bands, a foot ring on top.
+function shellCup() {
+  const sc = new Sculpt({ wSigma: 0.01, cSigma: 0.001 });
+  const TIN = (x, y, z) => {
+    const n = fbm3(x * 90, y * 90, z * 90, 3);
+    const worn = smoothstep(0.6, 0.8, fbm3(x * 30 + 3, y * 30, z * 30, 5));
+    return mixc(mixc(hex('#4c4a46'), hex('#6e6a62'), n), hex('#8a7e6a'), worn * 0.5);
+  };
+  const Tn = { col: TIN, mat: M_METAL, k: 0.0015 };
+  // hammer dents: a few broad, shallow hollows and many small ones
+  const dents = (x, y, z) => {
+    const a = Math.atan2(z, x);
+    const big = Math.max(0, Math.sin(a * 3 + 0.7) * Math.sin(y * 60 + 1.1)) ** 3;
+    return -big * 0.6 - smoothstep(0.55, 0.8, fbm3(x * 140, y * 140, z * 140, 9)) * 0.5;
+  };
+  sc.add(displace(limb([0, 0.0, 0], [0, 0.068, 0], 0.038, 0.029), dents, 0.0016), Tn);
+  sc.inter(cyl([0, 0.035, 0], 0.06, 0.035, 0.0015, 'y'), { k: 0.0008 });
+  // hollow inside: a darker, sooty tin
+  const inner = limb([0, -0.03, 0], [0, 0.0645, 0], 0.0355, 0.0262);
+  sc.sub({ d: (x, y, z) => Math.max(inner.d(x, y, z), y - 0.0628), bound: inner.bound }, { col: (x, y, z) => mulc(hex('#2a2622'), 0.7 + 0.4 * fbm3(x * 120, y * 120, z * 120, 4)), mat: M_METAL, k: 0.0012 });
+  // the rolled lip at the mouth, two bands, the foot ring and a flat base
+  sc.add(torus([0, 0.0028, 0], 0.0378, 0.0028), Tn);
+  sc.add(torus([0, 0.024, 0], 0.0352, 0.0016), Tn);
+  sc.add(torus([0, 0.049, 0], 0.0322, 0.0016), Tn);
+  sc.add(torus([0, 0.0715, 0], 0.0238, 0.0024), Tn);
+  sc.add(cyl([0, 0.0708, 0], 0.0242, 0.0018, 0.0012, 'y'), Tn);
+  // a soldered seam up one side
+  sc.add(limb([0.0372, 0.004, 0.002], [0.0288, 0.068, 0.002], 0.0012, 0.0011), { col: hex('#5a5852'), mat: M_METAL, k: 0.0008 });
+  return { sc, min: [-0.046, -0.002, -0.046], max: [0.046, 0.08, 0.046], h: 0.0011 };
+}
+
+// the eye: a glass ocular, centred at the origin, looking along +z. A pale,
+// streaked iris, a wide black pupil, a yellowed white with red threads that
+// thicken toward the back, and a chip out of one side.
+function glassEye() {
+  const sc = new Sculpt({ wSigma: 0.004, cSigma: 0.0004 });
+  const R = 0.0118;
+  const col = (x, y, z) => {
+    const l = Math.hypot(x, y, z) || 1;
+    const k = z / l;                       // 1 at the front
+    const a = Math.atan2(y, x);
+    if (k > 0.982) return hex('#060504');                                     // pupil
+    if (k > 0.9) {                                                             // iris
+      const streak = 0.5 + 0.5 * Math.sin(a * 23 + fbm3(x * 900, y * 900, 0, 2) * 4);
+      const ring = smoothstep(0.9, 0.915, k) * (1 - smoothstep(0.965, 0.982, k));
+      const c = mixc(hex('#5e7a86'), hex('#b8c8c0'), streak * 0.6);
+      return mixc(hex('#1c2a30'), mixc(c, hex('#8a6a30'), smoothstep(0.955, 0.98, k) * 0.6), ring);
+    }
+    if (k > 0.885) return hex('#2a3236');                                    // the dark limbal ring
+    // the white: yellowed, red threads branching back from the iris
+    let c = mixc(hex('#e4dcc4'), hex('#c8b488'), smoothstep(0.4, -0.8, k) * 0.8 + fbm3(x * 400, y * 400, z * 400, 3) * 0.15);
+    const vein = Math.abs(fbm3(x * 260 + Math.cos(a) * 2, y * 260, z * 120, 11) - 0.5);
+    const thick = 0.012 + smoothstep(0.85, -0.6, k) * 0.03;
+    if (vein < thick) c = mixc(c, hex('#9a1e18'), 0.85 * (1 - vein / thick));
+    return c;
+  };
+  sc.add(ellipsoid([0, 0, 0], [R, R, R]), { col, mat: M_WET, k: 0.0004 });
+  // the cornea's clear bulge over the iris
+  sc.add(ellipsoid([0, 0, R * 0.62], [R * 0.6, R * 0.6, R * 0.5]), { col, mat: M_WET, k: 0.0012 });
+  // a chip knocked out of the glass, low on its left
+  sc.sub(ellipsoid([-R * 0.78, -R * 0.55, -R * 0.1], [0.0028, 0.0024, 0.003]), { col: hex('#a89c84'), mat: M_WET, k: 0.0005 });
+  return { sc, min: [-0.0142, -0.0142, -0.0142], max: [0.0142, 0.0142, 0.0165], h: 0.00042 };
+}
+
+// the bowl: the top of a skull sawn off above the brow and turned over, the
+// sutures zig-zagging across it, its inside stained dark; it sits in a brass
+// ring. Origin at the foot of the ring, the brow end toward +z.
+function skullBowl() {
+  const sc = new Sculpt({ wSigma: 0.006, cSigma: 0.0008 });
+  const BONE = (x, y, z) => {
+    let c = mulc(hex('#cfc0a2'), 0.78 + fbm3(x * 70, y * 70, z * 70, 3) * 0.32);
+    c = mixc(c, hex('#6a5434'), smoothstep(0.55, 0.78, fbm3(x * 22, y * 22, z * 22, 7)) * 0.55);
+    // the sutures: a wavering line along the middle and one across near the brow
+    const sag = Math.abs(x + Math.sin(z * 190) * 0.0022 + Math.sin(z * 520) * 0.0009);
+    const cor = Math.abs(z - 0.03 + Math.sin(x * 180) * 0.0024 + Math.sin(x * 470) * 0.001);
+    if (Math.min(sag, cor) < 0.0011) c = mixc(c, hex('#2a1e10'), 0.85);
+    return c;
+  };
+  const INSIDE = (x, y, z) => {
+    const pool = smoothstep(0.06, 0.0, Math.hypot(x, z * 0.85)) * 0.9;
+    return mixc(mulc(hex('#8a6e4a'), 0.75 + fbm3(x * 90, y * 90, z * 90, 5) * 0.35), hex('#2a0806'), Math.max(pool, smoothstep(0.6, 0.8, fbm3(x * 40, y * 40, z * 40, 2)) * 0.6));
+  };
+  // the cap: an ellipsoid shell, cut flat, the dome down
+  const cy = 0.052;
+  sc.add(ellipsoid([0, cy, 0], [0.066, 0.046, 0.08]), { col: BONE, mat: M_BONE, k: 0.002 });
+  sc.sub(ellipsoid([0, cy, 0], [0.0605, 0.0405, 0.0745]), { col: INSIDE, mat: M_BONE, k: 0.0015 });
+  sc.inter({ d: (x, y, z) => y - cy, bound: [0, cy * 0.5, 0, 0.12] }, { k: 0.0015 });
+  // the saw cut: the flat rim, sanded paler
+  sc.paint({ d: (x, y, z) => Math.abs(y - cy) - 0.0012, bound: [0, cy, 0, 0.09] }, (x, y, z) => mulc(hex('#b09a78'), 0.8 + fbm3(x * 200, 0, z * 200, 2) * 0.3));
+  // the brass ring it sits in, on three small feet
+  const Br = { col: BRASS_C, mat: M_BRASS, k: 0.0012 };
+  sc.add(torus([0, 0.0115, 0], 0.03, 0.0026, null), Br);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.5;
+    sc.add(limb([Math.cos(a) * 0.03, 0.011, Math.sin(a) * 0.03], [Math.cos(a) * 0.036, 0.0015, Math.sin(a) * 0.036], 0.0022, 0.0018), Br);
+    sc.add(ellipsoid([Math.cos(a) * 0.036, 0.0015, Math.sin(a) * 0.036], [0.0034, 0.0015, 0.0034]), Br);
+  }
+  return { sc, min: [-0.072, -0.001, -0.086], max: [0.072, 0.056, 0.086], h: 0.0012 };
+}
+
+// the mat: black leather worn brown, a stitched border, the three places
+// tooled with numerals I, II, III before them (toward the players, +z),
+// paler arcs rubbed into it where the cups go round. 0.58 x 0.3, origin at
+// its centre underneath.
+function shellMat() {
+  const sc = new Sculpt({ wSigma: 0.01, cSigma: 0.001 });
+  const W = 0.29, D = 0.15, T = 0.006;
+  const LEA = (x, y, z) => {
+    let c = mulc(hex('#2a1712'), 0.75 + fbm3(x * 60, y * 60, z * 60, 3) * 0.4);
+    // the arcs the cups are slid round, rubbed paler
+    for (const [ax, r] of [[-0.08, 0.08], [0.08, 0.08], [0, 0.16]]) {
+      const d = Math.abs(Math.hypot((x - ax) / r, z / (r * 0.6)) - 1) * r;
+      c = mixc(c, hex('#6a4632'), smoothstep(0.02, 0.0, d) * 0.45 * smoothstep(0.4, 0.7, fbm3(x * 30, 0, z * 30, 2) + 0.3));
+    }
+    // the three resting places, darker with sweat and grease
+    for (const px of [-0.16, 0, 0.16]) c = mixc(c, hex('#140a08'), smoothstep(0.05, 0.03, Math.hypot(x - px, z)) * 0.5);
+    return c;
+  };
+  sc.add(displace(rbox([0, T / 2, 0], [W, T / 2, D], 0.004), (x, y, z) => fbm3(x * 220, y * 220, z * 220, 6) - 0.5, 0.00035), { col: LEA, mat: M_LEATHER, k: 0.002 });
+  // the stitched border: a raised welt and the stitches along it
+  const st = { col: hex('#8a7a5a'), mat: M_CLOTH, k: 0.0004 };
+  sc.add(rbox([0, T, 0], [W - 0.012, 0.0008, D - 0.012], 0.006), { col: mulc(hex('#2a1712'), 0.8), mat: M_LEATHER, k: 0.001 });
+  sc.sub(rbox([0, T + 0.0006, 0], [W - 0.016, 0.0012, D - 0.016], 0.004), { col: LEA, mat: M_LEATHER, k: 0.0008 });
+  for (let i = 0; i < 64; i++) {
+    const x = -W + 0.02 + i * ((2 * W - 0.04) / 63);
+    for (const zz of [-D + 0.02, D - 0.02]) sc.add(ellipsoid([x, T + 0.0004, zz], [0.0028, 0.0007, 0.0009]), st);
+  }
+  for (let i = 0; i < 30; i++) {
+    const z = -D + 0.02 + i * ((2 * D - 0.04) / 29);
+    for (const xx of [-W + 0.02, W - 0.02]) sc.add(ellipsoid([xx, T + 0.0004, z], [0.0009, 0.0007, 0.0028]), st);
+  }
+  // I, II, III tooled in front of the places, readable from the players' side
+  const ink = hex('#0c0604');
+  [-0.16, 0, 0.16].forEach((px, n) => {
+    for (let b = 0; b <= n; b++) {
+      const bx = px + (b - n / 2) * 0.012;
+      sc.sub(rbox([bx, T + 0.0004, 0.105], [0.0018, 0.0008, 0.011], 0.0006), { col: ink, mat: M_LEATHER, k: 0.0004 });
+    }
+    sc.sub(rbox([px, T + 0.0004, 0.093], [0.006 + n * 0.006, 0.0008, 0.0014], 0.0005), { col: ink, mat: M_LEATHER, k: 0.0004 });
+    sc.sub(rbox([px, T + 0.0004, 0.117], [0.006 + n * 0.006, 0.0008, 0.0014], 0.0005), { col: ink, mat: M_LEATHER, k: 0.0004 });
+  });
+  // a knife cut someone made, long ago
+  sc.sub(limb([0.19, T + 0.002, -0.08], [0.25, T + 0.002, -0.05], 0.0012, 0.0008), { col: hex('#0a0504'), mat: M_LEATHER, k: 0.0005 });
+  return { sc, min: [-W - 0.004, -0.001, -D - 0.004], max: [W + 0.004, T + 0.004, D + 0.004], h: 0.0016 };
+}
+
 export const PROPS = {
   chair, sheet, deerSkull, saint, revolver, jarThings,
   chamberFrame, chamberCylinder, chamberHammer, chamberCrane, turntableBase, turntableBoom, turntableCarriage, bidCup, croupierCane, roundBlock, spentDish, roundTin,
   rigHelmet, rigYoke, rigAntenna,
+  shellCup, glassEye, skullBowl, shellMat,
 };
