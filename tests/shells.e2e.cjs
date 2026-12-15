@@ -105,7 +105,9 @@ const hook = (page) => page.evaluate(() => {
   window.__sh = [];
   window.__lastbet.session.on('event', (e) => { if (/^sh_/.test(e.type) || e.type === 'house_payout') window.__sh.push(JSON.parse(JSON.stringify(e))); });
 });
-const evs = (page, type) => page.evaluate((t) => window.__sh.filter((e) => e.type === t), type);
+// (from the mark on: this hand's events, however many hands a slow run let go by)
+const evs = (page, type) => page.evaluate((t) => window.__sh.slice(window.__shMark || 0).filter((e) => e.type === t), type);
+const mark = (page) => page.evaluate(() => { window.__shMark = window.__sh.length; return window.__lastbet.session.state.shells.handNo; });
 const shState = (page) => page.evaluate(() => { const S = window.__lastbet.room.shells; return { on: S.on, eye: S.eye.where, eyeX: +S.eye.pos.x.toFixed(3), revealed: S.revealed, palm: S.palmSide, shuffle: !!S.shuffle, act: S.act && S.act.kind }; });
 
 (async () => {
@@ -140,14 +142,21 @@ const shState = (page) => page.evaluate(() => { const S = window.__lastbet.room.
   await C.waitForFunction(() => window.__lastbet.session.state && window.__lastbet.app.mode === 'table' && !window.__lastbet.app.transitioning, null, { timeout: 60000 });
   const cs = await C.evaluate(() => { const s = window.__lastbet.session.state.shells, S = window.__lastbet.room.shells; return { phase: s && s.phase, shuffle: !!S.shuffle, act: S.act && S.act.kind, on: S.on }; });
   ok(cs.on && (cs.phase !== 'shuffle' || cs.shuffle), `a late arrival's screen is in step with the table (${cs.phase}${cs.shuffle ? ', playing the shuffle from the middle' : ''})`);
+  // (and goes again: three software-rendered tabs starve each other, and the
+  // rest of this is about the two at the table)
+  await C.evaluate(() => window.__lastbet.session.leave()).catch(() => {});
+  await sleep(500);
+  await C.close();
   // the two players' screens finish the shuffle with the eye in the same place
   const quiet = () => { const s = window.__lastbet.session.state.shells; return s && s.betting && !window.__lastbet.room.shells.act; };
   ok(await until(A, quiet, null, 60000) && await until(B, quiet, null, 20000), 'the bets open once the cups are still');
   await sleep(1500);
   const ea = await shState(A), eb = await shState(B);
+  if (process.env.SHDBG) console.log('DBG ea', JSON.stringify(ea), JSON.stringify(await A.evaluate(() => { const S = window.__lastbet.room.shells; return { start: S.start, slots: S.slots, shId: S._shId, frameNo: S.frameNo, warned: S._warned, q: S.queue.length, evs: window.__sh.map((e) => e.type) }; })));
   ok(ea.eye === eb.eye && ea.eyeX === eb.eyeX && ea.palm === eb.palm, `the eye ends up in the same place on both screens (${ea.eye}${ea.eye === 'cup' ? ' at x ' + ea.eyeX : ' ' + ea.palm})`);
 
   console.log('\n[3] bets: one cup, the table limit');
+  const hn = await mark(A); await mark(B);
   const bBank = meOf(await st(B)).balance;
   await clk(B, '.chip-btn.c25');
   await clk(B, '.btn.spot-cup', 1); await sleep(150); await clk(B, '.btn.spot-cup', 1);
@@ -166,7 +175,7 @@ const shState = (page) => page.evaluate(() => { const S = window.__lastbet.room.
   await A.evaluate(() => window.__lastbet.session.house('shells', 'bet', { bet: { c0: 25 }, confirm: true }));
 
   console.log('\n[4] the reveal');
-  const done = () => window.__sh.some((e) => e.type === 'sh_result');
+  const done = () => window.__sh.slice(window.__shMark).some((e) => e.type === 'sh_result');
   ok(await until(A, done, null, 60000) && await until(B, done, null, 20000), 'the cups come up and the eye is found');
   const lA = (await evs(A, 'sh_lift')).map((e) => e.pos), lB = (await evs(B, 'sh_lift')).map((e) => e.pos);
   const [rA] = await evs(A, 'sh_result'), [rB] = await evs(B, 'sh_result');
@@ -175,29 +184,37 @@ const shState = (page) => page.evaluate(() => { const S = window.__lastbet.room.
   ok(rA.eyeAt === rB.eyeAt && rA.palmed === rB.palmed, `same verdict: under ${['I', 'II', 'III'][rA.eyeAt]}${rA.palmed ? ' (palmed and loaded)' : ''}`);
   if (!rA.palmed && ea.eye === 'cup') ok(Math.abs(ea.eyeX - [-0.16, 0, 0.16][rA.eyeAt]) < 0.02, 'it was under the cup both screens had it under all along');
   if (rA.palmed) ok(rA.eyeAt !== 2, 'palmed: loaded under a cup without B\'s money');
-  await sleep(1500);
+  // (each screen plays the lifts out in turn: wait for the last to land)
+  const inSight = (at) => { const S = window.__lastbet.room.shells; return S.revealed === at && S.eye.where === 'mat'; };
+  const sA = await until(A, inSight, rA.eyeAt, 12000), sB = await until(B, inSight, rA.eyeAt, 12000);
   const va = await shState(A), vb = await shState(B);
-  ok(va.revealed === rA.eyeAt && vb.revealed === rA.eyeAt && va.eye === 'mat' && vb.eye === 'mat', 'the eye lies in sight in front of its cup on both screens');
+  ok(sA && sB, `the eye lies in sight in front of its cup on both screens (${va.eye} ${va.revealed} / ${vb.eye} ${vb.revealed})`);
   await shot(A, 'reveal_A.png');
-  const paid = () => window.__sh.filter((e) => e.type === 'house_payout').length >= 2;
+  const paid = () => window.__sh.slice(window.__shMark).filter((e) => e.type === 'house_payout').length >= 2;
   ok(await until(A, paid, null, 30000) && await until(B, paid, null, 15000), 'the bets are settled');
   const payB = (await evs(A, 'house_payout')).find((e) => e.seat === 3);
+  if (process.env.SHDBG) console.log('DBG pay', JSON.stringify(await evs(A, 'house_payout')), JSON.stringify(va), JSON.stringify(vb), JSON.stringify(rA));
   ok(payB && payB.net === (rA.eyeAt === 2 ? 150 : -75), `B ${payB && payB.net > 0 ? 'wins $150 (2 to 1)' : 'loses the $75'}`);
-  ok(await until(B, () => window.__lastbet.session.state.shells.handNo >= 2, null, 60000), 'hand 2 begins');
+  ok(await until(B, (n) => window.__lastbet.session.state.shells.handNo > n, hn, 60000), `hand ${hn + 1} begins`);
+  // (the new hand puts everything home on every screen, however far behind it was)
+  const homeNow = () => { const S = window.__lastbet.room.shells; return S.eye.where === 'bowl' || (S.act && S.act.kind === 'show') || !!S.shuffle; };
+  const wentHome = await until(B, homeNow, null, 10000);
   const home = await shState(B);
-  ok(home.eye === 'bowl' || home.act === 'show' || home.shuffle, `the eye went back to the bowl before the next hand (${home.eye})`);
+  ok(wentHome, `the eye went back to the bowl before the next hand (${home.eye}${home.act ? ', ' + home.act : ''})`);
   const mA = await A.evaluate(() => window.__lastbet.session.state.players.map((p) => p.username + ' $' + p.balance).join(', '));
   ok(await until(B, (m) => window.__lastbet.session.state.players.map((p) => p.username + ' $' + p.balance).join(', ') === m, mA, 10000), 'balances agree: ' + mA);
 
   console.log('\n[5] B leaves mid-hand with chips down');
-  ok(await until(B, () => { const s = window.__lastbet.session.state.shells; return s && s.betting; }, null, 90000), 'hand 2: the bets are open');
+  ok(await until(B, (n) => { const s = window.__lastbet.session.state.shells; return s && s.betting && s.handNo > n; }, hn, 90000), `hand ${hn + 1}: the bets are open`);
+  await mark(A);
   await clk(B, '.chip-btn.c25'); await clk(B, '.btn.spot-cup', 0); await clk(B, '.btn.spot-cup', 0);
   await until(A, () => { const b = window.__lastbet.session.state.shells.bets.find((x) => x.seat === 3); return b && b.c0 >= 25; }, null, 8000);
   await clk(B, '.house-act .btn.primary');
   await B.evaluate(() => window.__lastbet.session.leave());
-  ok(await until(A, () => window.__sh.filter((e) => e.type === 'sh_result').length >= 2, null, 60000), 'the hand goes on without B');
-  ok(await until(A, () => window.__sh.some((e) => e.type === 'house_payout' && e.gone), null, 20000), 'B\'s chips are raked in (nobody is there to be paid)');
-  ok(await until(A, () => window.__lastbet.session.state.shells.handNo >= 3, null, 60000), 'hand 3 begins for A');
+  ok(await until(A, () => window.__sh.slice(window.__shMark).some((e) => e.type === 'sh_result'), null, 60000), 'the hand goes on without B');
+  if (process.env.SHDBG) console.log('DBG gone', JSON.stringify((await evs(A, 'house_payout')).slice(-3)));
+  ok(await until(A, () => window.__sh.slice(window.__shMark).some((e) => e.type === 'house_payout' && e.gone && e.seat === 3), null, 20000), 'B\'s chips are raked in (nobody is there to be paid)');
+  ok(await until(A, (n) => window.__lastbet.session.state.shells.handNo > n + 1, hn, 60000), `hand ${hn + 2} begins for A`);
   await ctx.close();
 
   const errs = [...errorsOf.values()].flat();

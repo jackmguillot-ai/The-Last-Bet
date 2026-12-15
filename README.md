@@ -61,14 +61,17 @@ table limit). Players who run out of money are settled with the revolver;
 everyone else walks out with what they have.
 
 - **Each hand.** He takes the eye from a skull-cap bowl, holds it up to the
-  table, and puts it on the leather. He tips the cup in that place back over
-  it. Then he moves the cups. In a swap, the cup in the lower place goes
+  table, and puts it on the leather in front of a cup. The same hand slides
+  that cup forward over it and draws it back into place. Then he moves the
+  cups. In a swap, the cup in the lower place goes
   round the front and the other goes round the back. A feint starts the same
   way and comes back. Late in the night the moves get faster and more
   numerous. The betting opens only after the cups stop. When betting closes,
   the cups come up one at a time, starting with the one that has the most
   money in front of it. The cup with the eye is set down behind the eye so it
-  stays in sight, and the eye goes back in the bowl after the payout.
+  stays in sight, and the eye goes back in the bowl after the payout (if his
+  right hand still has it, he passes it to his left, which is the hand
+  nearest the bowl).
 - **His hands.** Sometimes, during a move of the cup that hides the eye, the
   cup lifts a little at its back lip and the eye rolls out into his curled
   fingers. If you watch closely you can see it happen. A palmed eye is under

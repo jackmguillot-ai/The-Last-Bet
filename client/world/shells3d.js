@@ -273,6 +273,7 @@ export class Shells3D {
   _enqueue(a) {
     // whatever is still playing is finished first (on a slow screen,
     // instantly), so an action never starts from the middle of another
+    a.arrive = now();
     if (!this.act) this._begin(a);
     else this.queue.push(a);
   }
@@ -295,7 +296,10 @@ export class Shells3D {
     } else if (a.kind === 'return') this._home();
     this.act = null;
     const next = this.queue.shift();
-    if (next) this._begin(next);
+    // the next one starts when this one ended (or when it was sent, if
+    // later), not on whichever frame noticed: a slow screen never drifts
+    // further behind the table with every cup
+    if (next) this._begin(next, now() - Math.max(a.t0 + a.dur, next.arrive ?? -Infinity));
   }
 
   _startShuffle(moves, start, elapsed) {
